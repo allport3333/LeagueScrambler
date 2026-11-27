@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { request } = require('@playwright/test');
+const { request, chromium, expect } = require('@playwright/test');
 const { withPickupTestHost } = require('../helpers/pickup-test-host.cjs');
 
 const sql = query => execFileSync('sqlcmd.exe', ['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b','-h','-1','-W','-Q',
@@ -14,6 +14,7 @@ withPickupTestHost(async (origin, restart) => {
     const token = randomUUID().slice(0,8);
     const name = 'Ladder scoring fixture ' + token;
     const email = 'ladder-admin-' + token + '@example.invalid';
+    const password = randomUUID()+'Aa1!';
     const date = index => new Date(Date.UTC(2027,0,4 + 7*index)).toISOString().slice(0,10);
     async function json(response, status = 200) {
         assert.equal(response.status(), status, await response.text());
@@ -21,7 +22,7 @@ withPickupTestHost(async (origin, restart) => {
     }
     try {
         await json(await admin.post('/api/login/register', {data:{
-            email, password:randomUUID()+'Aa1!', firstName:'Ladder', lastName:token
+            email, password, firstName:'Ladder', lastName:token
         }}));
         sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email=N'" + email + "';");
         const {id: league} = await json(await admin.post('/api/ScrambleData/AddNewLeague/'+name,{data:[]}));
@@ -90,11 +91,56 @@ withPickupTestHost(async (origin, restart) => {
         }
         const weeks = await json(await admin.get(root));
         assert.equal(weeks.filter(w=>w.finalizedUtc).length,8);
+        const firstWeek = await json(await admin.get(root+'/'+weeks.at(-1).id));
+        const laterWeekUrl = root+'/'+weeks[0].id;
+        const laterWeek = await json(await admin.get(laterWeekUrl));
+        const correctionUrl = root+'/'+firstWeek.week.id+'/games/1/1/correction';
+        const correction = {version:firstWeek.week.version,first:9,second:15,reason:'Fixture corrected the signed score sheet'};
+        assert.equal((await visitor.post(correctionUrl,{data:correction})).status(),401);
+        const review = await json(await admin.post(correctionUrl+'-preview',{data:correction}));
+        assert.equal(review.subsequentWeeks.length,7);
+        assert.equal(review.players.length,6);
+        assert.ok(review.players.every(player=>player.seasonTotalChange===player.newNightTotal-player.oldNightTotal));
+        assert.equal((await admin.post(correctionUrl,{data:correction})).status(),400);
+        const browser = await chromium.launch({channel:'chrome'});
+        try {
+            const context = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',
+                storageState:await admin.storageState()});
+            await json(await context.request.post(origin+'/api/login/login',{headers:{Origin:origin},data:{email,password}}));
+            const page = await context.newPage();
+            await page.goto(origin+'/league-management?leagueId='+league);
+            await page.getByRole('tab',{name:'League Setup'}).click();
+            const panel = page.getByRole('region',{name:'Finalized ladder score corrections'});
+            await expect(page.getByText('Individual Ladder League',{exact:false})).toBeVisible();
+            await expect(panel).toBeVisible();
+            await expect(panel).toContainText('Week 1', {timeout:5000});
+            await panel.locator('select').first().selectOption({label:'Week 1 · '+date(0)});
+            await panel.locator('select').nth(1).selectOption({label:'Court 1 · Game 1 · 15–11'});
+            await panel.getByLabel('Team A').fill('9');
+            await panel.getByLabel('Team B').fill('15');
+            await panel.getByLabel('Reason').fill(correction.reason);
+            await panel.getByRole('button',{name:'Preview changes'}).click();
+            await expect(panel.getByRole('table').getByRole('row')).toHaveCount(7);
+            for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {
+                await page.setViewportSize({width,height:850});
+                await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+                await expect(panel.getByRole('button',{name:'Confirm score correction'})).toBeVisible();
+            }
+            await panel.getByRole('button',{name:'Confirm score correction'}).click();
+            await expect(panel.getByRole('status')).toHaveText('Correction saved.');
+        } finally { await browser.close(); }
+        assert.equal((await admin.post(correctionUrl,{data:{...correction,confirmed:true}})).status(),409);
+        const correctedWeek = await json(await admin.get(root+'/'+firstWeek.week.id));
+        assert.deepEqual(correctedWeek.slots,firstWeek.slots);
+        assert.equal(correctedWeek.games[0].firstScore,9);
+        assert.equal(correctedWeek.games[0].secondScore,15);
+        assert.deepEqual(await json(await admin.get(laterWeekUrl)),laterWeek);
+        assert.equal(sql('SELECT COUNT(*) FROM dbo.LadderScoreCorrection WHERE WeekId='+firstWeek.week.id),'1');
         const standings = await json(await admin.get(root+'/standings'));
         assert.equal(standings.length,24);
         assert.ok(standings.every(row=>row.weeksPlayed===8 && row.history.length===8 && row.total===row.history.reduce((sum, week)=>sum+week.adjustedPoints,0)));
         assert.equal(sql('SELECT COUNT(*) FROM dbo.LadderGame g JOIN dbo.LadderWeek w ON w.Id=g.WeekId WHERE w.LeagueId='+league),'320');
         assert.equal(sql('SELECT COUNT(*) FROM dbo.LadderWeek WHERE LeagueId='+other.id),'0');
-        console.log('Ladder SQL/API simulation passed: four courts, eight weeks, 320 scored games, restart, substitutes, ties, finalization and next-week integrity.');
+        console.log('Ladder SQL/API simulation passed: four courts, eight weeks, 320 scored games, restart, substitutes, ties, finalization and audited historical corrections.');
     } finally { await Promise.all([admin.dispose(),visitor.dispose()]); }
 }).catch(error=>{console.error(error);process.exitCode=1;});

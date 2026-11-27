@@ -28,6 +28,18 @@ namespace Allport_s_League_Scrambler.Models
         public int? NextCourt { get; set; }
     }
 
+    public sealed class LadderScoreCorrection
+    {
+        public int Id { get; set; }
+        public int WeekId { get; set; }
+        public int Court { get; set; }
+        public int GameNumber { get; set; }
+        public int ActorId { get; set; }
+        public DateTimeOffset CorrectedUtc { get; set; }
+        public string Reason { get; set; }
+        public string Impact { get; set; }
+    }
+
     public sealed class LadderGame
     {
         public int WeekId { get; set; }

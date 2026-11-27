@@ -2475,6 +2475,10 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     creationVenueId: number | null = null;
+    get isLadderFormat(): boolean {
+        return this.selectedLeagueDto?.format === LeagueFormat.IndividualLadder;
+    }
+
     get currentLeagueFormat(): string {
         return leagueFormatLabels[this.selectedLeagueDto?.format ?? LeagueFormat.TeamPlayAndKingQueen];
     }

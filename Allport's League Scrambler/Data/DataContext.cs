@@ -18,6 +18,7 @@ namespace Allport_s_League_Scrambler.Data
         public DbSet<LadderWeek> LadderWeeks { get; set; }
         public DbSet<LadderWeekSlot> LadderWeekSlots { get; set; }
         public DbSet<LadderGame> LadderGames { get; set; }
+        public DbSet<LadderScoreCorrection> LadderScoreCorrections { get; set; }
         public DbSet<CasualSession> CasualSessions { get; set; }
         public DbSet<CasualParticipant> CasualParticipants { get; set; }
         public DbSet<CasualScore> CasualScores { get; set; }
@@ -82,6 +83,7 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<FacilityMerge>().ToTable("FacilityMerge", "dbo").HasIndex(row => row.TargetVenueId);
             facility.HasOne(row => row.Venue).WithOne().HasForeignKey<FacilityProfile>(row => row.VenueId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<LadderScoreCorrection>().ToTable("LadderScoreCorrection", "dbo");
             var ladderWeek = modelBuilder.Entity<LadderWeek>().ToTable("LadderWeek", "dbo");
             ladderWeek.Property(row => row.Version).IsConcurrencyToken();
             ladderWeek.HasIndex(row => new { row.LeagueId, row.WeekNumber }).IsUnique();

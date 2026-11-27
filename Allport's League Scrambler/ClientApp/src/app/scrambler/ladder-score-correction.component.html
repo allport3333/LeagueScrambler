@@ -1,0 +1,60 @@
+<section aria-label="Finalized ladder score corrections">
+    <h3>Correct a finalized ladder score</h3>
+    @if (!busy && !error && !weeks.length) { <p>No finalized weeks yet.</p> }
+    @if (weeks.length) {
+        <div class="fields">
+            <label>Week
+                <select aria-label="Week" [(ngModel)]="selectedWeek" (ngModelChange)="loadWeek()" [disabled]="busy">
+                    <option [ngValue]="null">Choose a week</option>
+                    @for (week of weeks; track week.id) {
+                        <option [ngValue]="week.id">Week {{ week.weekNumber }} · {{ week.gameDate }}</option>
+                    }
+                </select>
+            </label>
+            @if (details) {
+                <label>Game
+                    <select aria-label="Game" [ngModel]="selectedGame" (ngModelChange)="selectGame($event)" [disabled]="busy">
+                        <option [ngValue]="null">Choose a game</option>
+                        @for (game of details.games; track game.court + ':' + game.number) {
+                            <option [ngValue]="game">Court {{ game.court }} · Game {{ game.number }} · {{ game.firstScore }}–{{ game.secondScore }}</option>
+                        }
+                    </select>
+                </label>
+                <button mat-stroked-button type="button" (click)="loadWeek()" [disabled]="busy">Reload week</button>
+            }
+        </div>
+    }
+    @if (selectedGame) {
+        <div class="fields">
+            <label>Team A <input type="number" min="0" max="10000" [(ngModel)]="first" (ngModelChange)="impact = undefined" [disabled]="busy"></label>
+            <label>Team B <input type="number" min="0" max="10000" [(ngModel)]="second" (ngModelChange)="impact = undefined" [disabled]="busy"></label>
+            <label>Reason <input type="text" maxlength="500" [(ngModel)]="reason" (ngModelChange)="impact = undefined" [disabled]="busy"></label>
+            <button mat-stroked-button type="button" (click)="submit(false)" [disabled]="busy || first === null || second === null || !reason.trim()">Preview changes</button>
+        </div>
+    }
+    @if (impact; as review) {
+        <p>Published court assignments stay in place. The corrected points count toward season totals.</p>
+        <div class="results" tabindex="0" aria-label="Correction impact">
+            <table>
+                <thead><tr><th>Player</th><th>Night total</th><th>Season change</th><th>Court score rank</th><th>Published next court</th></tr></thead>
+                <tbody>
+                    @for (player of review.players; track player.playerId) {
+                        <tr><td>{{ playerName(player.playerId) }}</td><td>{{ player.oldNightTotal }} → {{ player.newNightTotal }}</td>
+                            <td>{{ player.seasonTotalChange }}</td><td>{{ player.oldScoreRank }} → {{ player.newScoreRank }}</td><td>{{ player.publishedNextCourt }}</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (review.subsequentWeeks.length) {
+            <p>Review these later weeks before confirming.</p>
+            <ul>
+                @for (week of review.subsequentWeeks; track week.weekNumber) {
+                    <li>Week {{ week.weekNumber }} · {{ week.gameDate }}{{ week.finalizedUtc ? ' · Finalized' : '' }}</li>
+                }
+            </ul>
+        }
+        <button mat-raised-button color="primary" type="button" (click)="submit(true)" [disabled]="busy">Confirm score correction</button>
+    }
+    @if (error) { <p role="alert">{{ error }}</p> }
+    @if (saved) { <p role="status">Correction saved.</p> }
+</section>

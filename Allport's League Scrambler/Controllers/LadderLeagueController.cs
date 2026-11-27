@@ -28,6 +28,7 @@ namespace Allport_s_League_Scrambler.Controllers
         public sealed record MovementInput(Guid Version, int[] Exchanges, System.Collections.Generic.Dictionary<int, int> TieRanks,
             string Reason, bool Confirmed = false);
         public sealed record NextWeek(Guid Version, DateOnly Date);
+        public sealed record CorrectionInput(Guid Version, int First, int Second, string Reason, bool Confirmed = false);
 
         [HttpGet]
         public async Task<IActionResult> List(int leagueId)
@@ -204,6 +205,78 @@ namespace Allport_s_League_Scrambler.Controllers
             if (week.Version != input.Version) return Stale();
             var plan = await Movement(db, week, input);
             return plan.Error == null ? Ok(new { plan.Moves, plan.Results }) : Invalid(plan.Error);
+        }
+
+        [HttpPost("{weekId:int}/games/{court:int}/{game:int}/correction-preview")]
+        [SameOrigin]
+        public async Task<IActionResult> PreviewCorrection(int leagueId, int weekId, int court, int game, CorrectionInput input)
+        {
+            await using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            if (!await IsLadder(db, leagueId)) return NotFound();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            await Lock(db, leagueId);
+            var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.Id == weekId && w.LeagueId == leagueId);
+            if (week == null) return NotFound();
+            if (week.Version != input.Version) return Stale();
+            var (error, impact, _) = await ReviewCorrection(db, week, court, game, input);
+            await transaction.CommitAsync();
+            return error ?? Ok(impact);
+        }
+
+        [HttpPost("{weekId:int}/games/{court:int}/{game:int}/correction")]
+        [SameOrigin]
+        public Task<IActionResult> CorrectScore(int leagueId, int weekId, int court, int game, CorrectionInput input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, user) =>
+            {
+                if (!input.Confirmed || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 500)
+                    return Invalid("Confirm the reviewed correction and record a reason.");
+                var (error, impact, row) = await ReviewCorrection(db, week, court, game, input);
+                if (error != null) return error;
+                row.FirstScore = input.First;
+                row.SecondScore = input.Second;
+                row.RecordedBy = user;
+                row.UpdatedUtc = DateTimeOffset.UtcNow;
+                db.LadderScoreCorrections.Add(new LadderScoreCorrection {
+                    WeekId = weekId, Court = court, GameNumber = game, ActorId = user,
+                    CorrectedUtc = row.UpdatedUtc.Value, Reason = input.Reason.Trim(), Impact = JsonSerializer.Serialize(impact)
+                });
+                return null;
+            }, allowFinalized: true);
+
+        private async Task<(IActionResult Error, object Impact, LadderGame Game)> ReviewCorrection(
+            DataContext db, LadderWeek week, int court, int game, CorrectionInput input)
+        {
+            if (week.FinalizedUtc == null) return (Invalid("Use ordinary score entry before finalization."), null, null);
+            var rules = ReadRules(week);
+            if (input.First > 10000 || input.Second > 10000 ||
+                !LadderCompetition.IsFinalScore(new(input.First, input.Second), rules.Target, rules.Margin))
+                return (Invalid("Follow the week's saved target and winning margin."), null, null);
+            var games = await Games(db, week.Id);
+            var row = games.SingleOrDefault(g => g.Court == court && g.Number == game);
+            if (row == null) return (NotFound(), null, null);
+            var original = new LadderCompetition.Score(row.FirstScore.Value, row.SecondScore.Value);
+            var corrected = new LadderCompetition.Score(input.First, input.Second);
+            if (original == corrected) return (Invalid("Enter a different score."), null, null);
+            var slots = await Slots(db, week.Id);
+            var before = Results(slots, games, rules).Single(c => c.Number == court).Results;
+            row.FirstScore = corrected.First;
+            row.SecondScore = corrected.Second;
+            var after = Results(slots, games, rules).Single(c => c.Number == court).Results;
+            row.FirstScore = original.First;
+            row.SecondScore = original.Second;
+            var subsequentWeeks = await db.LadderWeeks.Where(w => w.LeagueId == week.LeagueId && w.WeekNumber > week.WeekNumber)
+                .OrderBy(w => w.WeekNumber).Select(w => new { w.WeekNumber, w.GameDate, w.FinalizedUtc }).ToArrayAsync();
+            var players = before.Select(previous => {
+                var current = after.Single(p => p.PlayerId == previous.PlayerId);
+                var slot = slots.Single(s => s.PlayerId == previous.PlayerId);
+                return new { previous.PlayerId, OldNightTotal = previous.AdjustedPoints, NewNightTotal = current.AdjustedPoints,
+                    SeasonTotalChange = current.AdjustedPoints - previous.AdjustedPoints,
+                    OldScoreRank = 1 + before.Count(p => p.AdjustedPoints > previous.AdjustedPoints),
+                    NewScoreRank = 1 + after.Count(p => p.AdjustedPoints > current.AdjustedPoints),
+                    PublishedNextCourt = slot.NextCourt };
+            }).ToArray();
+            return (null, new { Original = original, Corrected = corrected, Players = players, SubsequentWeeks = subsequentWeeks }, row);
         }
 
         [HttpPost("{weekId:int}/finalize")]

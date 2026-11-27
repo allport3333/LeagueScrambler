@@ -29,6 +29,7 @@ import { GoogleSignInComponent } from './google-auth/google-sign-in.component';
 import { HomeComponent } from './home/home.component';
 import { AccountRecoveryComponent } from './account-recovery.component';
 import { ScramblerComponent } from './scrambler/scrambler.component';
+import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
 import { LeagueManagementGuard, ScramblerWorkspaceComponent, WorkspaceRouteComponent, LeagueManagementDeniedComponent, requireSignedInTournament } from './scrambler/scrambler-workspace.component';
 import { FetchDataComponent } from './fetch-data/fetch-data.component';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
@@ -126,7 +127,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         WorkspaceRouteComponent,
         LeagueManagementDeniedComponent
     ],
-    bootstrap: [AppComponent], imports: [BrowserModule,
+    bootstrap: [AppComponent], imports: [BrowserModule, LadderScoreCorrectionComponent,
         EventHomeComponent,
         EventFacilityComponent,
         FacilityPickerComponent,
