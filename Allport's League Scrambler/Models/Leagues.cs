@@ -11,6 +11,7 @@ namespace Allport_s_League_Scrambler.Models
         public string LeagueName { get; set; }
         public int EventTypeId { get; set; } = 1;
         public bool IsActive { get; set; } = true;
+        public LeagueFormat Format { get; set; } = LeagueFormat.TeamPlayAndKingQueen;
 
     }
 

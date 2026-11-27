@@ -1,3 +1,4 @@
+import { LeagueFormat, leagueFormatLabels } from '../data-models/league-format';
 import { ScrambleDraftComponent, scrambleDraftDialogOptions } from './scramble-draft.component';
 import { buildScrambleDraft, ScrambleDraft } from './scramble-draft';
 import { transferTeamPlayer } from './team-assignment';
@@ -2474,6 +2475,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     creationVenueId: number | null = null;
+    get currentLeagueFormat(): string {
+        return leagueFormatLabels[this.selectedLeagueDto?.format ?? LeagueFormat.TeamPlayAndKingQueen];
+    }
 
     addLeague(eventTypeId = 1, eventDate?: string): void {
         const name = this.LeagueForm.controls['newLeagueName'].value?.trim();

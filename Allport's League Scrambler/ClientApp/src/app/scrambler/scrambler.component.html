@@ -1103,6 +1103,7 @@ Apply Top Players (Male Standings)
 </mat-tab>}<mat-tab label="League Setup"><div class="management-setup-grid">
     @if (!isActionAllowed) { <p class="text-center">Select a league to configure it, or choose Create League from the event selector.</p> }
   @if (isActionAllowed) {
+    <p class="setup-facility"><strong>League Format</strong> &middot; {{ currentLeagueFormat }}</p>
     <app-event-facility class="setup-facility" [eventId]="leagueId" [manage]="true" [leagueName]="selectedLeague" />
     <mat-card appearance="outlined" class="setup-card">
       <h3>Add Division</h3>

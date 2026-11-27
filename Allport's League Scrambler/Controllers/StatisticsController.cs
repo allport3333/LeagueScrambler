@@ -158,6 +158,9 @@ namespace Allport_s_League_Scrambler.Controllers
                 return Forbid();
             }
 
+            if (!Services.LeagueFormatPolicy.AllowsFixedTeams(_context, mainTeam.LeagueID))
+                return Conflict("This league format does not use fixed team scores.");
+
             var newScore = new LeagueTeamScore
             {
                 LeagueTeamId = dto.TeamId,
@@ -192,6 +195,9 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 return Forbid();
             }
+
+            if (!Services.LeagueFormatPolicy.AllowsFixedTeams(_context, league.ID))
+                return Conflict("This league format does not use fixed team standings.");
 
             var teams = _context.LeagueTeam
                 .Where(x => x.LeagueID == league.ID)
@@ -322,6 +328,8 @@ namespace Allport_s_League_Scrambler.Controllers
                 return BadRequest("Team does not belong to the selected league.");
             if (!LeagueAccess.CanManage(User, context, team.LeagueID))
                 return Forbid();
+            if (!Services.LeagueFormatPolicy.AllowsFixedTeams(context, team.LeagueID))
+                return Conflict("This league format does not use fixed teams and team scores.");
 
             try
             {
@@ -360,6 +368,8 @@ namespace Allport_s_League_Scrambler.Controllers
             using var transaction = _context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
             if (!LeagueAccess.CanManage(User, _context, request.LeagueId))
                 return Forbid();
+            if (!Services.LeagueFormatPolicy.AllowsFixedTeams(_context, request.LeagueId))
+                return Conflict("This league format does not use fixed teams and team scores.");
             if (!_context.Leagues.Any(league => league.ID == request.LeagueId))
                 return BadRequest("League not found.");
 
@@ -516,6 +526,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (!LeagueAccess.CanManage(User, _context, team.LeagueID))
                 return Forbid();
+            if (!Services.LeagueFormatPolicy.AllowsFixedTeams(_context, team.LeagueID))
+                return Conflict("This league format does not use fixed teams and team scores.");
 
             team.Division = division; // e.g. "Silver" or "Gold"
             _context.SaveChanges();

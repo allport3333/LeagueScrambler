@@ -1,0 +1,315 @@
+using System;
+using System.Data;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Allport_s_League_Scrambler.Data;
+using Allport_s_League_Scrambler.Models;
+using Allport_s_League_Scrambler.Security;
+using Allport_s_League_Scrambler.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Allport_s_League_Scrambler.Controllers
+{
+    [ApiController]
+    [Authorize]
+    [Route("api/leagues/{leagueId:int}/ladder")]
+    public sealed class LadderLeagueController : ControllerBase
+    {
+        public sealed record Rules(int Courts, int Target = 15, int Margin = 1, int Exchanges = 2,
+            bool RestrictSubstitutes = true, bool RequireAttendance = false, bool AllowDeductions = false);
+        public sealed record FirstWeek(DateOnly Date, Rules Rules);
+        public sealed record VersionInput(Guid Version);
+        public sealed record SlotInput(int PlayerId, int PlayingPlayerId, int Court, int Seat, int Deduction = 0, string Reason = null);
+        public sealed record Assignments(Guid Version, SlotInput[] Slots);
+        public sealed record ResultInput(Guid Version, int? First, int? Second);
+        public sealed record MovementInput(Guid Version, int[] Exchanges, System.Collections.Generic.Dictionary<int, int> TieRanks,
+            string Reason, bool Confirmed = false);
+        public sealed record NextWeek(Guid Version, DateOnly Date);
+
+        [HttpGet]
+        public async Task<IActionResult> List(int leagueId)
+        {
+            await using var db = new DataContext();
+            if (!await CanView(db, leagueId)) return NotFound();
+            return Ok(await db.LadderWeeks.Where(w => w.LeagueId == leagueId)
+                .OrderByDescending(w => w.WeekNumber)
+                .Select(w => new { w.Id, w.WeekNumber, w.GameDate, w.FinalizedUtc }).ToListAsync());
+        }
+
+        [HttpGet("{weekId:int}")]
+        public async Task<IActionResult> Details(int leagueId, int weekId)
+        {
+            await using var db = new DataContext();
+            if (!await CanView(db, leagueId)) return NotFound();
+            var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.LeagueId == leagueId && w.Id == weekId);
+            if (week == null) return NotFound();
+            var slots = await Slots(db, weekId);
+            var games = await Games(db, weekId);
+            var rules = ReadRules(week);
+            var results = games.Length == rules.Courts * 10 && games.All(g => g.FirstScore.HasValue && g.SecondScore.HasValue)
+                ? Results(slots, games, rules) : null;
+            var ids = slots.SelectMany(slot => new[] {slot.PlayerId, slot.PlayingPlayerId}).Distinct().ToArray();
+            var players = await db.Players.Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.FirstName, p.LastName }).ToArrayAsync();
+            return Ok(new { week, rules, slots, players, results,
+                games = games.Select(g => new { g.Court, g.Number, teams = JsonSerializer.Deserialize<LadderCompetition.Game>(g.TeamIds),
+                    g.FirstScore, g.SecondScore }),
+                canManage = LeagueAccess.CanManage(User, db, leagueId) });
+        }
+
+        [HttpGet("standings")]
+        public async Task<IActionResult> Standings(int leagueId)
+        {
+            await using var db = new DataContext();
+            if (!await CanView(db, leagueId)) return NotFound();
+            var weeks = await db.LadderWeeks.Where(w => w.LeagueId == leagueId && w.FinalizedUtc != null)
+                .OrderBy(w => w.WeekNumber).ToArrayAsync();
+            var weekIds = weeks.Select(w => w.Id).ToArray();
+            var slots = (await db.LadderWeekSlots.Where(s => weekIds.Contains(s.WeekId)).ToArrayAsync()).ToLookup(s => s.WeekId);
+            var games = (await db.LadderGames.Where(g => weekIds.Contains(g.WeekId)).OrderBy(g => g.Number).ToArrayAsync())
+                .ToLookup(g => g.WeekId);
+            var history = weeks.SelectMany(week => Results(slots[week.Id].ToArray(), games[week.Id].ToArray(), ReadRules(week))
+                .SelectMany(court => court.Results.Select(result => new {
+                    week.WeekNumber, week.GameDate, Court = court.Number,
+                    NextCourt = slots[week.Id].Single(s => s.PlayerId == result.PlayerId).NextCourt,
+                    result.PlayerId, result.PlayingPlayerId, result.RawPoints, result.Deduction, result.AdjustedPoints,
+                    result.UsedSubstitute
+                }))).ToArray();
+            var ids = history.Select(row => row.PlayerId).Distinct().ToArray();
+            var names = await db.Players.Where(p => ids.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.FirstName + " " + p.LastName);
+            return Ok(history.GroupBy(row => row.PlayerId).Select(group => {
+                int total = group.Sum(row => row.AdjustedPoints);
+                int subPoints = group.Where(row => row.UsedSubstitute).Sum(row => row.AdjustedPoints);
+                return new { PlayerId = group.Key, Name = names[group.Key], Total = total,
+                    WeeksPlayed = group.Count(), CurrentCourt = group.Last().NextCourt, LastScore = group.Last().AdjustedPoints,
+                    Promotions = group.Count(row => row.NextCourt < row.Court), Relegations = group.Count(row => row.NextCourt > row.Court),
+                    SubstitutePercent = total > 0 && subPoints >= 0 && subPoints <= total ? (decimal?)100m * subPoints / total : null,
+                    History = group.ToArray() };
+            }).OrderByDescending(row => row.Total).ThenBy(row => row.Name));
+        }
+
+        [HttpPost]
+        [SameOrigin]
+        public async Task<IActionResult> Create(int leagueId, FirstWeek input)
+        {
+            await using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            if (!await IsLadder(db, leagueId)) return NotFound();
+            if (input.Date == default || input.Rules == null || input.Rules.Courts is < 1 or > 20 ||
+                input.Rules.Target is < 1 or > 99 || input.Rules.Margin is < 1 or > 9 || input.Rules.Exchanges is < 0 or > 3)
+                return Invalid("Enter a valid league date, court count, target, margin and movement count.");
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            await Lock(db, leagueId);
+            if (await db.LadderWeeks.AnyAsync(week => week.LeagueId == leagueId))
+                return Conflict(new { message = "Use the finalized week to prepare the next courts." });
+            var zone = await db.EventFacilities.Where(e => e.LeagueId == leagueId).Select(e => e.Venue.TimeZone)
+                .FirstOrDefaultAsync() ?? "America/Detroit";
+            var week = new LadderWeek { LeagueId = leagueId, WeekNumber = 1, GameDate = input.Date,
+                TimeZone = zone, Rules = JsonSerializer.Serialize(input.Rules), Version = Guid.NewGuid() };
+            db.LadderWeeks.Add(week);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Ok(new { week.Id, week.Version });
+        }
+
+        [HttpPut("{weekId:int}/assignments")]
+        [SameOrigin]
+        public Task<IActionResult> Assign(int leagueId, int weekId, Assignments input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, _) =>
+            {
+                var rules = ReadRules(week);
+                var slots = input.Slots ?? [];
+                if (await db.LadderGames.AnyAsync(game => game.WeekId == weekId && game.FirstScore != null))
+                    return Invalid("Assignments cannot change once a game has a saved score.");
+                if (slots.Length != rules.Courts * 6 || slots.Any(s => s.Court < 1 || s.Court > rules.Courts ||
+                    s.Seat is < 1 or > 6 || s.PlayerId <= 0 || s.PlayingPlayerId <= 0 ||
+                    s.Deduction < 0 || (s.Deduction > 0 && (!rules.AllowDeductions || string.IsNullOrWhiteSpace(s.Reason))) ||
+                    s.Reason?.Length > 500) || slots.Select(s => s.PlayerId).Distinct().Count() != slots.Length ||
+                    slots.Select(s => s.PlayingPlayerId).Distinct().Count() != slots.Length ||
+                    slots.Select(s => (s.Court, s.Seat)).Distinct().Count() != slots.Length)
+                    return Invalid("Assign six unique registered players and playing participants to each court. Deductions require a reason.");
+                var registered = slots.Select(s => s.PlayerId).ToArray();
+                var playing = slots.Select(s => s.PlayingPlayerId).ToArray();
+                if (await db.PlayersLeagues.Where(p => p.LeagueID == leagueId && registered.Contains(p.PlayerID))
+                    .Select(p => p.PlayerID).Distinct().CountAsync() != registered.Length ||
+                    await db.Players.CountAsync(p => playing.Contains(p.Id)) != playing.Length)
+                    return Invalid("Check that the registered players belong to the league and substitutes have existing player profiles.");
+
+                await db.LadderGames.Where(g => g.WeekId == weekId).ExecuteDeleteAsync();
+                await db.LadderWeekSlots.Where(s => s.WeekId == weekId).ExecuteDeleteAsync();
+                db.LadderWeekSlots.AddRange(slots.Select(s => new LadderWeekSlot {
+                    WeekId = weekId, PlayerId = s.PlayerId, PlayingPlayerId = s.PlayingPlayerId, Court = s.Court,
+                    Seat = s.Seat, Deduction = s.Deduction, DeductionReason = s.Reason?.Trim()
+                }));
+                return null;
+            });
+
+        [HttpPost("{weekId:int}/games")]
+        [SameOrigin]
+        public Task<IActionResult> Generate(int leagueId, int weekId, VersionInput input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, _) =>
+            {
+                if (await db.LadderGames.AnyAsync(game => game.WeekId == weekId))
+                    return Conflict(new { message = "This week's games have already been generated." });
+                var rules = ReadRules(week);
+                var slots = await Slots(db, weekId);
+                if (slots.Length != rules.Courts * 6) return Invalid("Finish court assignments before generating games.");
+                if (rules.RequireAttendance)
+                {
+                    var start = week.GameDate.ToDateTime(TimeOnly.MinValue);
+                    var end = start.AddDays(1);
+                    var registered = slots.Where(s => s.PlayingPlayerId == s.PlayerId).Select(s => s.PlayerId).ToArray();
+                    var count = await db.PlayerSignIn.Where(p => registered.Contains(p.PlayerId) &&
+                        p.LeagueId == leagueId && p.DateTime >= start && p.DateTime < end).Select(p => p.PlayerId).Distinct().CountAsync();
+                    if (count != registered.Length) return Invalid("Confirm attendance for the assigned game date or assign substitutes.");
+                }
+                foreach (var court in slots.GroupBy(slot => slot.Court))
+                    db.LadderGames.AddRange(LadderCompetition.Generate(court.Select(slot => slot.PlayerId).ToArray())
+                        .Select((game, index) => new LadderGame {
+                            WeekId = weekId, Court = court.Key, Number = index + 1, TeamIds = JsonSerializer.Serialize(game)
+                        }));
+                return null;
+            });
+
+        [HttpPut("{weekId:int}/games/{court:int}/{game:int}")]
+        [SameOrigin]
+        public Task<IActionResult> Score(int leagueId, int weekId, int court, int game, ResultInput input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, user) =>
+            {
+                var row = await db.LadderGames.FindAsync(weekId, court, game);
+                if (row == null) return NotFound();
+                var rules = ReadRules(week);
+                if ((input.First == null) != (input.Second == null) || input.First > 10000 || input.Second > 10000 ||
+                    (input.First.HasValue && !LadderCompetition.IsFinalScore(new(input.First.Value, input.Second.Value), rules.Target, rules.Margin)))
+                    return Invalid("Enter both scores and follow the saved target and winning margin.");
+                row.FirstScore = input.First;
+                row.SecondScore = input.Second;
+                row.RecordedBy = user;
+                row.UpdatedUtc = DateTimeOffset.UtcNow;
+                return null;
+            });
+
+        [HttpPost("{weekId:int}/movement")]
+        [SameOrigin]
+        public async Task<IActionResult> Preview(int leagueId, int weekId, MovementInput input)
+        {
+            await using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            if (!await IsLadder(db, leagueId)) return NotFound();
+            var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.Id == weekId && w.LeagueId == leagueId);
+            if (week == null) return NotFound();
+            if (week.Version != input.Version) return Stale();
+            var plan = await Movement(db, week, input);
+            return plan.Error == null ? Ok(new { plan.Moves, plan.Results }) : Invalid(plan.Error);
+        }
+
+        [HttpPost("{weekId:int}/finalize")]
+        [SameOrigin]
+        public Task<IActionResult> FinalizeWeek(int leagueId, int weekId, MovementInput input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, user) =>
+            {
+                if (!input.Confirmed) return Invalid("Confirm the reviewed movement plan.");
+                var plan = await Movement(db, week, input);
+                if (plan.Error != null) return Invalid(plan.Error);
+                var next = plan.Moves.ToDictionary(move => move.PlayerId, move => move.To);
+                var slots = await Slots(db, weekId);
+                foreach (var slot in slots) slot.NextCourt = next[slot.PlayerId];
+                week.FinalizedUtc = DateTimeOffset.UtcNow;
+                week.FinalizedBy = user;
+                week.MovementDecision = JsonSerializer.Serialize(input);
+                return null;
+            });
+
+        [HttpPost("{weekId:int}/next")]
+        [SameOrigin]
+        public Task<IActionResult> BuildNext(int leagueId, int weekId, NextWeek input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, _) =>
+            {
+                if (week.FinalizedUtc == null || input.Date <= week.GameDate)
+                    return Invalid("Choose a later date after finalizing the current week.");
+                if (await db.LadderWeeks.AnyAsync(w => w.LeagueId == leagueId && w.WeekNumber > week.WeekNumber))
+                    return Conflict(new { message = "The next week's assignments already exist." });
+                var slots = await Slots(db, weekId);
+                if (slots.Any(slot => slot.NextCourt == null)) return Invalid("The movement plan is incomplete.");
+                var next = new LadderWeek { LeagueId = leagueId, WeekNumber = week.WeekNumber + 1, GameDate = input.Date,
+                    TimeZone = week.TimeZone, Rules = week.Rules, Version = Guid.NewGuid() };
+                db.LadderWeeks.Add(next);
+                await db.SaveChangesAsync();
+                db.LadderWeekSlots.AddRange(slots.GroupBy(slot => slot.NextCourt.Value).SelectMany(group =>
+                    group.OrderBy(slot => slot.Court).ThenBy(slot => slot.Seat).Select((slot, index) => new LadderWeekSlot {
+                        WeekId = next.Id, Court = group.Key, Seat = index + 1, PlayerId = slot.PlayerId, PlayingPlayerId = slot.PlayerId
+                    })));
+                return null;
+            }, allowFinalized: true);
+
+        private async Task<IActionResult> Change(int leagueId, int weekId, Guid version,
+            Func<DataContext, LadderWeek, int, Task<IActionResult>> change, bool allowFinalized = false)
+        {
+            await using var db = new DataContext();
+            if (!LeagueAccess.TryGetAccountId(User, out var user) || !LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            if (!await IsLadder(db, leagueId)) return NotFound();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            await Lock(db, leagueId);
+            var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.Id == weekId && w.LeagueId == leagueId);
+            if (week == null) return NotFound();
+            if (week.Version != version) return Stale();
+            if (!allowFinalized && week.FinalizedUtc != null)
+                return Conflict(new { message = "Finalized weeks are protected from ordinary edits." });
+            var error = await change(db, week, user);
+            if (error != null) return error;
+            week.Version = Guid.NewGuid();
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Ok(new { week.Version });
+        }
+
+        private static Task Lock(DataContext db, int leagueId) => db.Database.ExecuteSqlRawAsync(
+            "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000,'Ladder update is busy. Retry.',1;",
+            "LeagueHub:Ladder:" + leagueId);
+        private static Task<bool> IsLadder(DataContext db, int leagueId) =>
+            db.Leagues.AnyAsync(l => l.ID == leagueId && l.EventTypeId == 1 && l.Format == LeagueFormat.IndividualLadder);
+        private async Task<bool> CanView(DataContext db, int leagueId) => await IsLadder(db, leagueId) &&
+            (LeagueAccess.CanManage(User, db, leagueId) || (LeagueAccess.TryGetAccountId(User, out var user) &&
+                await db.UsersPlayer.AnyAsync(link => link.UserId == user && db.PlayersLeagues.Any(
+                    entry => entry.LeagueID == leagueId && entry.PlayerID == link.PlayerId))));
+        private static Rules ReadRules(LadderWeek week) => JsonSerializer.Deserialize<Rules>(week.Rules);
+        private static Task<LadderWeekSlot[]> Slots(DataContext db, int id) =>
+            db.LadderWeekSlots.Where(s => s.WeekId == id).OrderBy(s => s.Court).ThenBy(s => s.Seat).ToArrayAsync();
+        private static Task<LadderGame[]> Games(DataContext db, int id) =>
+            db.LadderGames.Where(g => g.WeekId == id).OrderBy(g => g.Court).ThenBy(g => g.Number).ToArrayAsync();
+        private static LadderCompetition.Court[] Results(LadderWeekSlot[] slots, LadderGame[] games, Rules rules) =>
+            slots.GroupBy(slot => slot.Court).Select(court =>
+            {
+                var saved = games.Where(game => game.Court == court.Key).OrderBy(game => game.Number).ToArray();
+                return new LadderCompetition.Court(court.Key, LadderCompetition.ScoreCourt(
+                    court.Select(slot => new LadderCompetition.Slot(slot.PlayerId, slot.PlayingPlayerId, slot.Deduction)).ToArray(),
+                    saved.Select(game => new LadderCompetition.Score(game.FirstScore.Value, game.SecondScore.Value)).ToArray(),
+                    rules.Target, rules.Margin,
+                    saved.Select(game => JsonSerializer.Deserialize<LadderCompetition.Game>(game.TeamIds)).ToArray()));
+            }).ToArray();
+
+        private sealed record MovementPlan(string Error, LadderCompetition.Move[] Moves = null, LadderCompetition.Court[] Results = null);
+        private static async Task<MovementPlan> Movement(DataContext db, LadderWeek week, MovementInput input)
+        {
+            var rules = ReadRules(week);
+            var games = await Games(db, week.Id);
+            if (games.Length != rules.Courts * 10 || games.Any(game => !game.FirstScore.HasValue || !game.SecondScore.HasValue))
+                return new("Complete every game before reviewing movement.");
+            if ((input.Exchanges != null || input.TieRanks != null) && (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 500))
+                return new("Record a reason when resolving ties or approving a reduced exchange.");
+            try
+            {
+                var results = Results(await Slots(db, week.Id), games, rules);
+                return new(null, LadderCompetition.PreviewMovement(results, rules.Exchanges, rules.RestrictSubstitutes,
+                    input.Exchanges, input.TieRanks), results);
+            }
+            catch (ArgumentException error) { return new(error.Message); }
+            catch (InvalidOperationException error) { return new(error.Message); }
+        }
+        private BadRequestObjectResult Invalid(string message) => BadRequest(new { message });
+        private ConflictObjectResult Stale() => Conflict(new { message = "The week changed. Reload and try again." });
+    }
+}

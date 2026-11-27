@@ -709,6 +709,9 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!LeagueAccess.CanManage(User, context, league.ID))
                 return Forbid();
 
+            if (!Services.LeagueFormatPolicy.AllowsKingQueen(league.Format))
+                return Conflict("This league format does not use King/Queen scoring.");
+
             foreach (var score in request.RoundScores)
             {
                 var storedTeamId = score.Id > 0
@@ -793,6 +796,9 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!LeagueAccess.CanManage(User, context, leagueId))
                 return Forbid();
 
+            if (!Services.LeagueFormatPolicy.AllowsKingQueen(context, leagueId))
+                return Conflict("This league format does not use King/Queen scores.");
+
             if (IsGuidedTournamentTeam(context, dto.KingQueenTeamId))
                 return Conflict("Guided tournament assignments are managed in Tournament Center.");
             kingQueenPlayer.isSubScore = dto.IsSubScore;
@@ -855,6 +861,9 @@ namespace Allport_s_League_Scrambler.Controllers
 
                 var leagueId = existingLeague.ID;
 
+                if (!Services.LeagueFormatPolicy.AllowsKingQueen(existingLeague.Format))
+                    return Conflict("This league format does not use saved King/Queen teams.");
+
                 if (context.TournamentConfigurations.Any(row => row.LeagueId == leagueId))
                     return Conflict("Generate tournament rounds in Tournament Center.");
 
@@ -911,6 +920,9 @@ namespace Allport_s_League_Scrambler.Controllers
                     return Forbid();
 
                 var leagueId = existingLeague.ID;
+
+                if (!Services.LeagueFormatPolicy.AllowsKingQueen(existingLeague.Format))
+                    return Conflict("This league format does not use saved King/Queen teams.");
 
                 if (context.TournamentConfigurations.Any(row => row.LeagueId == leagueId))
                     return Conflict("Save tournament rounds in Tournament Center.");
@@ -1253,6 +1265,9 @@ namespace Allport_s_League_Scrambler.Controllers
                 !LeagueAccess.CanManage(User, context, sc.LeagueId) ||
                 !context.Leagues.Any(l => l.ID == sc.LeagueId)))
                 return Forbid();
+
+            if (scores.Select(score => score.LeagueId).Distinct().Any(id => !Services.LeagueFormatPolicy.AllowsKingQueen(context, id)))
+                return Conflict("This league format does not use King/Queen scores.");
 
             if (scores.Any(score => context.TournamentConfigurations.Any(row => row.LeagueId == score.LeagueId)))
                 return Conflict("Enter guided tournament scores in Tournament Center.");
@@ -2216,7 +2231,8 @@ namespace Allport_s_League_Scrambler.Controllers
         [SameOrigin]
         [Authorize]
         public async Task<IActionResult> AddNewLeague(string leagueName, [FromQuery] int eventTypeId = 1,
-            [FromQuery] DateOnly? eventDate = null, [FromQuery] int? venueId = null)
+            [FromQuery] DateOnly? eventDate = null, [FromQuery] int? venueId = null,
+            [FromQuery] LeagueFormat format = LeagueFormat.TeamPlayAndKingQueen)
         {
             if (!LeagueAccess.TryGetAccountId(User, out var ownerId))
                 return Forbid();
@@ -2224,6 +2240,10 @@ namespace Allport_s_League_Scrambler.Controllers
             if (eventTypeId != 2 && !isAdmin && !User.IsInRole("Manager")) return Forbid();
 
             leagueName = leagueName?.Trim();
+            if (!ModelState.IsValid || !Enum.IsDefined(format))
+                return BadRequest(new { message = "Choose a valid league format." });
+            if (format != LeagueFormat.TeamPlayAndKingQueen)
+                return BadRequest(new { message = "This league format is not available yet." });
             if (!ModelState.IsValid || string.IsNullOrEmpty(leagueName) || leagueName.Length > 50)
                 return BadRequest(new { message = "Enter an event name of 50 characters or fewer and choose a valid event type and date." });
 

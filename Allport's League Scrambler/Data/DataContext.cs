@@ -15,6 +15,13 @@ namespace Allport_s_League_Scrambler.Data
         public DbSet<PickupGameSet> PickupGameSets { get; set; }
         public DbSet<PickupVenue> PickupVenues { get; set; }
         public DbSet<FacilityProfile> FacilityProfiles { get; set; }
+        public DbSet<LadderWeek> LadderWeeks { get; set; }
+        public DbSet<LadderWeekSlot> LadderWeekSlots { get; set; }
+        public DbSet<LadderGame> LadderGames { get; set; }
+        public DbSet<CasualSession> CasualSessions { get; set; }
+        public DbSet<CasualParticipant> CasualParticipants { get; set; }
+        public DbSet<CasualScore> CasualScores { get; set; }
+        public DbSet<CasualSessionAudit> CasualSessionAudits { get; set; }
         public DbSet<EventFacility> EventFacilities { get; set; }
         public DbSet<FacilityProviderIdentity> FacilityProviderIdentities { get; set; }
         public DbSet<FacilityMerge> FacilityMerges { get; set; }
@@ -75,6 +82,35 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<FacilityMerge>().ToTable("FacilityMerge", "dbo").HasIndex(row => row.TargetVenueId);
             facility.HasOne(row => row.Venue).WithOne().HasForeignKey<FacilityProfile>(row => row.VenueId)
                 .OnDelete(DeleteBehavior.Cascade);
+            var ladderWeek = modelBuilder.Entity<LadderWeek>().ToTable("LadderWeek", "dbo");
+            ladderWeek.Property(row => row.Version).IsConcurrencyToken();
+            ladderWeek.HasIndex(row => new { row.LeagueId, row.WeekNumber }).IsUnique();
+            ladderWeek.HasOne<LeagueType>().WithMany().HasForeignKey(row => row.LeagueId).OnDelete(DeleteBehavior.Restrict);
+            var ladderSlot = modelBuilder.Entity<LadderWeekSlot>().ToTable("LadderWeekSlot", "dbo");
+            ladderSlot.HasKey(row => new { row.WeekId, row.PlayerId });
+            ladderSlot.HasIndex(row => new { row.WeekId, row.PlayingPlayerId }).IsUnique();
+            ladderSlot.HasIndex(row => new { row.WeekId, row.Court, row.Seat }).IsUnique();
+            ladderSlot.HasOne<LadderWeek>().WithMany().HasForeignKey(row => row.WeekId).OnDelete(DeleteBehavior.Restrict);
+            ladderSlot.HasOne<Player>().WithMany().HasForeignKey(row => row.PlayerId).OnDelete(DeleteBehavior.Restrict);
+            ladderSlot.HasOne<Player>().WithMany().HasForeignKey(row => row.PlayingPlayerId).OnDelete(DeleteBehavior.Restrict);
+            var ladderGame = modelBuilder.Entity<LadderGame>().ToTable("LadderGame", "dbo");
+            ladderGame.HasKey(row => new { row.WeekId, row.Court, row.Number });
+            ladderGame.HasOne<LadderWeek>().WithMany().HasForeignKey(row => row.WeekId).OnDelete(DeleteBehavior.Restrict);
+
+            var casualSession = modelBuilder.Entity<CasualSession>().ToTable("CasualSession", "dbo");
+            casualSession.Property(row => row.Version).IsConcurrencyToken();
+            casualSession.HasIndex(row => new { row.LeagueId, row.LocalDate, row.LocalTime });
+            casualSession.HasOne<LeagueType>().WithMany().HasForeignKey(row => row.LeagueId).OnDelete(DeleteBehavior.Restrict);
+            var casualParticipant = modelBuilder.Entity<CasualParticipant>().ToTable("CasualParticipant", "dbo");
+            casualParticipant.HasKey(row => new { row.SessionId, row.PlayerId });
+            casualParticipant.HasOne<CasualSession>().WithMany().HasForeignKey(row => row.SessionId).OnDelete(DeleteBehavior.Restrict);
+            casualParticipant.HasOne<Player>().WithMany().HasForeignKey(row => row.PlayerId).OnDelete(DeleteBehavior.Restrict);
+            var casualScore = modelBuilder.Entity<CasualScore>().ToTable("CasualScore", "dbo");
+            casualScore.HasKey(row => new { row.SessionId, row.PlayerId, row.Position });
+            casualScore.HasOne<CasualParticipant>().WithMany().HasForeignKey(row => new { row.SessionId, row.PlayerId }).OnDelete(DeleteBehavior.Restrict);
+            var casualAudit = modelBuilder.Entity<CasualSessionAudit>().ToTable("CasualSessionAudit", "dbo");
+            casualAudit.HasOne<CasualSession>().WithMany().HasForeignKey(row => row.SessionId).OnDelete(DeleteBehavior.Restrict);
+
             var eventFacility = modelBuilder.Entity<EventFacility>().ToTable("EventFacility", "dbo");
             eventFacility.HasOne(row => row.League).WithOne().HasForeignKey<EventFacility>(row => row.LeagueId)
                 .OnDelete(DeleteBehavior.Cascade);
@@ -95,6 +131,9 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<PlayersLeague>().ToTable("PlayersLeague", "dbo");
             modelBuilder.Entity<LeagueType>().ToTable("LeagueType", "dbo");
             modelBuilder.Entity<LeagueType>().Property(e => e.IsActive).HasDefaultValue(true);
+            modelBuilder.Entity<LeagueType>().Property(e => e.Format).HasDefaultValue(LeagueFormat.TeamPlayAndKingQueen);
+            modelBuilder.Entity<LeagueType>().ToTable(table => table.HasCheckConstraint("CK_LeagueType_Format",
+                "[Format] BETWEEN 0 AND 4 AND (EventTypeId = 1 OR [Format] = 0)"));
             modelBuilder.Entity<EventType>().ToTable("EventType", "dbo");
             var tournament = modelBuilder.Entity<TournamentConfiguration>().ToTable("TournamentConfiguration", "dbo");
             tournament.HasKey(details => details.LeagueId);

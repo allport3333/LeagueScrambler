@@ -50,6 +50,8 @@ namespace Allport_s_League_Scrambler.Controllers
             using (var context = new DataContext())
             {
                 if (!LeagueAccess.CanManage(User, context, dto.LeagueId)) return Forbid();
+                if (!Services.LeagueFormatPolicy.AllowsFixedTeams(context, dto.LeagueId))
+                    return Conflict("This league format does not use fixed team scores.");
                 using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     // Serialize this screen's saves within a league, including standings recalculation.

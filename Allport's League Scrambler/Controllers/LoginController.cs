@@ -588,7 +588,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
             var userLeagues = await leagues.OrderByDescending(league => league.ID).Select(league => new
             {
-                league.ID, league.LeagueName, league.EventTypeId, league.IsActive,
+                league.ID, league.LeagueName, league.EventTypeId, league.IsActive, league.Format,
                 EventDate = _context.TournamentConfigurations.Where(c => c.LeagueId == league.ID && c.EventDate != default(DateOnly))
                     .Select(c => (DateOnly?)c.EventDate).FirstOrDefault(),
                 Season = _context.EventFacilities.Where(e => e.LeagueId == league.ID).Select(e => e.Season).FirstOrDefault(),
