@@ -29,6 +29,7 @@ import { GoogleSignInComponent } from './google-auth/google-sign-in.component';
 import { HomeComponent } from './home/home.component';
 import { AccountRecoveryComponent } from './account-recovery.component';
 import { ScramblerComponent } from './scrambler/scrambler.component';
+import { leagueFormatGuard } from './league-format.guard';
 import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
 import { LeagueManagementGuard, ScramblerWorkspaceComponent, WorkspaceRouteComponent, LeagueManagementDeniedComponent, requireSignedInTournament } from './scrambler/scrambler-workspace.component';
 import { FetchDataComponent } from './fetch-data/fetch-data.component';
@@ -191,11 +192,11 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'terms', title: "Terms of Service | Allport's League Hub", loadComponent: () => import('./legal/legal.component').then(m => m.LegalComponent) },
             { path: '', component: HomeComponent, pathMatch: 'full' },
             { path: '', component: ScramblerWorkspaceComponent, children: [
-                    { path: 'scrambler', component: WorkspaceRouteComponent },
+                    { path: 'scrambler', component: WorkspaceRouteComponent, canActivate: [leagueFormatGuard], data: { competition: 'kq' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
-            { path: 'team-scores', component: TeamScoresComponent },
+            { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'player-scores', component: PlayerScoresComponent },
             { path: 'schedule', component: ScheduleComponent },
             { path: 'resetpassword', component: ResetPasswordComponent },
@@ -205,12 +206,12 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },
             { path: 'past-leagues', loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
             { path: 'past-tournaments', data: { tournaments: true }, loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
-            { path: 'league-dashboard', component: LeagueDashboardComponent },
+            { path: 'league-dashboard', component: LeagueDashboardComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'faq', component: FaqComponent },
             { path: 'install-locally', component: InstallLocallyComponent },
             { path: '', component: KingQueenNavigationComponent, children: [
-                { path: 'standings', component: LeagueStandingsComponent },
-                { path: 'kqmatchups', component: KqmatchupsComponent }
+                { path: 'standings', component: LeagueStandingsComponent, canActivate: [leagueFormatGuard], data: { competition: 'kq' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
+                { path: 'kqmatchups', component: KqmatchupsComponent, canActivate: [leagueFormatGuard], data: { competition: 'kq' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' }
             ] }
         ], {}),
         ServiceWorkerModule.register('ngsw-worker.js', { enabled: environment.production }),

@@ -33,9 +33,10 @@ interface MatchupEditor {
 export class TeamScoresComponent implements OnInit, OnDestroy {
     selectedWorkspaceTab = 0;
 
-    revealWorkspaceTab(workspace: HTMLElement): void {
+    revealWorkspaceTab(workspace: HTMLElement, index: number): void {
         requestAnimationFrame(() => workspace.querySelector('[role="tab"][aria-selected="true"]')
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+        if (index === 0 && this.isActionAllowed && !this.anySaving() && !this.hasScoreDrafts()) this.loadMatchups();
     }
     teams: LeagueTeams[] = [];
     selectedLeague: string;

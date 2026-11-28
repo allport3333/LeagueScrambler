@@ -1,4 +1,4 @@
-import { LeagueFormat, leagueFormatLabels } from '../data-models/league-format';
+import { LeagueFormat, leagueFormatLabels, leagueFormatOptions, supportsFixedTeams, supportsKingQueen } from '../data-models/league-format';
 import { ScrambleDraftComponent, scrambleDraftDialogOptions } from './scramble-draft.component';
 import { buildScrambleDraft, ScrambleDraft } from './scramble-draft';
 import { transferTeamPlayer } from './team-assignment';
@@ -1120,6 +1120,10 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
 
     onLeagueSelected(league: Leagues): void {
+        if (league?.id !== this.selectedLeagueDto?.id || league?.format !== this.selectedLeagueDto?.format) {
+            this.formatDraft = league?.format ?? LeagueFormat.TeamPlayAndKingQueen;
+            this.formatError = '';
+        }
         this.selectedLeagueDto = league;
 
         if (this.selectedLeagueDto != null) {
@@ -1452,9 +1456,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.queriedScrambles = [];
             }
             if (selectedLeague.leagueId !== null && selectedLeague.leagueName !== null) {
+                this.formatDraft = null;
+                this.formatError = '';
                 this.leagueId = selectedLeague.leagueId;
                 this.selectedLeague = selectedLeague.leagueName;
-                this.selectedLeagueDto = {
+                this.selectedLeagueDto = this.leagueService.leaguesAvailable.find(league => league.id === this.leagueId) ?? {
                     id: selectedLeague.leagueId,
                     leagueName: selectedLeague.leagueName
                 };
@@ -1515,7 +1521,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.createdLeagueId = null;
                 this.leagueCreationPending = false;
                 if (access.canManage) {
-                    this.managementTabIndex = 4;
+                    this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
                     if (this.workspaceSection === 'league-management' && this.creatingLeague)
                         void this.router.navigate(['/league-management'], {replaceUrl: true});
                 }
@@ -1524,7 +1530,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         }));
         this.managementAccess.add(this.authService.authenticationState$.pipe(switchMap(loggedIn =>
             loggedIn ? this.leagueService.getLeagues() : this.playerService.GetLeagues()
-        ), catchError(() => of([]))).subscribe(leagues => { this.leaguesAvailable = leagues; }));
+        ), catchError(() => of([]))).subscribe(leagues => {
+            this.leaguesAvailable = leagues;
+            const selected = leagues.find(league => league.id === this.leagueId);
+            if (selected) this.selectedLeagueDto = selected;
+        }));
     }
 
     ngAfterViewInit() {
@@ -2475,6 +2485,49 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     creationVenueId: number | null = null;
+    creationFormat = LeagueFormat.TeamPlayAndKingQueen;
+    formatDraft: LeagueFormat | null = null;
+    get selectedFormat(): LeagueFormat { return this.selectedLeagueDto?.format ?? LeagueFormat.TeamPlayAndKingQueen; }
+    readonly leagueFormatOptions = leagueFormatOptions;
+    formatError = '';
+    savingFormat = false;
+
+    get supportsFixedTeams(): boolean {
+        return supportsFixedTeams(this.selectedLeagueDto?.format);
+    }
+
+    get supportsKingQueen(): boolean {
+        return supportsKingQueen(this.selectedLeagueDto?.format);
+    }
+
+    get canEditLeagueFormat(): boolean {
+        return this.selectedLeagueDto?.eventTypeId === 1 && (this.supportsFixedTeams || this.supportsKingQueen);
+    }
+
+    saveLeagueFormat(): void {
+        if (!this.canEditLeagueFormat || !this.isActionAllowed || this.savingFormat || this.formatDraft == null) return;
+        const leagueId = this.leagueId;
+        this.savingFormat = true;
+        this.formatError = '';
+        this.playerService.updateLeagueFormat(leagueId, this.formatDraft).subscribe({
+            next: () => this.leagueService.getLeagues().subscribe({
+                next: leagues => {
+                    this.savingFormat = false;
+                    const updated = leagues.find(league => league.id === leagueId);
+                    if (updated && this.leagueId === leagueId) {
+                        this.onLeagueSelected(updated);
+                        this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
+                    }
+                    this.showSnackBar('League format saved.');
+                },
+                error: () => { this.savingFormat = false; this.formatError = 'Format saved. Reload the page to see the change.'; }
+            }),
+            error: error => {
+                this.savingFormat = false;
+                if (this.leagueId === leagueId) this.formatError = error.error?.message || 'Could not save the league format.';
+            }
+        });
+    }
     get isLadderFormat(): boolean {
         return this.selectedLeagueDto?.format === LeagueFormat.IndividualLadder;
     }
@@ -2493,11 +2546,13 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
         this.creationError = '';
         this.leagueCreationPending = true;
-        this.playerService.AddNewLeague(name, eventTypeId, eventDate, eventTypeId === 3 ? null : this.creationVenueId).subscribe({
+        this.playerService.AddNewLeague(name, eventTypeId, eventDate, eventTypeId === 3 ? null : this.creationVenueId,
+            eventTypeId === 1 ? this.creationFormat : LeagueFormat.TeamPlayAndKingQueen).subscribe({
             next: created => {
                 this.showSnackBar('League created.');
                 this.LeagueForm.reset();
                 this.creationVenueId = null;
+                this.creationFormat = LeagueFormat.TeamPlayAndKingQueen;
                 this.leagueService.getLeagues().subscribe({
                     next: leagues => {
                         if (!leagues.some(league => league.id === created.id)) {

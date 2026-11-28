@@ -7,6 +7,7 @@ import {LoginService} from '../services/login.service';
 import {StatisticsService} from '../services/statistics.service';
 import {PlayerService} from '../services/player.service';
 import {transformKingQueenStandings} from '../league-standings/king-queen-standings';
+import {LeagueFormat, supportsFixedTeams, supportsKingQueen} from '../data-models/league-format';
 @Component({
     selector: 'app-player-home-dashboard', templateUrl: './player-home-dashboard.component.html', styleUrls: ['./player-home-dashboard.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -18,6 +19,7 @@ export class PlayerHomeDashboardComponent implements OnInit,OnDestroy {
  standings:any[]=[];recent:any[]=[];upcoming:any[]=[];ownTeamIds:number[]=[];teamsReady=false;standingsError='';recentError='';
  latestKq:any=null;kqError='';currentStanding:any=null;standingLoading=false;standingError='';
  nextGameSettled=false; overviewSettled=false; standingSettled=false;
+ nextLeagueDate: Date | null = null;
  get initialLoading(): boolean { return !this.accountReady || !!(this.playerId && this.leagueId && (!this.overviewSettled || !this.nextGameSettled || !this.standingSettled)); }
  private standingRequest:Subscription;
  private refreshing=false;
@@ -29,19 +31,38 @@ export class PlayerHomeDashboardComponent implements OnInit,OnDestroy {
   this.subscriptions.add(this.login.getUsersPlayer().subscribe(value=>{this.playerId=value&&value.playerId||null;this.accountReady=true;this.loadOverview();},error=>{this.accountReady=true;if(error.status!==404)this.accountError='Unable to load your player association. Please refresh or sign in again.';}));
  }
  get isTournament(): boolean { return this.leagues.leaguesAvailable.some(event => event.id === this.leagueId && event.eventTypeId === 2); }
+ get format() { return this.leagues.leaguesAvailable.find(event => event.id === this.leagueId)?.format; }
+ get showTeamResults() { return supportsFixedTeams(this.format); }
+ get showKingQueenResults() { return supportsKingQueen(this.format); }
+ get kingQueenOnly() { return this.format === LeagueFormat.KingQueenOnly; }
  get ownStandings():any[]{return this.standings.filter(row=>this.ownTeamIds.indexOf(row.teamId)>=0);}
  acceptGames(event:any){if(event.playerId!==this.playerId||event.leagueId!==this.leagueId)return;this.teamsReady=true;this.ownTeamIds=event.result.ownTeamIds||[];this.upcoming=event.result.upcoming||[];}
  loadOverview(force=false){const key=this.playerId+':'+this.leagueId;if(!force&&key===this.key)return;this.key=key;const version=++this.version;if(this.request)this.request.unsubscribe();if(this.standingRequest)this.standingRequest.unsubscribe();if(!force){
    this.currentStanding=null;this.standingLoading=false;this.standingError='';this.latestKq=null;this.kqError='';
    this.standings=[];this.recent=[];this.upcoming=[];this.ownTeamIds=[];this.teamsReady=false;
-   this.overviewSettled=false;this.nextGameSettled=false;this.standingSettled=false;
+   this.overviewSettled=false;this.nextGameSettled=!this.showTeamResults;this.standingSettled=false;this.nextLeagueDate=null;
    this.standingsError='';this.recentError='';this.overviewLoading=false;
   }
   this.refreshing=false;
   if(!(this.playerId>0&&this.leagueId>0))return;
   this.overviewLoading=!force;this.refreshing=force;
-  this.loadCurrentStanding(version,force);
-  this.request=forkJoin(this.stats.getLeagueStandings(this.leagueId).pipe(catchError(()=>of(null))),this.stats.getLeagueTeamScores(this.playerId,this.leagueId).pipe(catchError(()=>of(null))),this.stats.getDetailedPerformanceStats(this.playerId,this.leagueId).pipe(catchError(()=>of(null)))).subscribe(([standings,recent,kq])=>{if(version!==this.version)return;this.overviewLoading=false;this.refreshing=false;this.overviewSettled=true;this.standingsError='';this.recentError='';this.kqError='';
+  if (this.showKingQueenResults) this.loadCurrentStanding(version,force);
+  else this.standingSettled = true;
+  this.request=forkJoin(
+   this.showTeamResults ? this.stats.getLeagueStandings(this.leagueId).pipe(catchError(()=>of(null))) : of([]),
+   this.showTeamResults ? this.stats.getLeagueTeamScores(this.playerId,this.leagueId).pipe(catchError(()=>of(null))) : of([]),
+   this.showKingQueenResults ? this.stats.getDetailedPerformanceStats(this.playerId,this.leagueId).pipe(catchError(()=>of(null))) : of(null),
+   this.kingQueenOnly ? this.login.getSettingValue('dayOfLeague',this.leagueId).pipe(catchError(()=>of(null))) : of(null)
+  ).subscribe(([standings,recent,kq,leagueDay])=>{if(version!==this.version)return;this.overviewLoading=false;this.refreshing=false;this.overviewSettled=true;this.standingsError='';this.recentError='';this.kqError='';
+   if (leagueDay) {
+    const weekdays = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const day = weekdays.indexOf(leagueDay);
+    const date = this.gameDate(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'}).format(new Date()));
+    if (day >= 0) {
+     date.setDate(date.getDate()+(day-date.getDay()+7)%7);
+     this.nextLeagueDate = date;
+    }
+   }
    if(kq && Array.isArray(kq.scrambleTotals)){
     const dated=kq.scrambleTotals.filter(game=>game.dateOfTeam && !String(game.dateOfTeam).startsWith('0001') && Number.isFinite(new Date(game.dateOfTeam).getTime()));
     this.latestKq=dated.slice().sort((a,b)=>new Date(b.dateOfTeam).getTime()-new Date(a.dateOfTeam).getTime() || b.scrambleNumber-a.scrambleNumber)[0]||null;

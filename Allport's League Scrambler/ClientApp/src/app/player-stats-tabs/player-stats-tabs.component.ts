@@ -4,6 +4,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { LeagueService } from '../services/league.service';
 import { StatisticsService } from '../services/statistics.service';
+import { LeagueFormat } from '../data-models/league-format';
 @Component({
     selector: 'app-player-stats-tabs', templateUrl: './player-stats-tabs.component.html', styleUrls: ['./player-stats-tabs.component.css', './profile-statistics.shared.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -16,7 +17,12 @@ export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
     private invalidLeagueRequest = false;
     private headerRequest: Subscription;
     get selectingLeague(): boolean { return this.resolvingLeague; }
-    readonly tabKeys = ['kq', 'team', 'player'];
+    get tabKeys(): string[] {
+        const format = this.leagues.leaguesAvailable.find(league => league.id === this.selectedLeagueId)?.format;
+        if (format === LeagueFormat.TeamPlayOnly) return ['team'];
+        if (format === LeagueFormat.KingQueenOnly) return ['kq'];
+        return ['kq', 'team', 'player'];
+    }
     constructor(private route: ActivatedRoute, private router: Router, private leagues: LeagueService, private stats: StatisticsService) { onLeagueResume(() => { if (this.player && !this.loading && this.headerRequest?.closed) this.loadHeader(true); }); }
     ngOnInit() {
         this.subscriptions.add(this.route.params.subscribe(params => { this.playerId = Number(params.playerId); this.loadHeader(); }));
@@ -29,13 +35,14 @@ export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
                 this.resolvingLeague = true;
                 this.subscriptions.add(this.leagues.selectNavigationLeague(requested).subscribe(found => {
                     this.resolvingLeague = false; this.invalidLeagueRequest = !found; this.leagueError = found ? '' : 'The requested league is unavailable.';
-                    if (found) { this.syncUrl(); this.loadHeader(); }
+                    if (found) { this.activeTab = Math.max(0, this.tabKeys.indexOf(params.tab || 'kq')); this.syncUrl(); this.loadHeader(); }
                 }, () => { this.resolvingLeague = false; this.invalidLeagueRequest = true; this.leagueError = 'Unable to select the requested league.'; }));
             }
         }));
         this.subscriptions.add(this.leagues.selectedLeague$.subscribe(selected => {
             if (this.invalidLeagueRequest && this.selectedLeagueId && selected.leagueId && this.selectedLeagueId !== selected.leagueId) { this.invalidLeagueRequest = false; }
             this.selectedLeagueId = selected.leagueId; this.selectedLeagueName = selected.leagueName;
+            this.activeTab = Math.max(0, this.tabKeys.indexOf(this.route.snapshot.queryParams.tab || 'kq'));
             if (!this.resolvingLeague && !this.invalidLeagueRequest) { this.leagueError = ''; this.syncUrl(); }
             this.loadHeader();
         }));

@@ -10,6 +10,7 @@ import { AuthService } from '../auth.service';
 import { LeagueService } from '../services/league.service';
 import { eventDestination, isHistoricalEvent } from '../event-selection';
 import { Leagues } from '../data-models/leagues.model';
+import { LeagueFormat, supportsFixedTeams, supportsKingQueen } from '../data-models/league-format';
 import { forkJoin, interval, of, throwError, Subscription } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
@@ -84,6 +85,8 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     get primaryDestinations(): NavItem[] {
         const tournament = this.leagues?.find(event => event.id === this.selectedLeagueId && event.eventTypeId === 2);
         const items = this.destinations.filter(item =>
+            (supportsFixedTeams(this.selectedEvent?.format) || !['/team-scores', '/league-dashboard'].includes(String(item.route))) &&
+            (supportsKingQueen(this.selectedEvent?.format) || !['/scrambler', '/standings'].includes(String(item.route))) &&
             (!tournament || (item.label !== 'Manage' && !['/sign-in', '/team-scores', '/league-dashboard', '/scrambler'].some(route => route === item.route))) &&
             (!item.signedInOnly || (this.authenticationChecked && this.loggedIn)) &&
             (!item.roles || item.roles.includes(this.userRole)))
@@ -115,7 +118,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (!this.authenticationChecked) return null;
         const children: NavLink[] = [];
         if (this.loggedIn && this.playerId) {
-            children.push({ label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId], queryParams: { leagueId: this.selectedLeagueId, tab: 'kq' } });
+            children.push({ label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId], queryParams: { leagueId: this.selectedLeagueId, tab: this.selectedEvent?.format === LeagueFormat.TeamPlayOnly ? 'team' : 'kq' } });
         }
         children.push(
             { label: 'Appearance', icon: 'palette', action: 'appearance' },

@@ -4,7 +4,7 @@ Existing leagues and tournaments use format 0. Migration 007 adds the shared for
 
 Migration 010 adds the finalized Ladder score correction audit. Corrections update the game score and derived standings, while retaining the published movement and later court assignments. The League Setup correction panel is available to authorized administrators of Ladder leagues with finalized weeks.
 
-Creation currently accepts only the Combined format. Do not enable the other values until their navigation, management, and player workflows are ready. The database-backed tests set formats only on disposable fixtures so they can exercise the new APIs.
+League creation and League Setup offer Combined, Team Play Only, and King/Queen Only. Combined is the default. Format changes require event management access and are blocked once competition records exist. Ladder and Casual are displayed as in development. Their database-backed tests set those formats on disposable fixtures to exercise the APIs.
 
 Run the .NET checks using:
 
@@ -13,6 +13,7 @@ Run the .NET checks using:
 After building the web project in Release and Angular in production mode, apply any missing migrations through 010 to the disposable fixture database and run:
 
     node tests/functional/scripts/facilities.cjs
+    node tests/functional/scripts/league-formats.cjs
     node tests/functional/scripts/casual-league.cjs
     node tests/functional/scripts/ladder-league.cjs
 

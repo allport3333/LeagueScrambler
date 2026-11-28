@@ -6,6 +6,9 @@ namespace Allport_s_League_Scrambler.Services
 {
     public static class LeagueFormatPolicy
     {
+        public static bool IsAvailable(LeagueFormat format) =>
+            format is LeagueFormat.TeamPlayAndKingQueen or LeagueFormat.TeamPlayOnly or LeagueFormat.KingQueenOnly;
+
         public static bool AllowsFixedTeams(DataContext db, int leagueId) =>
             db.Leagues.Any(league => league.ID == leagueId &&
                 (league.Format == LeagueFormat.TeamPlayAndKingQueen || league.Format == LeagueFormat.TeamPlayOnly));

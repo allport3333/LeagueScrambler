@@ -1,5 +1,6 @@
 import { Router } from '@angular/router';
 import { Leagues } from './data-models/leagues.model';
+import { LeagueFormat } from './data-models/league-format';
 
 const eastern = 'America/Detroit';
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -23,6 +24,8 @@ export function isHistoricalEvent(event: Leagues, now: Date): boolean {
 
 export function eventDestination(router: Router, event: Leagues) {
     const id = event.id;
+    if (event.eventTypeId === 1 && event.format === LeagueFormat.KingQueenOnly)
+        return router.createUrlTree(['/'], {queryParams: {leagueId: id}});
     if (event.eventTypeId !== 2) return router.createUrlTree(['/league-dashboard'], {queryParams: {leagueId: id}});
     if (event.canManageTournament) return router.createUrlTree(['/tournament', id]);
     if (event.canViewTournamentRounds) return router.createUrlTree(['/tournament', id, 'rounds']);

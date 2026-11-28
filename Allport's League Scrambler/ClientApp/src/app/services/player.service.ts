@@ -311,9 +311,13 @@ export class PlayerService {
     }
 
 
-    public AddNewLeague(leagueName: string, eventTypeId = 1, eventDate?: string, venueId?: number | null) {
-        const params = {eventTypeId, ...(eventDate ? {eventDate} : {}), ...(venueId ? {venueId} : {})};
+    public AddNewLeague(leagueName: string, eventTypeId = 1, eventDate?: string, venueId?: number | null, format = 0) {
+        const params = {eventTypeId, format, ...(eventDate ? {eventDate} : {}), ...(venueId ? {venueId} : {})};
         return this.httpClient.post<Leagues>(this.baseUrl + 'api/ScrambleData/AddNewLeague/' + encodeURIComponent(leagueName), [], { params });
+    }
+
+    public updateLeagueFormat(leagueId: number, format: number) {
+        return this.httpClient.put<Pick<Leagues, 'format'>>(this.baseUrl + 'api/ScrambleData/UpdateLeagueFormat/' + leagueId, { format });
     }
 
     public signInPlayer(playerSignIn: PlayerSignIn): Observable<any> {

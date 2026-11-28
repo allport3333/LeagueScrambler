@@ -18,6 +18,13 @@ export class LeagueService {
     }); // Selected league as a BehaviorSubject
     selectedLeague$ = this.selectedLeagueSource.asObservable(); // Observable for other components to subscribe to
 
+    get preferredLeagueId(): number | null {
+        const selected = this.selectedLeagueSource.value.leagueId;
+        if (selected) return selected;
+        try { return Number(sessionStorage.getItem(this.selectionKey)) || null; }
+        catch { return null; }
+    }
+
     leaguesAvailable: Leagues[] = [];
     private readonly authorized = new BehaviorSubject<Leagues[] | null>(null);
     readonly authorizedLeagues$ = this.authorized.asObservable();

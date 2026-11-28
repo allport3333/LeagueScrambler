@@ -157,7 +157,7 @@ withPickupTestHost(async origin => {
             await organizer.setViewportSize({width, height: 850});
             await organizer.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
             const sections = menu.locator('h2 > button.event-category');
-            await expect(sections).toHaveCount(3);
+            await expect(sections).toHaveCount(4);
             const styles = await sections.evaluateAll(rows => rows.map(row => {
                 const style = getComputedStyle(row);
                 return [style.fontSize, style.fontWeight, style.paddingLeft, style.paddingRight, style.minHeight,

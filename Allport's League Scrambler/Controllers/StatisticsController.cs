@@ -140,7 +140,8 @@ namespace Allport_s_League_Scrambler.Controllers
         [Authorize(Policy = "LeagueManagement")]
         public IActionResult RecordLeagueTeamScore([FromBody] LeagueTeamScoreDto dto)
         {
-            var _context = new DataContext();
+            using var _context = new DataContext();
+            using var transaction = _context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
             // Make sure the "Team" and "OpponentTeam" actually exist:
             var mainTeam = _context.LeagueTeam.FirstOrDefault(t => t.Id == dto.TeamId);
             var oppTeam = _context.LeagueTeam.FirstOrDefault(t => t.Id == dto.OpponentsTeamId);
@@ -174,6 +175,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
             _context.LeagueTeamScore.Add(newScore);
             _context.SaveChanges();
+            transaction.Commit();
 
             return Ok(newScore);
         }

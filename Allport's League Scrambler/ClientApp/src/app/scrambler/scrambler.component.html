@@ -722,7 +722,7 @@ Apply Top Players (Male Standings)
         </mat-tab>
             }
             <!-- New Dropdown Retrieve Scramble Tab -->
-            @if (selectedLeague) {
+            @if (selectedLeague && supportsKingQueen) {
               <mat-tab label="Manage Scores">
                 <mat-card appearance="outlined" class="score-editor-card" style="margin-top: 20px; margin-bottom: 20px; background-color: var(--hub-surface, #eeeeee)">
                   @if (scoreListLoading || scoreEditorLoading) {
@@ -775,7 +775,7 @@ Apply Top Players (Male Standings)
                   }
                   @if (scoringScramble && !scoreEditorLoading) {
                     <section class="desktop-score-editor" aria-label="Desktop matchup score editors">
-                      <h5>Update Team Scores</h5>
+                      <h5>{{ supportsFixedTeams ? 'Update Team Scores' : 'Update King/Queen Round Scores' }}</h5>
                       <p class="desktop-sub-note">Sub Score switches save immediately. Save Round Scores saves the entire scramble.</p>
                       <div class="desktop-matchup-grid">
                         @for (pair of mobileScorePairs; track trackScorePair(matchIndex, pair); let matchIndex = $index) {
@@ -866,7 +866,7 @@ Apply Top Players (Male Standings)
                 </mat-card>
     </mat-tab>
   }
-  @if (selectedLeague) {
+  @if (selectedLeague && supportsFixedTeams) {
     <mat-tab label="Create Teams and Scores">
       <app-create-teams [selectedLeagueDto]="selectedLeagueDto"></app-create-teams>
     </mat-tab>
@@ -902,6 +902,18 @@ Apply Top Players (Male Standings)
 </div>
 </div>
 </div>
+<ng-template #formatPicker let-creating="creating">
+  <label>Competition format
+    <select class="form-control" aria-label="Competition format" [ngModel]="creating ? creationFormat : (formatDraft ?? selectedFormat)"
+      (ngModelChange)="creating ? (creationFormat = $event) : (formatDraft = $event)"
+      [ngModelOptions]="{standalone: true}" [disabled]="savingFormat || leagueCreationPending">
+      @for (option of leagueFormatOptions; track option.value) {
+        <option [ngValue]="option.value" [disabled]="!option.available">{{ option.label }}{{ option.available ? '' : ' (in development)' }}</option>
+      }
+    </select>
+  </label>
+  <p>{{ leagueFormatOptions[creating ? creationFormat : (formatDraft ?? selectedFormat)]?.description }}</p>
+</ng-template>
 @if (workspaceSection === 'league-management') {
 <section #managementWorkspace class="league-management-page consolidated-management">
 @if (managementAccessLoading || leagueCreationPending) {
@@ -927,6 +939,9 @@ Apply Top Players (Male Standings)
       <label [hidden]="eventType.value !== '2'">Tournament Date
         <input #eventDate type="date" class="form-control" [required]="eventType.value === '2'" (input)="creationError = ''" />
       </label>
+      @if (eventType.value === '1') {
+        <ng-container *ngTemplateOutlet="formatPicker; context: {creating: true}"></ng-container>
+      }
       <app-facility-picker [(venueId)]="creationVenueId"></app-facility-picker>
       <button mat-raised-button color="primary" [disabled]="LeagueForm.invalid || leagueCreationPending || (eventType.value === '2' && !eventDate.value)">
         {{ eventType.value === '2' ? 'Create Tournament' : eventType.value === '3' ? 'Create Pickup Event' : 'Create League' }}
@@ -1028,13 +1043,16 @@ Apply Top Players (Male Standings)
 }</section>
 </mat-card>
 </div></mat-tab>
-<mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts"></app-manage-schedule></mat-tab>
+@if (supportsFixedTeams) {
+  <mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts"></app-manage-schedule></mat-tab>
+}
 <mat-tab label="League Settings">
   <div class="container-fluid">
     <mat-card appearance="outlined" class="management-form-card management-settings-card" style="margin-top: 20px; margin-bottom: 20px; background-color: var(--hub-surface, #eeeeee)">
       <div style="margin: 20px;" class="tab-content d-flex flex-column align-items-center management-settings-grid">
         <h2>Modify League Settings</h2>
 
+        @if (supportsKingQueen) {
         <!-- Modify Drop Lowest Scores -->
         <mat-form-field appearance="outline" style="width: 300px; margin-bottom: 20px;">
           <mat-label>Drop Lowest Scores</mat-label>
@@ -1073,6 +1091,7 @@ Apply Top Players (Male Standings)
           </mat-select>
         </mat-form-field>
 
+        }
         <!-- Day of the League -->
         <mat-form-field appearance="outline" style="width: 300px; margin-bottom: 20px;">
           <mat-label>Day of the League</mat-label>
@@ -1085,6 +1104,7 @@ Apply Top Players (Male Standings)
           </mat-select>
         </mat-form-field>
 
+        @if (supportsKingQueen) {
         <!-- Standings Type -->
         <mat-form-field appearance="outline" style="width: 300px; margin-bottom: 20px;">
           <mat-label>Standings Type</mat-label>
@@ -1093,6 +1113,7 @@ Apply Top Players (Male Standings)
             <mat-option value="round">Round</mat-option>
           </mat-select>
         </mat-form-field>
+        }
         <!-- Save Button -->
         <div>
           <button class="action-success" mat-raised-button color="primary" (click)="saveSettings()">Save Settings</button>
@@ -1104,6 +1125,14 @@ Apply Top Players (Male Standings)
     @if (!isActionAllowed) { <p class="text-center">Select a league to configure it, or choose Create League from the event selector.</p> }
   @if (isActionAllowed) {
     <p class="setup-facility"><strong>League Format</strong> &middot; {{ currentLeagueFormat }}</p>
+    @if (canEditLeagueFormat) {
+      <div class="setup-facility">
+        <ng-container *ngTemplateOutlet="formatPicker; context: {creating: false}"></ng-container>
+        <button mat-stroked-button type="button" (click)="saveLeagueFormat()" [disabled]="savingFormat || formatDraft == null || formatDraft === selectedFormat">Save League Format</button>
+        <small class="d-block mt-1">Saved matchups or scores lock the league format.</small>
+        @if (formatError) { <p role="alert">{{ formatError }}</p> }
+      </div>
+    }
     @if (isLadderFormat) {
       @for (eventId of [leagueId]; track eventId) {
         <app-ladder-score-correction class="setup-facility" [leagueId]="eventId" />

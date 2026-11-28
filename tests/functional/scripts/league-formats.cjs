@@ -1,0 +1,195 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { chromium, expect } = require('@playwright/test');
+const { withPickupTestHost } = require('../helpers/pickup-test-host.cjs');
+
+withPickupTestHost(async origin => {
+    const browser = await chromium.launch({channel:'chrome'});
+    try {
+        const context = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
+        const page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        const token = randomUUID().slice(0,8);
+        const email = 'formats-'+token+'@example.invalid';
+        const password = randomUUID()+'Aa1!';
+        const post = (url,data) => context.request.post(origin+url,{headers:{Origin:origin},data});
+        const put = (url,data) => context.request.put(origin+url,{headers:{Origin:origin},data});
+        assert.equal((await post('/api/login/register',{email,password,firstName:'Format',lastName:'Fixture'})).status(),200);
+        const sql = query => execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b','-Q',
+            "IF DB_NAME() <> 'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1; " + query]);
+        sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='"+email+"';");
+        assert.equal((await post('/api/login/login',{email,password})).status(),200);
+        const button = name => page.getByRole('button',{name,exact:true});
+        const tab = name => page.getByRole('tab',{name,exact:true});
+        const pick = async (label, option, scope = page) => {
+            await scope.getByRole('combobox',{name:label,exact:true}).click();
+            await page.getByRole('option',{name:option,exact:true}).click();
+        };
+        async function save(path,action) {
+            const pending = page.waitForResponse(response => response.request().method() !== 'GET' &&
+                new URL(response.url()).pathname.toLowerCase().includes(path.toLowerCase()));
+            await action();
+            const response = await pending;
+            assert.ok(response.ok(), await response.text());
+            return response;
+        }
+        async function create(label, format) {
+            const name = label+' '+token;
+            await page.goto(origin+'/league-management?view=create');
+            await page.getByLabel('Event Name',{exact:true}).fill(name);
+            const picker = page.locator('select').filter({has:page.getByRole('option',{name:'Team Play Only',exact:true})});
+            await expect(picker.locator('option:disabled')).toHaveText([/Ladder League/,/Casual League/]);
+            await picker.selectOption({label});
+            const response = await save('/addnewleague/',()=>button('Create League').click());
+            const league = await response.json();
+            assert.equal(league.format,format);
+            return league;
+        }
+        const team = await create('Team Play Only',1);
+        const kq = await create('King/Queen Only',2);
+        assert.equal((await post('/api/ScrambleData/GenerateScramble/'+encodeURIComponent(team.leagueName),
+            {kingQueenTeams:[]})).status(),409);
+        assert.equal((await post('/api/Statistics/RecordMatchupScores',
+            {leagueId:kq.id,team1Id:1,team2Id:2,date:'2026-11-27',games:[{team1Score:15,team2Score:10}]})).status(),409);
+        for (const league of [team,kq]) {
+            await page.goto(origin+'/league-management?leagueId='+league.id);
+            await tab('League Setup').click();
+            await expect(page.getByText(league.format===1 ? 'Team Play Only' : 'King/Queen Only',{exact:false}).first()).toBeVisible();
+            for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {
+                await page.setViewportSize({width,height:850});
+                await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+                await expect(button('Save League Format')).toBeVisible();
+            }
+            await page.setViewportSize({width:1366,height:850});
+        }
+        await page.goto(origin+'/standings?leagueId='+team.id);
+        await expect(page).toHaveURL(origin+'/?leagueId='+team.id);
+        await page.goto(origin+'/team-scores?leagueId='+kq.id);
+        await expect(page).toHaveURL(origin+'/?leagueId='+kq.id);
+        await page.goto(origin+'/league-management?leagueId='+team.id);
+        await tab('League Setup').click();
+        const picker = page.locator('select').filter({has:page.getByRole('option',{name:'Team Play Only',exact:true})});
+        await picker.selectOption({label:'Team Play + King/Queen'});
+        await save('/updateleagueformat/',()=>button('Save League Format').click());
+        await page.reload();
+        await tab('League Setup').click();
+        await expect(picker.locator('option:checked')).toHaveText('Team Play + King/Queen');
+        await picker.selectOption({label:'Team Play Only'});
+        await save('/updateleagueformat/',()=>button('Save League Format').click());
+        await page.getByLabel('Division Abbreviation').fill('FT');
+        await page.getByLabel('Division Name').fill('Format Division');
+        await page.getByLabel('Sort Order').fill('1');
+        await save('/leaguedivision/add',()=>button('Add Division').click());
+        async function addPlayer(league, firstName) {
+            await page.goto(origin+'/league-management?leagueId='+league.id);
+            await tab('Add Players').click();
+            await button('Create New Player').click();
+            const form = page.locator('.new-player-form');
+            await form.getByPlaceholder('Player First Name').fill(firstName);
+            await form.getByPlaceholder('Player Last Name').fill(token);
+            await form.locator('mat-select').last().click();
+            await page.getByRole('option',{name:'Male',exact:true}).click();
+            const response = await save('/addplayer/',()=>form.getByRole('button',{name:'Submit'}).click());
+            return (await response.json()).id;
+        }
+        const teamPlayer = await addPlayer(team,'Team Player A');
+        await addPlayer(team,'Team Player B');
+        const kqPlayer = await addPlayer(kq,'Format Player 0');
+        for (let index=1; index<8; index++) {
+            const reply = await post('/api/ScrambleData/AddPlayer/'+encodeURIComponent(kq.leagueName),
+                {firstName:'Format Player '+index,lastName:token,gender:index<4?'Male':'Female',isMale:index<4});
+            assert.ok(reply.ok(),await reply.text());
+        }
+        await page.goto(origin+'/?leagueId='+team.id);
+        await page.getByRole('link',{name:'Teams & Scores'}).click();
+        await tab('Team Management').click();
+        for (const [name,player] of [['Format A','Team Player A'],['Format B','Team Player B']]) {
+            await button('New Team').click();
+            await page.getByLabel('Team name').fill(name);
+            await pick('Division','Format Division',page.getByRole('dialog'));
+            await button('Create Team').click();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            await button('Add League Players').click();
+            await button('Add '+player+' '+token+' to '+name).click();
+            await button('Close player browser').click();
+            await expect(page.getByRole('link',{name:player+' '+token})).toBeVisible();
+        }
+        await page.goto(origin+'/league-management?leagueId='+team.id);
+        await tab('Manage Schedule').click();
+        const today = new Intl.DateTimeFormat('en-US',{month:'numeric',day:'numeric',year:'numeric'}).format(new Date());
+        await page.getByLabel('First Game Date',{exact:true}).fill(today);
+        await page.getByLabel('First Game Date',{exact:true}).press('Tab');
+        await page.getByLabel('Number of Weeks',{exact:true}).fill('1');
+        await button('Generate Schedule Preview').click();
+        await button('Save Schedule').click();
+        await save('/schedulemanagement/',()=>page.getByRole('alertdialog').getByRole('button',{name:'Save Schedule',exact:true}).click());
+        await page.getByRole('link',{name:'Teams & Scores'}).click();
+        const card = page.locator('.matchup-card').first();
+        await expect(card).toContainText('Format A');
+        await expect(card).toContainText('Format B');
+        const scores = card.locator('input[type=number]');
+        for (let index=0; index<await scores.count(); index++) await scores.nth(index).fill(index%2===0?'21':'16');
+        await save('/recordmatchupscores',()=>button('Save matchup scores').click());
+        await expect(page.getByRole('region',{name:'Saved Matchup Results'})).toBeVisible();
+        assert.equal((await put('/api/ScrambleData/UpdateLeagueFormat/'+team.id,{format:2})).status(),409);
+        await page.goto(origin+'/league-dashboard?leagueId='+team.id);
+        await expect(page.getByText('Format A',{exact:true}).first()).toBeVisible();
+        await page.goto(origin+'/player-stats-tabs/'+teamPlayer+'?leagueId='+team.id+'&tab=kq');
+        await expect(tab('League Team Stats')).toBeVisible();
+        await expect(tab('King/Queen Stats')).toHaveCount(0);
+        await page.locator('#leagueDropdown').click();
+        const leagueSection = page.getByRole('group',{name:'Leagues',exact:true});
+        if ((await leagueSection.locator('.event-category').getAttribute('aria-expanded')) !== 'true') {
+            await leagueSection.locator('.event-category').click();
+        }
+        await leagueSection.getByRole('button',{name:kq.leagueName,exact:true}).click();
+        await expect(page).toHaveURL(origin+'/?leagueId='+kq.id);
+        await page.getByRole('link',{name:'Sign In Sheet',exact:true}).click();
+        await button('Unlock Sign In').click();
+        await expect(page.getByRole('region',{name:'Sign-in availability'})).toContainText('Manually Opened');
+        await button('Sign In Everyone').click();
+        await button('Confirm Sign In Everyone').click();
+        await expect(page.getByText(/Format Player 0/).first()).toBeVisible();
+        await page.getByRole('link',{name:'Scrambler',exact:true}).click();
+        await expect(tab('Create Teams and Scores')).toHaveCount(0);
+        await button('Select All').click();
+        await page.getByRole('radio',{name:'Number of Teams',exact:true}).check();
+        await page.getByRole('combobox',{name:'Number of Teams'}).click();
+        await page.getByRole('option',{name:'2',exact:true}).click();
+        await button('Scramble Players').click();
+        await save('/savekingqueenteams/',()=>button('Save Scramble').click());
+        await expect(button('Print Matchups')).toBeEnabled();
+        assert.equal((await put('/api/ScrambleData/UpdateLeagueFormat/'+kq.id,{format:1})).status(),409);
+        await tab('Manage Scores').click();
+        const rounds = page.locator('.desktop-round-input');
+        await expect(rounds.first()).toBeVisible();
+        for (let index=0; index<await rounds.count(); index++) await rounds.nth(index).fill(index%2===0?'15':'11');
+        await save('/savekingqueenroundscores/',()=>button('Save Round Scores').filter({visible:true}).click());
+        await page.reload();
+        await tab('Manage Scores').click();
+        await expect(rounds.first()).toHaveValue(/^(15|11)$/);
+        await page.goto(origin+'/standings?leagueId='+kq.id);
+        await expect(page.getByText(/Format Player/).filter({visible:true}).first()).toBeVisible();
+        await page.goto(origin+'/player-stats-tabs/'+kqPlayer+'?leagueId='+kq.id+'&tab=team');
+        await expect(tab('King/Queen Stats')).toBeVisible();
+        await expect(tab('League Team Stats')).toHaveCount(0);
+        for (const [league,playerId] of [[team,teamPlayer],[kq,kqPlayer]]) {
+            const member = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
+            const memberEmail = 'format-player-'+league.id+'-'+token+'@example.invalid';
+            const signup = await member.request.post(origin+'/api/login/register',{headers:{Origin:origin},
+                data:{email:memberEmail,password,firstName:'Format',lastName:'Member'}});
+            assert.equal(signup.status(),200);
+            sql("INSERT INTO dbo.UsersPlayer (UserId,PlayerId) SELECT UserId,"+playerId+" FROM dbo.[User] WHERE Email='"+memberEmail+"';");
+            const forbidden = await member.request.put(origin+'/api/ScrambleData/UpdateLeagueFormat/'+league.id,
+                {headers:{Origin:origin},data:{format:0}});
+            assert.equal(forbidden.status(),403);
+            const home = await member.newPage();
+            await home.goto(origin+'/?leagueId='+league.id);
+            await expect(home.getByRole('heading',{name:league.id===team.id?'Your Team Standings':'Latest King/Queen Score'})).toBeVisible();
+            await expect(home.getByRole('heading',{name:league.id===team.id?'Latest King/Queen Score':'Your Team Standings'})).toHaveCount(0);
+            await member.close();
+        }
+        console.log('League format browser checks passed through traditional team scoring and King/Queen scoring and standings.');
+    } finally { await browser.close(); }
+}).catch(error=>{console.error(error);process.exitCode=1;});

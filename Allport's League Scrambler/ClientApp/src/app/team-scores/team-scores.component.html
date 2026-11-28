@@ -14,7 +14,7 @@
   <div class="row justify-content-center">
     <div #workspaceTabs class="col-12 scores-workspace">
       <mat-card appearance="outlined" class="mt-2" style="box-shadow: none; padding: 0;">
-        <mat-tab-group class="compact-tabs" [(selectedIndex)]="selectedWorkspaceTab" (selectedTabChange)="revealWorkspaceTab(workspaceTabs)" [mat-stretch-tabs]="false" [disablePagination]="true" mat-align-tabs="center">
+        <mat-tab-group class="compact-tabs" [(selectedIndex)]="selectedWorkspaceTab" (selectedTabChange)="revealWorkspaceTab(workspaceTabs, $event.index)" [mat-stretch-tabs]="false" [disablePagination]="true" mat-align-tabs="center">
           <!-- TAB 1: Enter Team Scores -->
           @if (isActionAllowed) {
             <mat-tab label="Enter Team Scores">

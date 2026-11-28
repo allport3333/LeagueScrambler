@@ -76,7 +76,7 @@ withPickupTestHost(async origin => {
         const choices = await (await organizer.request.get(origin + '/api/Login/getuserleagues')).json();
         assert.equal(choices.find(event => event.id === league).format, 0);
         assert.equal(choices.find(event => event.id === tournament).format, 0);
-        for (const format of [1,2,3,4,255]) {
+        for (const format of [3,4,255]) {
             const rejected = await post(organizer, '/api/ScrambleData/AddNewLeague/Unsupported-' + token + '?format=' + format, []);
             assert.equal(rejected.status(), 400);
         }
@@ -140,7 +140,7 @@ withPickupTestHost(async origin => {
         await organizerView.getByRole('tab', {name: 'League Settings'}).click();
         await expect(organizerView.getByRole('region', {name:'Facility and Public Listing', exact:true})).not.toBeVisible();
         await organizerView.getByRole('tab', {name: 'League Setup'}).click();
-        await expect(organizerView.getByText('Team Play + King/Queen', {exact:false})).toBeVisible();
+        await expect(organizerView.locator('p.setup-facility').filter({hasText:'Team Play + King/Queen'})).toBeVisible();
         const activeLeague = organizerView.getByRole('checkbox', {name: 'Active League'});
         await expect(activeLeague).toBeChecked();
         const setup = organizerView.getByRole('region', {name:'Facility and Public Listing', exact:true});

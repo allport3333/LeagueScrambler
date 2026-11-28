@@ -909,6 +909,7 @@ namespace Allport_s_League_Scrambler.Controllers
         {
             using (var context = new DataContext())
             {
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
                 var existingLeague = context.Leagues
                     .FirstOrDefault(x => x.LeagueName == leagueName);
                 if (existingLeague == null)
@@ -945,7 +946,6 @@ namespace Allport_s_League_Scrambler.Controllers
                         context.Players.Count(p => playerIds.Contains(p.Id)) != playerIds.Count)
                         return BadRequest("Supply valid players with no duplicate team assignments.");
 
-                    using (var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
                     {
                         var selectedTeams = context.KingQueenTeam.Where(t => requestedIds.Contains(t.Id)).OrderBy(t => t.Id).ToList();
                         if (selectedTeams.Count != requestedIds.Count || selectedTeams.Any(t => t.LeagueID != leagueId) ||
@@ -1083,6 +1083,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 }
 
                 // 7) Return
+                transaction.Commit();
                 return Ok(new KingQueenTeamsResponse
                 {
                     KingQueenTeams = results,
@@ -2242,7 +2243,8 @@ namespace Allport_s_League_Scrambler.Controllers
             leagueName = leagueName?.Trim();
             if (!ModelState.IsValid || !Enum.IsDefined(format))
                 return BadRequest(new { message = "Choose a valid league format." });
-            if (format != LeagueFormat.TeamPlayAndKingQueen)
+            if (!Services.LeagueFormatPolicy.IsAvailable(format) ||
+                (eventTypeId != 1 && format != LeagueFormat.TeamPlayAndKingQueen))
                 return BadRequest(new { message = "This league format is not available yet." });
             if (!ModelState.IsValid || string.IsNullOrEmpty(leagueName) || leagueName.Length > 50)
                 return BadRequest(new { message = "Enter an event name of 50 characters or fewer and choose a valid event type and date." });
@@ -2271,7 +2273,7 @@ namespace Allport_s_League_Scrambler.Controllers
                     ? Conflict(new { message = "A league with that name already exists." })
                     : Forbid();
 
-            var league = new LeagueType { LeagueName = leagueName, EventTypeId = eventTypeId };
+            var league = new LeagueType { LeagueName = leagueName, EventTypeId = eventTypeId, Format = format };
             context.Leagues.Add(league);
             await context.SaveChangesAsync();
 
@@ -2288,6 +2290,38 @@ namespace Allport_s_League_Scrambler.Controllers
             await context.SaveChangesAsync();
             await transaction.CommitAsync();
             return Ok(league);
+        }
+
+        public sealed record LeagueFormatUpdate(LeagueFormat? Format);
+
+        [HttpPut("[action]/{leagueId:int}")]
+        [SameOrigin]
+        [Authorize]
+        public async Task<IActionResult> UpdateLeagueFormat(int leagueId, [FromBody] LeagueFormatUpdate update)
+        {
+            await using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            if (!ModelState.IsValid || update?.Format is not LeagueFormat format || !Services.LeagueFormatPolicy.IsAvailable(format))
+                return BadRequest(new { message = "Choose an available league format." });
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await db.Database.ExecuteSqlRawAsync(
+                "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000, 'Another league update is in progress. Retry after refreshing.', 1;",
+                "LeagueScrambler:MatchupScores:" + leagueId);
+            var league = await db.Leagues.SingleOrDefaultAsync(row => row.ID == leagueId && row.EventTypeId == 1);
+            if (league == null) return NotFound();
+            if (league.Format == format) return Ok(new { league.Format });
+            if (!Services.LeagueFormatPolicy.IsAvailable(league.Format) ||
+                await db.KingQueenTeam.AnyAsync(row => row.LeagueID == leagueId &&
+                    (row.ScrambleWithScoresToBeSaved || db.KingQueenRoundScores.Any(score => score.KingQueenTeamId == row.Id))) ||
+                await db.ByeRounds.AnyAsync(row => row.LeagueID == leagueId) ||
+                await db.PlayerScore.AnyAsync(row => row.PlayersLeague.LeagueID == leagueId) ||
+                await db.LeagueTeamScore.AnyAsync(row => row.LeagueTeam.LeagueID == leagueId || row.OpponentsTeam.LeagueID == leagueId) ||
+                await db.LeagueSchedule.AnyAsync(row => row.LeagueId == leagueId))
+                return Conflict(new { message = "The league format is locked because competition records are already saved." });
+            league.Format = format;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Ok(new { league.Format });
         }
 
 
