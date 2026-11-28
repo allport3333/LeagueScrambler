@@ -55,6 +55,7 @@ async function check(browser, theme) {
         async function verifyLayout(label) {
             for (const width of widths) {
                 await page.setViewportSize({ width, height: 950 });
+                await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
                 const layout = await cards.evaluateAll(nodes => {
                     const container = nodes[0].parentElement.getBoundingClientRect();
                     const center = rect => (rect.left + rect.right) / 2;
@@ -132,7 +133,7 @@ async function check(browser, theme) {
 (async () => {
     const browser = await chromium.launch({ channel: process.env.LEAGUE_TEST_BROWSER_CHANNEL || undefined });
     try {
-        for (const theme of ['classic', 'navy', 'charcoal']) await check(browser, theme);
+        for (const theme of ['classic', 'soft-light', 'navy', 'charcoal']) await check(browser, theme);
     } finally {
         await browser.close();
     }
