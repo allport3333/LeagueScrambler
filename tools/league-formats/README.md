@@ -8,6 +8,8 @@ League creation and League Setup offer Combined, Team Play Only, King/Queen Only
 
 Ladder Season Rules are saved in the existing league settings table. The first prepared week snapshots them for the season. Open Ladder Management to prepare weeks, assign six registered players per court, assign full-night substitutes, generate ten games per court, record scores, review movement, and publish the next week. The setup supports symmetric exchanges, reasoned changes to movement, manual tiebreaks, attendance requirements, deductions, and optional exclusion of substitute points from season totals.
 
+From Ladder Management, open the guided workspace at `/ladder/:leagueId/wizard`. The setup flow prepares a dated week before saving its courts. The weekly flow derives completed stages from saved assignments, games, scores, finalization, and the next week's roster. The URL records the selected week and step. Reopening from management recommends the next unfinished stage. Movement previews remain drafts until finalization.
+
 Run the .NET checks using:
 
     dotnet run --project tools/league-formats/LeagueFormatChecks.csproj -c Release -p:BuildFrontend=false
@@ -19,5 +21,6 @@ After building the web project in Release and Angular in production mode, apply 
     node tests/functional/scripts/casual-league.cjs
     node tests/functional/scripts/ladder-league.cjs
     node tests/functional/scripts/ladder-browser.cjs
+    node tests/functional/scripts/ladder-wizard.cjs
 
 The SQL/API checks use the existing temporary fixture host. They must not be pointed at a shared Development or production database.

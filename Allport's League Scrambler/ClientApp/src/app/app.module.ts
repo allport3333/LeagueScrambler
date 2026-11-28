@@ -199,6 +199,8 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
             { path: 'ladder/:leagueId', component: LadderComponent },
+            { path: 'ladder/:leagueId/wizard', component: LadderComponent, data: {guided: true},
+                canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
             { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'player-scores', component: PlayerScoresComponent },
             { path: 'schedule', component: ScheduleComponent },

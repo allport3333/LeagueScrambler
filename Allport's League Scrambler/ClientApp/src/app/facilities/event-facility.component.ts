@@ -6,7 +6,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { protectPendingWork } from '../pwa/pending-work.service';
 import { injectConfirmation } from '../confirmation-dialog';
 import { RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { firstValueFrom, Subscription } from 'rxjs';
 import { LeagueService } from '../services/league.service';
 import { FacilityPickerComponent } from './facility-picker.component';
 
@@ -166,17 +166,28 @@ export class EventFacilityComponent implements OnChanges {
         }
     }
 
-    save(): void {
-        if (!this.eventId || this.busy || !this.hasUnsavedChanges) return;
+    async save(): Promise<boolean> {
+        if (!this.eventId || this.busy || !this.current) return false;
+        if (!this.hasUnsavedChanges) return true;
         const id = this.eventId;
         this.busy = true;
         this.status = '';
         this.failed = false;
-        this.http.put('/api/facilities/event/' + id, this.draft).pipe(takeUntilDestroyed(this.destroy)).subscribe({
-            next: () => { this.busy = false; if (id === this.eventId) { this.status = 'Facility and listing settings saved.'; this.current = {...this.draft}; this.load();
-                this.leagues.getLeagues().pipe(takeUntilDestroyed(this.destroy)).subscribe({ error: () => {} }); } },
-            error: error => { this.busy = false; if (id === this.eventId) { this.failed = true; this.status = error.error?.message || 'Changes could not be saved. Try again.'; } }
-        });
+        try {
+            await firstValueFrom(this.http.put('/api/facilities/event/' + id, this.draft).pipe(takeUntilDestroyed(this.destroy)));
+            if (id !== this.eventId) return false;
+            this.status = 'Facility and listing settings saved.';
+            this.current = {...this.draft};
+            this.load();
+            this.leagues.getLeagues().pipe(takeUntilDestroyed(this.destroy)).subscribe({ error: () => {} });
+            return true;
+        } catch (error) {
+            if (id === this.eventId) {
+                this.failed = true;
+                this.status = (error as {error?:{message?:string}}).error?.message || 'Changes could not be saved. Try again.';
+            }
+            return false;
+        } finally { this.busy = false; }
     }
 
     private load(): void {

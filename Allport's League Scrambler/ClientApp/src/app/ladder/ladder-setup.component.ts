@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component, Input, OnInit } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, Input, OnInit, ViewChild } from '@angular/core';
+import { FormsModule, NgForm } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { finalize } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { LadderApi, LadderRules } from './ladder-api';
 
 @Component({
@@ -27,9 +27,9 @@ import { LadderApi, LadderRules } from './ladder-api';
             <label class="check"><input name="credit" type="checkbox" [(ngModel)]="rules.creditSubstitutePoints"> Credit substitute points to season totals</label>
           </fieldset>
           <p>{{ rules.courts * 6 }} players fill these courts. Movement ties are resolved by an organizer.</p>
-          @if (!locked) { <button type="submit" [disabled]="busy || form.invalid">Save Ladder Rules</button> }
+          @if (!locked && !guided) { <button type="submit" [disabled]="busy || form.invalid">Save Ladder Rules</button> }
         </form>
-        <a [routerLink]="['/ladder',leagueId]">Open Ladder Management</a>
+        @if (!guided) { <a [routerLink]="['/ladder',leagueId]">Open Ladder Management</a> }
       }
       @if (error) { <p role="alert">{{ error }}</p> }
       @if (saved) { <p role="status">Ladder rules saved.</p> }
@@ -37,7 +37,11 @@ import { LadderApi, LadderRules } from './ladder-api';
 })
 export class LadderSetupComponent implements OnInit {
     @Input({required:true}) leagueId!: number;
+    @Input() guided = false;
+    @ViewChild(NgForm) form?: NgForm;
     rules?: LadderRules;
+    private savedRules = '';
+    get dirty(): boolean { return !!this.rules && JSON.stringify(this.rules) !== this.savedRules; }
     busy = false;
     locked = false;
     saved = false;
@@ -45,16 +49,26 @@ export class LadderSetupComponent implements OnInit {
     constructor(private api: LadderApi) {}
     ngOnInit(): void {
         this.api.setup(this.leagueId).subscribe({
-            next: setup => { this.rules = setup.rules; this.locked = setup.locked; },
+            next: setup => {
+                this.rules = setup.rules; this.locked = setup.locked;
+                this.savedRules = JSON.stringify(setup.rules);
+            },
             error: error => this.fail(error)
         });
     }
-    save(): void {
-        if (this.locked || this.busy || !this.rules) return;
+    async save(): Promise<boolean> {
+        if (this.locked) return true;
+        if (this.busy || !this.rules || this.form?.invalid) return false;
         this.busy = true; this.saved = false; this.error = '';
-        this.api.saveSetup(this.leagueId,this.rules).pipe(finalize(() => this.busy = false)).subscribe({
-            next: () => this.saved = true, error: error => this.fail(error)
-        });
+        try {
+            await firstValueFrom(this.api.saveSetup(this.leagueId,this.rules));
+            this.savedRules = JSON.stringify(this.rules);
+            this.saved = true;
+            return true;
+        } catch (error) {
+            this.fail(error as {error?:{message?:string}});
+            return false;
+        } finally { this.busy = false; }
     }
     private fail(error: {error?:{message?:string}}): void { this.error = error.error?.message || 'Ladder rules could not be loaded or saved.'; }
 }
