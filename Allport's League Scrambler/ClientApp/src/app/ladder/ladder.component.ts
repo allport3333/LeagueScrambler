@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, Observable } from 'rxjs';
 import { LoginService } from '../services/login.service';
 import { LeagueService } from '../services/league.service';
-import { LadderApi, LadderDetails, LadderGame, LadderMove, LadderPlayer, LadderResult, LadderSlot, LadderStanding, LadderWeek } from './ladder-api';
+import { LadderApi, LadderDetails, LadderGame, LadderMove, LadderPlayer, LadderResult, LadderRules, LadderSlot, LadderStanding, LadderWeek } from './ladder-api';
 import { LadderScoreCorrectionComponent } from '../scrambler/ladder-score-correction.component';
 import { EventFacilityComponent } from '../facilities/event-facility.component';
 
@@ -13,7 +13,7 @@ type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Moveme
 
 @Component({
     selector: 'app-ladder',
-    imports: [FormsModule, DecimalPipe, RouterLink, LadderScoreCorrectionComponent, EventFacilityComponent],
+    imports: [FormsModule, DecimalPipe, NgTemplateOutlet, RouterLink, LadderScoreCorrectionComponent, EventFacilityComponent],
     changeDetection: ChangeDetectionStrategy.Eager,
     templateUrl: './ladder.component.html',
     styleUrl: './ladder.component.css'
@@ -32,6 +32,15 @@ export class LadderComponent implements OnInit {
     substitutes: LadderPlayer[] = [];
     assignments: LadderSlot[] = [];
     attendance = new Set<number>();
+    setupRules?: LadderRules;
+    rulesConfigured = false;
+    editingCourts = false;
+    targetCourt = 1;
+    viewCourt: number | null = null;
+    targetSeat: number | null = null;
+    editingSlot?: LadderSlot;
+    rosterSearch = '';
+    rosterFilter: 'all' | 'assigned' | 'unassigned' = 'all';
     date = '';
     search = '';
     substituteSearch = '';
@@ -70,7 +79,14 @@ export class LadderComponent implements OnInit {
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
             if (this.weeks.length) await this.readWeek(Number(this.route.snapshot.queryParamMap.get('week')) || this.weeks[0].id);
             else if (!this.home) {
-                try { await firstValueFrom(this.api.setup(this.leagueId)); this.canManage = true; }
+                try {
+                    const setup = await firstValueFrom(this.api.setup(this.leagueId));
+                    this.canManage = true;
+                    this.setupRules = setup.rules;
+                    this.rulesConfigured = setup.configured;
+                    this.date = setup.firstDate ?? '';
+                    await this.readRoster();
+                }
                 catch (error) { if ((error as {status?:number}).status !== 403) throw error; }
             }
             this.loaded = true;
@@ -87,6 +103,11 @@ export class LadderComponent implements OnInit {
                 court: Math.floor(index/6)+1, seat: index%6+1, playerId:0, playingPlayerId:0, deduction:0
             }));
         this.scores = Object.fromEntries(details.games.map(game => [this.scoreKey(game),{first:game.firstScore,second:game.secondScore}]));
+        this.editingCourts = !details.slots.length;
+        this.targetCourt = 1;
+        this.viewCourt = null;
+        this.targetSeat = null;
+        this.editingSlot = undefined;
         this.exchanges = Array.from({length:details.rules.courts-1},() => details.rules.exchanges);
         this.movement = undefined;
         this.tieRanks = {};
@@ -97,16 +118,54 @@ export class LadderComponent implements OnInit {
     }
 
     private async readRoster(): Promise<void> {
-        if (!this.details) return;
-        const roster = await firstValueFrom(this.api.roster(this.leagueId,this.details.week.gameDate));
+        const roster = await firstValueFrom(this.api.roster(this.leagueId,this.details?.week.gameDate));
         this.roster = roster.players;
         this.attendance = new Set(roster.attended);
     }
 
     get courts(): number[] { return Array.from({length:this.details?.rules.courts ?? 0},(_,i) => i+1); }
+    get rules(): LadderRules | undefined { return this.details?.rules ?? this.setupRules; }
+    get requiredPlayers(): number { return (this.rules?.courts ?? 0) * 6; }
+    get awaitingRegistration(): boolean { return this.canManage && !this.roster.length && !this.details?.slots.length; }
+    get placed(): number { return this.assignments.filter(slot => slot.playerId).length; }
+    get weekStatus(): string {
+        const current = this.details;
+        if (!current) return this.rulesConfigured ? 'Season setup' : 'Rules needed';
+        if (current.week.finalizedUtc) return 'Week finalized';
+        if (current.games.length) {
+            if (!this.scored) return 'Games generated';
+            return this.scored < current.games.length ? 'Scores in progress' : 'Ready for movement review';
+        }
+        if (this.canManage && this.roster.length < this.requiredPlayers && !current.slots.length) return 'Awaiting player registration';
+        return current.slots.length === this.requiredPlayers ? 'Ready to generate games' : 'Court assignments incomplete';
+    }
+    get prepareReason(): string {
+        if (!this.rulesConfigured) return 'Save your Ladder Season Rules before preparing Week 1.';
+        if (!this.date) return 'Choose the first league date to prepare Week 1.';
+        return '';
+    }
+    get nextAction(): {label:string; view:View} {
+        if (this.details?.week.finalizedUtc) return {label:this.nextWeek ? 'Review Finalized Results' : 'Publish Next Week',view:'Results'};
+        if (!this.details?.games.length) return {label:this.details?.slots.length ? 'Generate Weekly Games' : 'Assign Players to Courts',view:'Courts'};
+        return this.scored === this.details.games.length ? {label:'Review Results and Movement',view:'Results'} :
+            {label:'Enter Scores',view:'Weekly Games'};
+    }
     get leagueName(): string { return this.leagues.leaguesAvailable.find(league => league.id === this.leagueId)?.leagueName ?? ''; }
     get scored(): number { return this.details?.games.filter(g => g.firstScore != null && g.secondScore != null).length ?? 0; }
     get editable(): boolean { return this.canManage && !!this.details && !this.details.week.finalizedUtc; }
+    get canEditCourts(): boolean { return this.editable && !this.scored; }
+    get availableSeat(): LadderSlot | undefined {
+        const slots = this.slots(this.targetCourt);
+        return this.targetSeat == null ? slots.find(slot => !slot.playerId) :
+            slots.find(slot => slot.seat === this.targetSeat);
+    }
+    get registeredOptions(): {player:LadderPlayer;court?:number}[] {
+        const assigned = new Map(this.assignments.filter(slot => slot.playerId).map(slot => [slot.playerId,slot.court]));
+        const query = this.rosterSearch.trim().toLowerCase();
+        return this.roster.map(player => ({player,court:assigned.get(player.id)})).filter(row =>
+            (this.rosterFilter === 'all' || (this.rosterFilter === 'assigned') === !!row.court) &&
+            (row.player.firstName+' '+row.player.lastName).toLowerCase().includes(query));
+    }
     get assignmentsDirty(): boolean {
         const saved = this.details?.slots ?? [];
         return saved.length ? JSON.stringify(saved) !== JSON.stringify(this.assignments) :
@@ -136,7 +195,10 @@ export class LadderComponent implements OnInit {
     assignedSlot(playerId: number): LadderSlot | undefined { return this.details?.slots.find(s => s.playerId === playerId); }
     courtNames(court: number): string { return this.names(this.slots(court).map(slot => slot.playerId)); }
     slots(court: number): LadderSlot[] { return this.assignments.filter(s => s.court === court); }
+    occupiedSlots(court: number): LadderSlot[] { return this.slots(court).filter(slot => slot.playerId); }
+    placedOnCourt(court: number): number { return this.occupiedSlots(court).length; }
     games(court: number): LadderGame[] { return this.details?.games.filter(g => g.court === court) ?? []; }
+    scoredOnCourt(court: number): number { return this.games(court).filter(game => game.firstScore != null && game.secondScore != null).length; }
     scoreKey(game: LadderGame): string { return game.court + ':' + game.number; }
     name(id: number): string {
         if (!id) return 'Open position';
@@ -148,8 +210,15 @@ export class LadderComponent implements OnInit {
     }
     participants(slot: LadderSlot): LadderPlayer[] {
         const unique = new Map([...this.roster,...(this.details?.players ?? []),...this.substitutes].map(p => [p.id,p]));
-        return [...unique.values()].filter(p => p.id !== slot.playerId);
+        const playing = new Set(this.assignments.filter(row => row !== slot).map(row => row.playingPlayerId));
+        return [...unique.values()].filter(p => p.id !== slot.playerId && !playing.has(p.id));
     }
+    canPlace(id: number): boolean {
+        const target = this.availableSeat;
+        return !!target && target.playerId !== id && (!target.playerId || this.assignments.some(slot => slot.playerId === id)) &&
+            !this.assignments.some(slot => slot.playingPlayerId === id && slot.playerId !== id);
+    }
+    openView(view: View, court: number | null = null): void { this.view = view; this.viewCourt = court; }
     async selectWeek(id: number): Promise<void> {
         const unsubmittedScores = this.editable && this.details?.games.some(game => {
             const draft = this.scores[this.scoreKey(game)];
@@ -165,17 +234,77 @@ export class LadderComponent implements OnInit {
         await this.run(async () => { this.substitutes = await firstValueFrom(this.api.substitutes(query)); },
             'Substitute search updated.');
     }
-    setPlayer(slot: LadderSlot,id: number): void { slot.playerId = id; slot.playingPlayerId = id; }
+    selectPlacement(court: number, seat: number | null = null): void {
+        this.targetCourt = court;
+        this.targetSeat = seat;
+        this.editingCourts = true;
+    }
+    focusPlacement(court: number, seat: number | null = null): void {
+        this.selectPlacement(court,seat);
+        requestAnimationFrame(() => document.getElementById('ladder-roster-search')?.focus());
+    }
+    assignRegistered(id: number): void {
+        const target = this.availableSeat;
+        if (!this.canEditCourts || !target || !this.canPlace(id)) return;
+        const source = this.assignments.find(slot => slot.playerId === id);
+        const placement = (slot: LadderSlot) => ({
+            playerId:slot.playerId,playingPlayerId:slot.playingPlayerId,deduction:slot.deduction,deductionReason:slot.deductionReason
+        });
+        if (source) {
+            const previous = placement(target);
+            Object.assign(target,placement(source));
+            Object.assign(source,previous);
+        } else {
+            this.setPlayer(target,id);
+        }
+        this.targetSeat = null;
+        this.editingSlot = undefined;
+    }
+    removeAssignment(slot: LadderSlot): void {
+        if (!this.canEditCourts) return;
+        this.setPlayer(slot,0);
+        this.selectPlacement(slot.court,slot.seat);
+        this.editingSlot = undefined;
+    }
+    editParticipant(slot: LadderSlot): void {
+        if (this.canEditCourts) this.editingSlot = this.editingSlot === slot ? undefined : slot;
+    }
+    private setPlayer(slot: LadderSlot,id: number): void {
+        slot.playerId = slot.playingPlayerId = id;
+        slot.deduction = 0;
+        slot.deductionReason = null;
+    }
+    assignRemaining(): void {
+        if (!this.canEditCourts || this.details?.games.length) return;
+        const assigned = new Set(this.assignments.flatMap(slot => [slot.playerId,slot.playingPlayerId]));
+        const remaining = this.roster.filter(player => !assigned.has(player.id));
+        this.assignments.filter(slot => !slot.playerId).forEach((slot,index) => {
+            if (remaining[index]) this.setPlayer(slot,remaining[index].id);
+        });
+        this.targetSeat = null;
+    }
+    clearAssignments(): void {
+        if (!this.canEditCourts || this.details?.games.length || !this.placed ||
+            !window.confirm('Clear all unfinalized assignments from the editor? Saved courts stay in place until you save a complete roster.')) return;
+        this.assignments.forEach(slot => this.setPlayer(slot,0));
+        this.editingSlot = undefined;
+        this.targetSeat = null;
+    }
     randomize(): void {
+        if (!this.canEditCourts || this.details?.games.length) return;
         const roster = [...this.roster];
         if (roster.length < this.assignments.length) { this.error = 'Add enough players to fill all courts.'; return; }
+        if (this.placed && !window.confirm('Replace the current draft placements with a random draw?')) return;
         for (let index=roster.length-1; index>0; index--) {
             const other = Math.floor(Math.random()*(index+1));
             [roster[index],roster[other]] = [roster[other],roster[index]];
         }
         this.assignments.forEach((slot,index) => this.setPlayer(slot,roster[index].id));
+        this.editingSlot = undefined;
+        this.targetSeat = null;
     }
     async prepareWeek(): Promise<void> {
+        if (this.prepareReason) return;
         await this.run(async () => {
             const created = await firstValueFrom(this.api.post<{id:number}>(this.leagueId,'',{date:this.date}));
             this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
@@ -184,6 +313,7 @@ export class LadderComponent implements OnInit {
         },'Week 1 prepared.');
     }
     async saveAssignments(): Promise<void> {
+        if (!this.canEditCourts || this.placed !== this.requiredPlayers || !this.assignmentsDirty) return;
         if (this.details?.games.length && !window.confirm('Changing court assignments removes this week’s unscored games. Continue?')) return;
         await this.change(this.api.put(this.leagueId,this.weekPath+'/assignments',{
             version:this.details?.week.version, slots:this.assignments.map(s => ({...s,reason:s.deductionReason}))

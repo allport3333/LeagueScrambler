@@ -43,13 +43,15 @@ export interface LadderMove { playerId: number; from: number; to: number; }
 export class LadderApi {
     constructor(private http: HttpClient) {}
     private url(id: number, path: string): string { return '/api/leagues/' + id + '/ladder' + path; }
-    setup(id: number) { return this.http.get<{rules:LadderRules;locked:boolean}>(this.url(id,'/setup')); }
+    setup(id: number) {
+        return this.http.get<{rules:LadderRules;locked:boolean;configured:boolean;firstDate:string|null}>(this.url(id,'/setup'));
+    }
     saveSetup(id: number, rules: LadderRules) { return this.put(id,'/setup',rules); }
     weeks(id: number) { return this.http.get<LadderWeek[]>(this.url(id,'')); }
     week(id: number, week: number) { return this.http.get<LadderDetails>(this.url(id,'/'+week)); }
     standings(id: number) { return this.http.get<LadderStanding[]>(this.url(id,'/standings')); }
-    roster(id: number, date: string) {
-        return this.http.get<{players:LadderPlayer[];attended:number[]}>(this.url(id,'/roster'), {params:{date}});
+    roster(id: number, date?: string) {
+        return this.http.get<{players:LadderPlayer[];attended:number[]}>(this.url(id,'/roster'), {params:date ? {date} : {}});
     }
     substitutes(query: string) {
         return this.http.get<LadderPlayer[]>('/api/ScrambleData/SearchPlayers', {params:{searchTerm:query}});

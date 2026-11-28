@@ -39,8 +39,11 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
             if (!await IsLadder(db, leagueId)) return NotFound();
             var first = await db.LadderWeeks.Where(w => w.LeagueId == leagueId).OrderBy(w => w.WeekNumber).FirstOrDefaultAsync();
-            return Ok(new { rules = WithDefaults(first == null ? await SetupRules(db, leagueId) ?? new Rules(4) : ReadRules(first)),
-                locked = first != null });
+            var rules = first == null ? await SetupRules(db, leagueId) : ReadRules(first);
+            var date = first == null ? await db.LeagueSchedule.Where(row => row.LeagueId == leagueId)
+                .Select(row => (DateTime?)row.Date).MinAsync() : null;
+            return Ok(new { rules = WithDefaults(rules ?? new Rules(4)), locked = first != null,
+                configured = rules != null, firstDate = date.HasValue ? (DateOnly?)DateOnly.FromDateTime(date.Value) : null });
         }
 
         [HttpPut("setup")]

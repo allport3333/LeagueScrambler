@@ -371,7 +371,15 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerEditRef) this.playerEditRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerImportRef) this.playerImportRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.existingPlayerBrowserRef) this.existingPlayerBrowserRef.close();
-        if (changes.workspaceSection && this.workspaceSection === 'league-management') { this.refreshManagementRoster(); }
+        if (changes.workspaceSection && this.workspaceSection === 'league-management') {
+            this.openRequestedManagementTab();
+            this.refreshManagementRoster();
+        }
+    }
+    private openRequestedManagementTab(): void {
+        const view = this.router.parseUrl(this.router.url).queryParams['view'];
+        if (view === 'players') this.managementTabIndex = 1;
+        if (view === 'setup' && this.selectedLeagueDto) this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
     }
     get filteredManagementRoster(): any[] {
         const query = this.managementRosterSearch.trim().toLowerCase();
@@ -1517,6 +1525,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.userRole = access.role;
             this.isActionAllowed = access.canManage;
             this.managementAccessLoading = false;
+            if (access.canManage && this.workspaceSection === 'league-management') this.openRequestedManagementTab();
             if (this.createdLeagueId !== null && this.createdLeagueId === this.leagueId) {
                 this.createdLeagueId = null;
                 this.leagueCreationPending = false;

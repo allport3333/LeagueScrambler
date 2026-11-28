@@ -1,9 +1,14 @@
 <section class="ladder-shell">
-  <h1>{{ home ? 'Ladder Home' : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</h1>
-  @if (leagueName) { <p>{{ leagueName }}</p> }
-  <app-event-facility [eventId]="leagueId" />
-  @if (error) { <p role="alert">{{ error }}</p> }
-  @if (notice) { <p role="status">{{ notice }}</p> }
+  <header class="ladder-hero">
+    <div>
+      <p class="eyebrow">{{ home ? 'Ladder Home' : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</p>
+      <h1>{{ leagueName || 'Individual Ladder League' }}</h1>
+      <app-event-facility [eventId]="leagueId" />
+    </div>
+    @if (loaded) { <span class="status-pill">{{ weekStatus }}</span> }
+  </header>
+  @if (error) { <p class="feedback error" role="alert">{{ error }}</p> }
+  @if (notice) { <p class="feedback" role="status">{{ notice }}</p> }
   @if (busy && !loaded) { <p role="status">Loading Ladder League…</p> }
   @if (home) {
     <div class="toolbar no-print"><a [routerLink]="['/ladder',leagueId]">Open Ladder League</a>
@@ -12,17 +17,69 @@
     </div>
   }
   @if (loaded && !weeks.length) {
-    <p>No ladder weeks have been prepared.</p>
     @if (canManage) {
-      <div class="toolbar">
-        <a routerLink="/league-management" [queryParams]="{leagueId}">League Setup and Players</a>
-        <label>First league date <input type="date" [(ngModel)]="date" [disabled]="busy"></label>
-        <button type="button" [disabled]="busy || !date" (click)="prepareWeek()">Prepare Week 1</button>
+      <div class="dashboard-grid">
+        <section class="ladder-panel setup-checklist" aria-label="Before Week 1">
+          <h2>Prepare the first week</h2>
+          <p class="muted">Save the rules and choose a date to create Week 1. Register players at any time, then use the court editor to assign them to the prepared week.</p>
+          <ul class="checklist">
+            <li><div><strong>Ladder rules</strong><small>{{ rulesConfigured ? 'Saved' : 'Not configured' }}</small></div>
+              <a routerLink="/league-management" [queryParams]="{leagueId,view:'setup'}">Configure Ladder Rules</a></li>
+            <li><div><strong>Player registration</strong><small>{{ roster.length }} registered · {{ requiredPlayers }} playing positions</small></div>
+              <a routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a></li>
+            <li><div><strong>Initial courts</strong><small>Available after Week 1 has a date.</small></div></li>
+          </ul>
+          <div class="toolbar prepare">
+            <label>First league date <input type="date" [(ngModel)]="date" [disabled]="busy"></label>
+            <button class="primary-action" type="button" [disabled]="busy || !!prepareReason" (click)="prepareWeek()">Prepare Week 1</button>
+          </div>
+          @if (prepareReason) { <p class="muted">{{ prepareReason }}</p> }
+        </section>
+        <section class="ladder-panel season-summary">
+          <h2>Competition settings</h2>
+          @if (rulesConfigured && rules; as configured) {
+            <dl class="metrics">
+              <div><dt>Courts</dt><dd>{{ configured.courts }}</dd></div>
+              <div><dt>Players per court</dt><dd>6</dd></div>
+              <div><dt>Games per court</dt><dd>10</dd></div>
+              <div><dt>Target score</dt><dd>{{ configured.target }}</dd></div>
+              <div><dt>Players moving each way</dt><dd>{{ configured.exchanges }}</dd></div>
+            </dl>
+            <p class="muted">{{ configured.restrictSubstitutes ? 'Substituted players stay on their court.' : 'Substituted players can move.' }}</p>
+          } @else {
+            <p>Save the season rules to see the court count, score target, and movement settings here.</p>
+          }
+        </section>
       </div>
-    }
+    } @else { <p>No ladder weeks have been prepared.</p> }
   }
   @if (details; as current) {
-    <div class="toolbar no-print">
+    <section class="ladder-panel week-overview">
+      <div class="week-heading">
+        <div><h2>Week {{ current.week.weekNumber }}</h2><p class="muted">{{ current.week.gameDate }} · {{ current.rules.courts }} courts</p></div>
+        @if (view === 'Courts' && canEditCourts && current.slots.length && !current.games.length) {
+          <button class="primary-action no-print" type="button" (click)="generate()" [disabled]="busy || assignmentsDirty">Generate Games</button>
+        } @else if (canManage && view !== nextAction.view) {
+          <button class="primary-action no-print" type="button" (click)="openView(nextAction.view)">{{ nextAction.label }}</button>
+        }
+      </div>
+      <dl class="metrics week-metrics">
+        <div><dt>Saved positions</dt><dd>{{ current.slots.length }} / {{ requiredPlayers }}</dd></div>
+        @if (canManage && !current.week.finalizedUtc) {
+          <div><dt>Registered players</dt><dd>{{ roster.length }}</dd></div>
+          <div><dt>Signed in</dt><dd>{{ attendance.size }}</dd></div>
+        }
+        <div><dt>Games generated</dt><dd>{{ current.games.length || 'Not yet' }}</dd></div>
+        @if (current.games.length) {
+          <div><dt>Scores saved</dt><dd>{{ scored }} / {{ current.games.length }}</dd></div>
+          <div><dt>Unentered scores</dt><dd>{{ current.games.length - scored }}</dd></div>
+        }
+      </dl>
+      @if (current.week.finalizedUtc && !nextWeek) {
+        <p class="muted">{{ current.week.weekNumber === weeks[0]?.weekNumber ? 'All prepared weeks have been finalized.' : 'This week is finalized.' }} Review the results or publish another week if the season continues.</p>
+      }
+      @if (nextWeek; as next) { <p class="muted">Next week published for {{ next.gameDate }}.</p> }
+    <div class="toolbar week-picker no-print">
       <label>League week
         <select aria-label="League week" [ngModel]="selectedWeek" (ngModelChange)="selectWeek($event)" [disabled]="busy">
           @for (week of weeks; track week.id) {
@@ -34,10 +91,14 @@
       @if (nextWeek; as next) { <button type="button" (click)="selectWeek(next.id); view = 'Courts'" [disabled]="busy">View Next Week</button> }
       @if (canManage) { <a routerLink="/league-management" [queryParams]="{leagueId}">League Setup and Players</a> }
     </div>
-    <p>Week {{ current.week.weekNumber }} · {{ current.week.gameDate }} · {{ current.rules.courts }} courts ·
-      {{ current.slots.length }} assigned · {{ current.games.length }} generated · {{ scored }} scored ·
-      {{ current.games.length - scored }} missing scores · {{ current.week.finalizedUtc ? 'Finalized' : 'In progress' }}</p>
-    @if (nextWeek; as next) { <p>Next week published for {{ next.gameDate }}.</p> }
+    </section>
+    @if (view === 'Courts' && awaitingRegistration) {
+      <section class="ladder-panel court-empty">
+        <h3>Register players to fill the courts</h3>
+        <p>Week {{ current.week.weekNumber }} has {{ requiredPlayers }} playing positions. Players must be registered in the league before you can place them. Sign-in is separate.</p>
+        <a class="primary-action" routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a>
+      </section>
+    }
     @if (home && ownSlot; as assigned) {
       <section class="ladder-panel">
         <h2>Your Court {{ assigned.court }}</h2>
@@ -54,98 +115,149 @@
     }
     <nav class="toolbar no-print" aria-label="Ladder sections">
       @for (section of views; track section) {
-        <button type="button" [attr.aria-pressed]="view === section" (click)="view = section">{{ section }}</button>
+        <button type="button" [attr.aria-pressed]="view === section" (click)="openView(section)">{{ section }}</button>
       }
     </nav>
     @switch (view) {
       @case ('Courts') {
-        <h2>Courts</h2>
-        <div class="toolbar no-print">
-          <button type="button" (click)="print()">Print Courts</button>
+        <div class="week-heading"><h2>Courts</h2><div class="toolbar no-print">
+          @if (current.slots.length) { <button type="button" (click)="print()">Print Courts</button> }
           @if (canManage) {
             <a routerLink="/sign-in" [queryParams]="{leagueId}">Manage Attendance</a>
             <button type="button" (click)="refreshAttendance()" [disabled]="busy">Refresh Attendance</button>
-            <span>{{ attendance.size }} signed in · {{ roster.length }} registered for the league</span>
+            @if (canEditCourts && current.slots.length) {
+              <button type="button" (click)="editingCourts = !editingCourts">{{ editingCourts ? 'Hide Assignment Editor' : 'Edit Court Assignments' }}</button>
+            }
           }
-        </div>
-        @if (editable && !scored) {
-          <div class="toolbar no-print">
-            @if (!current.slots.length) { <button type="button" (click)="randomize()" [disabled]="busy">Random Initial Placement</button> }
-            <label>Find substitute <input type="search" [(ngModel)]="substituteSearch" (keydown.enter)="findSubstitutes()"></label>
-            <button type="button" (click)="findSubstitutes()" [disabled]="busy || substituteSearch.trim().length < 2">Search Players</button>
-          </div>
+        </div></div>
+        @if (!awaitingRegistration) {
+        @if (canEditCourts && editingCourts) {
+          <section class="ladder-panel assignment-editor no-print" aria-label="Court assignment editor">
+            <div class="week-heading"><div><h3>Place registered players</h3><p class="muted">{{ placed }} of {{ requiredPlayers }} positions filled</p></div>
+              <div class="toolbar">
+                @if (roster.length < requiredPlayers) {
+                  <a routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a>
+                }
+                <button class="primary-action" type="button" (click)="saveAssignments()" [disabled]="busy || placed !== requiredPlayers || !assignmentsDirty">Save Court Assignments</button>
+              </div>
+            </div>
+            <div class="toolbar placement-controls">
+              <label>Target court <select aria-label="Target court" [ngModel]="targetCourt" (ngModelChange)="selectPlacement($event)" [disabled]="busy">
+                @for (court of courts; track court) { <option [ngValue]="court">Court {{ court }}</option> }
+              </select></label>
+              <label>Search registered players <input id="ladder-roster-search" type="search" [(ngModel)]="rosterSearch"></label>
+              <label>Show <select aria-label="Player assignment filter" [(ngModel)]="rosterFilter"><option value="all">All registered players</option>
+                <option value="unassigned">Unassigned</option><option value="assigned">Assigned</option></select></label>
+            </div>
+            @if (!availableSeat) { <p class="muted">Court {{ targetCourt }} is full. Select another court, remove a player, or choose Swap beside a player to exchange positions.</p> }
+            @else if (availableSeat.playerId) { <p class="muted">Select an assigned player to swap with {{ name(availableSeat.playerId) }}.</p> }
+            @else { <p class="muted">Select a player to place them on Court {{ targetCourt }}.</p> }
+            <ul class="roster-grid">
+              @for (row of registeredOptions; track row.player.id) {
+                <li><button type="button" (click)="assignRegistered(row.player.id)" [disabled]="busy || !canPlace(row.player.id)">
+                  <strong>{{ row.player.firstName }} {{ row.player.lastName }}</strong>
+                  <small>{{ row.court ? 'Court '+row.court : 'Unassigned' }}</small>
+                </button></li>
+              } @empty { <li class="muted">No registered players match your filters.</li> }
+            </ul>
+            @if (!current.games.length) {
+              <div class="toolbar">
+                <button type="button" (click)="assignRemaining()" [disabled]="busy || placed === requiredPlayers || roster.length <= placed">Assign Remaining Players</button>
+                <button type="button" (click)="randomize()" [disabled]="busy || roster.length < requiredPlayers">Random Initial Placement</button>
+                <button type="button" (click)="clearAssignments()" [disabled]="busy || !placed">Clear Unfinalized Assignments</button>
+              </div>
+            } @else {
+              <p class="muted">Saving changed assignments will require confirmation and remove generated games that have no saved score.</p>
+            }
+            @if (placed !== requiredPlayers) { <p class="muted">Fill all {{ requiredPlayers }} positions before saving.</p> }
+            @else if (current.slots.length && !current.games.length && assignmentsDirty) { <p class="muted">Save court changes before generating games.</p> }
+          </section>
         }
-        <div class="courts">
+        <div class="courts court-overview">
           @for (court of courts; track court) {
             <section class="ladder-card" [attr.aria-label]="'Court '+court">
-              <h3>Court {{ court }}</h3>
-              @for (slot of slots(court); track slot.seat) {
+              <div class="week-heading"><h3>Court {{ court }}</h3>
+                <span class="muted">{{ placedOnCourt(court) }} / 6 placed</span>
+              </div>
+              @if (games(court).length) {
+                <progress [attr.aria-label]="'Scores saved for Court '+court" [value]="scoredOnCourt(court)" [max]="games(court).length"></progress>
+                <div class="toolbar no-print"><span>{{ scoredOnCourt(court) }} / {{ games(court).length }} scored</span>
+                  <button type="button" (click)="openView('Weekly Games',court)">{{ editable ? 'Enter Scores' : 'View Games' }}</button>
+                  @if (current.results) { <button type="button" (click)="openView('Results',court)">View Results</button> }
+                </div>
+              }
+              @for (slot of occupiedSlots(court); track slot.seat) {
                 <div class="slot">
-                  @if (editable && !scored) {
-                    <div class="no-print">
-                      <label>Registered player {{ slot.seat }}
-                        <select [attr.aria-label]="'Court '+court+' registered player '+slot.seat" [ngModel]="slot.playerId" (ngModelChange)="setPlayer(slot,$event)" [disabled]="busy">
-                          <option [ngValue]="0">Choose a player</option>
-                          @for (player of roster; track player.id) { <option [ngValue]="player.id">{{ player.firstName }} {{ player.lastName }}</option> }
-                        </select>
-                      </label>
-                      @if (slot.playerId) {
-                        <label>Playing participant {{ slot.seat }}
-                          <select [attr.aria-label]="'Court '+court+' playing participant '+slot.seat" [(ngModel)]="slot.playingPlayerId" [disabled]="busy">
+                  <div class="slot-content">
+                    <strong>{{ name(slot.playerId) }}</strong>
+                    @if (slot.playingPlayerId !== slot.playerId) {
+                      <small>Sub {{ name(slot.playingPlayerId) }}{{ current.rules.restrictSubstitutes ? ' · Stays on this court' : '' }}</small>
+                    } @else if (canManage && !current.week.finalizedUtc) {
+                      <small>{{ attendance.has(slot.playerId) ? 'Signed in' : 'No sign-in recorded' }}</small>
+                    }
+                  </div>
+                  @if (canEditCourts && editingCourts) {
+                    <div class="slot-actions no-print">
+                      <button type="button" (click)="editParticipant(slot)" [disabled]="busy" [attr.aria-label]="'Edit '+name(slot.playerId)" [attr.aria-expanded]="editingSlot === slot">Edit</button>
+                      <button type="button" (click)="focusPlacement(court,slot.seat)" [disabled]="busy" [attr.aria-label]="'Swap '+name(slot.playerId)">Swap</button>
+                      <button type="button" (click)="removeAssignment(slot)" [disabled]="busy" [attr.aria-label]="'Remove '+name(slot.playerId)">Remove</button>
+                    </div>
+                    @if (editingSlot === slot) {
+                      <div class="slot-edit no-print">
+                        <label>Playing participant
+                          <select aria-label="Playing participant" [(ngModel)]="slot.playingPlayerId" [disabled]="busy">
                             <option [ngValue]="slot.playerId">{{ name(slot.playerId) }} (registered)</option>
                             @for (player of participants(slot); track player.id) { <option [ngValue]="player.id">{{ player.firstName }} {{ player.lastName }}</option> }
                           </select>
                         </label>
+                        <label>Find a substitute outside this roster <input type="search" [(ngModel)]="substituteSearch" (keydown.enter)="findSubstitutes()"></label>
+                        <button type="button" (click)="findSubstitutes()" [disabled]="busy || substituteSearch.trim().length < 2">Search Players</button>
                         @if (current.rules.allowDeductions) {
                           <label>Deduction <input type="number" min="0" [(ngModel)]="slot.deduction" [disabled]="busy"></label>
                           @if (slot.deduction) { <label>Deduction reason <input maxlength="500" [(ngModel)]="slot.deductionReason" [disabled]="busy"></label> }
                         }
-                      }
-                    </div>
+                      </div>
+                    }
                   }
-                  <strong>{{ name(slot.playerId) }}</strong>
-                  @if (slot.playerId && slot.playingPlayerId !== slot.playerId) {
-                    <span> · Sub {{ name(slot.playingPlayerId) }}{{ current.rules.restrictSubstitutes ? ' · Stays on this court' : '' }}</span>
-                  } @else if (canManage && slot.playerId) {
-                    <span> · {{ attendance.has(slot.playerId) ? 'Signed in' : 'No sign-in recorded' }}</span>
-                  }
+                </div>
+              }
+              @if (placedOnCourt(court) < 6) {
+                <div class="open-positions"><span>{{ 6 - placedOnCourt(court) }} open</span>
+                  @if (canEditCourts) { <button class="no-print" type="button" [attr.aria-label]="'Add player to Court '+court" (click)="focusPlacement(court)">Add Player</button> }
                 </div>
               }
             </section>
           }
         </div>
-        @if (editable && !scored) {
-          <div class="toolbar no-print">
-            <button type="button" (click)="saveAssignments()" [disabled]="busy">Save Court Assignments</button>
-            @if (current.slots.length && !current.games.length) {
-              <button type="button" (click)="generate()" [disabled]="busy || assignmentsDirty">Generate Games</button>
-              @if (assignmentsDirty) { <span>Save court changes before generating games.</span> }
-            }
-          </div>
         }
       }
       @case ('Weekly Games') {
         <h2>Weekly Games</h2>
-        <button class="no-print" type="button" (click)="print()">Print Matchups</button>
+        @if (current.games.length) {
+          <div class="toolbar no-print">
+            <ng-container *ngTemplateOutlet="courtFilter"></ng-container>
+            <button type="button" (click)="print()">Print Matchups</button>
+          </div>
+        }
         @if (!current.games.length) { <p>Games appear after the organizer generates them from the saved court roster.</p> }
         @for (court of courts; track court) {
-          @if (games(court).length && (!home || !ownSlot || ownSlot?.court === court)) {
+          @if (games(court).length && (!home || !ownSlot || ownSlot?.court === court) && (!viewCourt || viewCourt === court)) {
             <section class="ladder-panel">
-              <h3>Court {{ court }}</h3>
+              <div class="week-heading"><h3>Court {{ court }}</h3><span class="muted">{{ scoredOnCourt(court) }} / {{ games(court).length }} scored</span></div>
               <div class="table-scroll"><table>
                 <thead><tr><th>Game</th><th>Team A</th><th>Team B</th><th>Score</th></tr></thead>
                 <tbody>
                   @for (game of games(court); track game.number) {
                     <tr><th scope="row">{{ game.number }}</th><td>{{ names(game.teams.first) }}</td><td>{{ names(game.teams.second) }}</td>
-                      <td>
+                      <td class="score-cell">
                         @if (editable) {
-                          <div class="toolbar no-print">
+                          <div class="score-editor no-print">
                             <input class="score" type="number" min="0" max="10000" [attr.aria-label]="'Court '+court+' game '+game.number+' team A score'" [(ngModel)]="scores[scoreKey(game)].first" [disabled]="busy">
                             <input class="score" type="number" min="0" max="10000" [attr.aria-label]="'Court '+court+' game '+game.number+' team B score'" [(ngModel)]="scores[scoreKey(game)].second" [disabled]="busy">
                             <button type="button" [attr.aria-label]="'Save court '+court+' game '+game.number" (click)="saveScore(game)" [disabled]="busy">Save Score</button>
                           </div>
                         }
-                        {{ game.firstScore == null ? 'Unentered' : game.firstScore + '–' + game.secondScore }}
+                        <small>{{ game.firstScore == null ? 'Unentered' : game.firstScore + '–' + game.secondScore }}</small>
                       </td></tr>
                   }
                 </tbody>
@@ -157,8 +269,10 @@
       @case ('Results') {
         <h2>Weekly Results</h2>
         @if (current.results) { <p>Season totals include finalized weeks through this date.</p> }
+        @if (current.results) { <div class="toolbar no-print"><ng-container *ngTemplateOutlet="courtFilter"></ng-container></div> }
         @if (!current.results) { <p>Complete all generated games to calculate nightly totals and movement.</p> }
         @for (court of current.results ?? []; track court.number) {
+          @if (!viewCourt || viewCourt === court.number) {
           <section class="ladder-panel"><h3>Court {{ court.number }}</h3>
             <div class="table-scroll" tabindex="0" [attr.aria-label]="'Results for court '+court.number"><table>
               <thead><tr><th>Player</th><th>Attendance</th>@for (game of games(court.number); track game.number) { <th>G{{ game.number }}</th> }
@@ -176,6 +290,7 @@
               </tbody>
             </table></div>
           </section>
+          }
         }
         @if (editable && current.results) {
           <section class="ladder-panel no-print" aria-label="Ladder movement">
@@ -234,7 +349,7 @@
           </div>
           @if (showCorrections) { <app-ladder-score-correction [leagueId]="leagueId" (corrected)="reloadAfterCorrection()" /> }
         }
-        <button class="no-print" type="button" (click)="print()">Print Results</button>
+        @if (current.results) { <button class="no-print" type="button" (click)="print()">Print Results</button> }
       }
       @case ('Ladder Standings') {
         <h2>Ladder Standings</h2>
@@ -273,3 +388,11 @@
     }
   }
 </section>
+<ng-template #courtFilter>
+  @if (!home || !ownSlot) {
+    <label>Show court <select aria-label="Show court" [(ngModel)]="viewCourt">
+      <option [ngValue]="null">All courts</option>
+      @for (court of courts; track court) { <option [ngValue]="court">Court {{ court }}</option> }
+    </select></label>
+  }
+</ng-template>
