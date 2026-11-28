@@ -1,0 +1,60 @@
+.matchups,.current-roster,.court-progression { margin:0; padding:0; list-style:none; }
+.matchups > li + li { border-top:1px solid var(--hub-border,#ccd6e0); }
+.matchup { display:grid; grid-template-columns:4.6rem minmax(0,1fr) auto minmax(0,1fr) 7rem;
+    gap:.6rem; align-items:center; padding:.45rem 0; }
+.matchup-team { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.5rem; min-width:0; }
+.matchup-team span { overflow-wrap:anywhere; }
+.team-b { grid-template-columns:auto minmax(0,1fr); }
+.team-b span { grid-column:2; grid-row:1; }
+.team-b .score,.team-b > strong { grid-column:1; grid-row:1; }
+.matchup-team span strong { display:block; font-size:.8rem; }
+.matchup-action { display:flex; flex-direction:column; align-items:flex-start; gap:.2rem; }
+.matchup-action button { padding:.25rem .45rem; }
+.versus { color:var(--hub-muted,#4b6177); }
+.matchup .score { width:4rem; min-height:2.4rem; }
+.print-only { display:none; }
+.court-table { margin:1rem 0; border:1px solid var(--hub-border,#ccd6e0); border-radius:.45rem; overflow:hidden;
+    background:var(--hub-table-surface,#fff); }
+.court-table h3 { margin:0; padding:.45rem .75rem; font-size:1.1rem; background:var(--hub-primary-action,#315e8a); color:var(--hub-action-text,#fff); }
+.court-table table { font-variant-numeric:tabular-nums; }
+.court-table :is(th,td) { padding:.35rem .55rem; }
+.court-table :is(th,td):not(:first-child) { text-align:center; white-space:nowrap; }
+.court-table tbody tr:nth-child(even),.current-roster li:nth-child(even) { background:var(--hub-table-alt,#edf2f7); }
+.court-table tbody tr.move-up { background:var(--hub-win-surface,#deeee6); }
+.court-table tbody tr.move-down { background:var(--hub-loss-surface,#fae5e7); }
+.history-link { margin-inline-start:.5rem; font-size:.78rem; }
+.current-roster-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.current-roster-grid .court-table { margin:0; }
+.current-roster li { padding:.36rem .75rem; overflow-wrap:anywhere; }
+.court-progression { display:flex; gap:.45rem; margin:.7rem 0; }
+.court-progression li { flex:0 0 auto; min-width:5.5rem; display:grid; grid-template-rows:1.6rem repeat(var(--court-count), 2.25rem);
+    gap:.2rem; text-align:center; padding:.4rem; border:1px solid var(--hub-border,#ccd6e0); border-radius:.4rem;
+    background:var(--hub-surface,#f8fafc); }
+.progression-marker { align-self:center; padding:.15rem .3rem; border-radius:.3rem; background:var(--hub-section,#e8eff7); }
+.progression-marker.move-up { background:var(--hub-win-surface,#deeee6); }
+.progression-marker.move-down { background:var(--hub-loss-surface,#fae5e7); }
+.progression-marker small { display:block; line-height:1; }
+@media (max-width:1050px) {
+    .matchup { grid-template-columns:3.75rem minmax(0,1fr) auto minmax(0,1fr) 5.6rem; gap:.35rem; }
+}
+@media (max-width:650px) {
+    .current-roster-grid { grid-template-columns:minmax(0,1fr); }
+    .matchup { grid-template-columns:minmax(0,1fr); gap:.3rem; }
+    .matchup-team,.team-b { grid-template-columns:minmax(0,1fr) auto; }
+    .team-b span { grid-column:1; }
+    .team-b .score,.team-b > strong { grid-column:2; }
+    .matchup-action { flex-direction:row; align-items:center; flex-wrap:wrap; }
+    .versus { font-size:.8rem; }
+}
+@media print {
+    .print-only { display:inline; }
+    .court-table { break-inside:avoid; color:black; background:white; }
+    .court-table a { color:inherit; text-decoration:none; }
+    .court-table :is(th,td) { font-size:8.5pt; padding:.18rem .3rem; }
+    .court-table h3 { color:black; background:#eee; }
+    .current-roster-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .matchup { break-inside:avoid; grid-template-columns:4.6rem minmax(0,1fr) auto minmax(0,1fr) 5.6rem; }
+    .ladder-shell:has(.results-context, .current-roster-grid) .week-overview { display:none; }
+}
+
+@media screen { .filtered-roster-slot { display:none; } }

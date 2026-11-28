@@ -53,7 +53,7 @@ withPickupTestHost(async (origin,restart) => {
         const id = (await (await created).json()).id;
         const root = '/api/leagues/'+id+'/ladder';
         await page.goto(origin+'/ladder/'+id);
-        await page.getByRole('link',{name:'Continue Ladder Setup'}).click();
+        await page.getByRole('link',{name:'Start Ladder Wizard'}).click();
         await expect(page).toHaveURL(new RegExp('/ladder/'+id+'/wizard(?:\\?|$)'));
         await stage('League Details');
         await button('Continue').click();
@@ -123,27 +123,29 @@ withPickupTestHost(async (origin,restart) => {
             await button('Continue').click();
             await stage('Review and Print Matchups');
             await expect(page.getByRole('spinbutton')).toHaveCount(0);
-            await page.getByLabel('Show court').selectOption({label:'Court 1'});
-            await expect(page.getByRole('table')).toHaveCount(1);
+            await expect(page.getByRole('list',{name:/Court [0-9]+ matchups/})).toHaveCount(1);
+            await expect(page.getByRole('list',{name:'Court 1 matchups'})).toBeVisible();
             await button('Print Matchups').click();
             assert.ok(await page.evaluate(()=>window.__ladderPrintRequested));
             if (week===1) {
                 await page.emulateMedia({media:'print'});
-                await expect(page.getByRole('table')).toBeVisible();
+                await expect(page.getByRole('list',{name:'Court 1 matchups'})).toBeVisible();
                 await expect(page.locator('.wizard-sidebar')).toBeHidden();
                 await page.emulateMedia({media:'screen'});
             }
             await button('Continue').click();
             await stage('Enter Scores');
-            await expect(page.getByRole('table')).toHaveCount(1);
+            await expect(page.getByRole('list',{name:/Court [0-9]+ matchups/})).toHaveCount(1);
             for (let court=1; court<=4; court++) {
-                await page.getByLabel('Show court').selectOption({label:'Court '+court});
+                await page.getByLabel('Show court').selectOption({label:'Court '+court+' · 0 of 10 scored'});
                 for (let game=1; game<=10; game++) {
                     const key = 'Court '+court+' game '+game;
                     await page.getByLabel(key+' team A score',{exact:true}).fill('15');
                     await page.getByLabel(key+' team B score',{exact:true}).fill('11');
-                    const save = page.waitForResponse(r=>r.request().method()==='PUT' && r.url().endsWith('/games/'+court+'/'+game));
-                    await button('Save court '+court+' game '+game).click();
+                    const viaContinue = (week===1 && court===1 && game===1) || (court===4 && game===10);
+                    const save = page.waitForResponse(r=>r.request().method()==='PUT' &&
+                        r.url().endsWith(viaContinue ? '/scores' : '/games/'+court+'/'+game));
+                    await button(viaContinue ? 'Save & Continue' : 'Save court '+court+' game '+game).click();
                     assert.ok((await save).ok());
                     if (week===1 && court===1 && game===1) {
                         await expect(page.getByText('1 of 40 scores saved.',{exact:false})).toBeVisible();
@@ -157,14 +159,14 @@ withPickupTestHost(async (origin,restart) => {
                         await page.getByLabel('Court 1 game 2 team A score',{exact:true}).clear();
                         await page.getByRole('link',{name:'Return to Ladder Management'}).click();
                         await expect(page.getByText('Scores in progress',{exact:true})).toBeVisible();
-                        await page.getByRole('link',{name:'Open Ladder Wizard'}).click();
+                        await expect(page.getByRole('link',{name:'Resume Week 1'})).toBeVisible();
+                        await page.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
                         await page.reload();
                         await stage('Enter Scores');
                         await expect(page.getByLabel('Court 1 game 1 team A score',{exact:true})).toHaveValue('15');
                     }
                 }
             }
-            await button('Continue').click();
             await stage('Review Weekly Results');
             await expect(page.getByRole('table')).toHaveCount(4);
             await button('Continue').click();
@@ -215,7 +217,9 @@ withPickupTestHost(async (origin,restart) => {
         await stage('League Details');
         await page.goto(origin+'/ladder/'+id+'/wizard?week='+firstId+'&step=5');
         await stage('Review and Print Matchups');
-        await expect(page.getByRole('table')).toHaveCount(4);
+        await expect(page.getByRole('list',{name:/Court [0-9]+ matchups/})).toHaveCount(1);
+        await page.getByLabel('Show court').selectOption({label:'All courts'});
+        await expect(page.getByRole('list',{name:/Court [0-9]+ matchups/})).toHaveCount(4);
         assert.equal((await open(root+'/'+firstId)).games.length,40);
         console.log('Ladder wizard Chrome passed: zero roster, protected saves, 80 scores, two weeks, resume, historical review and isolation.');
         console.log('Wizard screenshots: '+screenshots);

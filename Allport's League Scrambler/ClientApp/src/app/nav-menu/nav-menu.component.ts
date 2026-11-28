@@ -101,6 +101,8 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (this.selectedEvent?.format === LeagueFormat.IndividualLadder && this.loggedIn) {
             items.splice(1, 0, {label: this.userRole === 'Player' ? 'Ladder League' : 'Ladder Management',
                 icon: 'format_list_numbered', route: ['/ladder', this.selectedLeagueId]});
+            if (this.userRole === 'Admin' || this.userRole === 'Manager')
+                items.splice(1, 0, {label:'Ladder Wizard', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']});
         }
         if (tournament && this.loggedIn) {
             const standings = items.findIndex(item => item.route === '/standings');

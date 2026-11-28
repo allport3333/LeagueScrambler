@@ -198,7 +198,8 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
-            { path: 'ladder/:leagueId', component: LadderComponent },
+            { path: 'ladder/:leagueId', component: LadderComponent,
+                canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
             { path: 'ladder/:leagueId/wizard', component: LadderComponent, data: {guided: true},
                 canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
             { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },

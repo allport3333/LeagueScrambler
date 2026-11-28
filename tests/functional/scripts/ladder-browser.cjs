@@ -145,13 +145,106 @@ withPickupTestHost(async (origin, restart) => {
         await page.setViewportSize({width:1366,height:900});
         for (let week=1; week<=2; week++) {
             await button('Generate Games').click();
-            await expect(page.getByRole('button',{name:/^Save court /})).toHaveCount(40);
+            await expect(page.getByRole('button',{name:/^Save court /})).toHaveCount(10);
+            await choose('Show court','All courts');
+            const previouslySaved = new Set();
+            if (week === 1) {
+                const scoreFor = (court,game,team) => page.getByLabel('Court '+court+' game '+game+' team '+team+' score',{exact:true});
+                const enter = async (court,game) => {
+                    await scoreFor(court,game,'A').fill('15');
+                    await scoreFor(court,game,'B').fill('11');
+                };
+                const read = async () => (await context.request.get(origin+root+'/'+assignedWeek.id)).json();
+                const scoreBatch = () => page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/scores'));
+                for (let game=2;game<=6;game++) await enter(1,game);
+                await scoreFor(1,6,'B').clear();
+                await button('Save Court 1 Scores').click();
+                await expect(page.getByRole('alert')).toContainText('Court 1, game 6');
+                assert.equal((await read()).games.filter(game=>game.firstScore!=null).length,0);
+                const invalid = await context.request.put(origin+root+'/'+assignedWeek.id+'/scores',{headers:{Origin:origin},data:{
+                    version:(await read()).week.version,scores:[{court:1,game:2,first:15,second:11},{court:1,game:6,first:15}]
+                }});
+                assert.equal(invalid.status(),400);
+                assert.equal((await read()).games.filter(game=>game.firstScore!=null).length,0);
+                await scoreFor(1,6,'B').fill('11');
+                const firstBatch = scoreBatch();
+                await button('Save Court 1 Scores').click();
+                assert.ok((await firstBatch).ok());
+                await expect(page.getByText('5 games saved.',{exact:true})).toBeVisible();
+                assert.deepEqual((await read()).games.filter(game=>game.firstScore!=null).map(game=>game.number).sort((a,b)=>a-b),[2,3,4,5,6]);
+                for (let game=2;game<=6;game++) previouslySaved.add('1:'+game);
+
+                await enter(3,1);
+                await page.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
+                const discard = page.getByRole('alertdialog');
+                await expect(discard).toBeVisible();
+                await discard.getByRole('button',{name:'Cancel',exact:true}).click();
+                await expect(scoreFor(3,1,'B')).toHaveValue('11');
+                const before = await read();
+                assert.ok((await context.request.put(origin+root+'/'+assignedWeek.id+'/games/4/10',{headers:{Origin:origin},data:{
+                    version:before.week.version, first:15, second:11
+                }})).ok());
+                const stale = scoreBatch();
+                await button('Save All Courts (1 game)').click();
+                assert.equal((await stale).status(),409);
+                await expect(scoreFor(3,1,'B')).toHaveValue('11');
+                let actual = await read();
+                assert.equal(actual.games.find(game=>game.court===3 && game.number===1).firstScore,null);
+                assert.equal(actual.games.find(game=>game.court===4 && game.number===10).firstScore,15);
+                previouslySaved.add('4:10');
+                await button('Reload Week').click();
+                await choose('Show court','Court 3 · 0 of 10 scored');
+                await enter(3,1);
+                await choose('Show court','Court 2 · 0 of 10 scored');
+                await enter(2,1);
+                const scoreUrl = '**'+root+'/*/scores';
+                await page.route(scoreUrl,route=>route.abort('failed'));
+                await button('Save All Courts (2 games)').click();
+                await expect(page.getByText('Save failed',{exact:true})).toBeVisible();
+                await page.unroute(scoreUrl);
+                const all = scoreBatch();
+                await button('Save All Courts (2 games)').click();
+                assert.ok((await all).ok());
+                await expect(page.getByText('2 games saved.',{exact:true})).toBeVisible();
+                actual = await read();
+                assert.equal(actual.games.filter(game=>game.firstScore!=null).length,8);
+                assert.equal(actual.week.finalizedUtc,null);
+                previouslySaved.add('2:1');
+                previouslySaved.add('3:1');
+                await page.reload();
+                await button('Weekly Games').click();
+                await choose('Show court','All courts');
+                await expect(scoreFor(3,1,'B')).toHaveValue('11');
+            } else {
+                for (let game=1;game<=10;game++) {
+                    const key = 'Court 1 game '+game;
+                    await page.getByLabel(key+' team A score',{exact:true}).fill('15');
+                    await page.getByLabel(key+' team B score',{exact:true}).fill('11');
+                    previouslySaved.add('1:'+game);
+                }
+                const courtBatch = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/scores'));
+                await button('Save Court 1 Scores').click();
+                assert.ok((await courtBatch).ok());
+                await expect(page.getByText('10 games saved.',{exact:true})).toBeVisible();
+            }
             for (let court=1; court<=4; court++) for (let game=1; game<=10; game++) {
+                if (previouslySaved.has(court+':'+game)) continue;
                 const key = 'Court '+court+' game '+game;
                 await page.getByLabel(key+' team A score',{exact:true}).fill('15');
                 await page.getByLabel(key+' team B score',{exact:true}).fill('11');
+                if (week===1 && court===1 && game===1) {
+                    const scoreUrl = '**'+root+'/*/games/1/1';
+                    await page.route(scoreUrl,route=>route.fulfill({status:409,json:{message:'Fixture rejected score'}}));
+                    await button('Save court 1 game 1').click();
+                    await expect(page.getByText('Save failed',{exact:true})).toBeVisible();
+                    await page.unroute(scoreUrl);
+                    await choose('Show court','Court 2 · 1 of 10 scored');
+                    await choose('Show court','Court 1 · 5 of 10 scored');
+                    await expect(page.getByLabel(key+' team B score',{exact:true})).toHaveValue('11');
+                }
                 const saved = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/games/'+court+'/'+game));
-                await button('Save court '+court+' game '+game).click();
+                if (game===1) await page.getByLabel(key+' team B score',{exact:true}).press('Enter');
+                else await button('Save court '+court+' game '+game).click();
                 assert.ok((await saved).ok());
                 if (week===1 && court===1 && game===1) {
                     await expect(page.getByText('Scores in progress',{exact:true})).toBeVisible();
@@ -228,9 +321,45 @@ withPickupTestHost(async (origin, restart) => {
                 await expect(page.getByRole('heading',{name:'Week 2',exact:true})).toBeVisible();
             }
         }
+        await button('Results').click();
+        await choose('League week','Week 1 · '+localDate+' · Finalized');
+        await expect(page.getByRole('heading',{name:'Week 1',exact:true})).toBeVisible();
+        await expect(page.locator('.court-table')).toHaveCount(4);
+        const firstResults = await (await context.request.get(origin+root+'/'+assignedWeek.id)).json();
+        const promoted = firstResults.slots.find(slot=>slot.nextCourt<slot.court);
+        const promotedPlayer = firstResults.players.find(player=>player.id===promoted.playerId);
+        const promotedName = promotedPlayer.firstName+' '+promotedPlayer.lastName;
+        const resultCourt = page.getByRole('region',{name:'Results for court '+promoted.court,exact:true});
+        await expect(resultCourt.getByRole('columnheader',{name:'G10',exact:true})).toBeVisible();
+        await expect(resultCourt.locator('tr.move-up').filter({hasText:promotedName})).toBeVisible();
+        const band = await page.locator('.court-table h3').first().evaluate(element=>getComputedStyle(element).backgroundColor);
+        assert.notEqual(band,'rgba(0, 0, 0, 0)');
+        await page.emulateMedia({media:'print'});
+        await expect(resultCourt.getByRole('columnheader',{name:'Sub %',exact:true})).toBeVisible();
+        await page.emulateMedia({media:'screen'});
         await button('Ladder Standings').click();
-        await expect(page.getByRole('table').getByRole('row')).toHaveCount(25);
-        await button('Ladder Player 00 '+token).click();
+        await expect(page.locator('.court-table tbody tr')).toHaveCount(24);
+        await expect(page.getByRole('region',{name:'Current court '+promoted.nextCourt,exact:true})
+            .getByRole('link',{name:promotedName,exact:true})).toBeVisible();
+        await expect(page.getByText('Current assignments · Week 2',{exact:true})).toBeVisible();
+        const savedRoster = await page.locator('.court-table tbody th a').allTextContents();
+        await choose('Standings view','Season Statistics');
+        await choose('Sort by','Latest night score');
+        await expect(page.getByLabel('Season statistics',{exact:true})).toBeVisible();
+        await choose('Standings view','Current Court Rosters');
+        assert.deepEqual(await page.locator('.current-roster a').allTextContents(),savedRoster);
+        await page.emulateMedia({media:'print'});
+        await expect(page.locator('.current-roster a')).toHaveCount(24);
+        await expect(button('Print Current Courts')).toBeHidden();
+        await page.emulateMedia({media:'screen'});
+        for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            await page.screenshot({path:path.join(screenshots,'standings-'+theme+'.png'),fullPage:true});
+        }
+        await page.setViewportSize({width:1366,height:900});
+        await page.getByRole('link',{name:'Ladder Player 00 '+token,exact:true}).click();
         await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
         await button('Results').click();
         await button('Correct Finalized Score').click();
@@ -258,6 +387,12 @@ withPickupTestHost(async (origin, restart) => {
         await expect(home.getByRole('heading',{name:/King\/Queen/})).toHaveCount(0);
         await home.getByRole('link',{name:'View My Movement History'}).click();
         await expect(home.getByRole('table').getByRole('row')).toHaveCount(3);
+        await home.goto(origin+'/ladder/'+id+'/wizard');
+        await expect(home.getByRole('link',{name:'Ladder Wizard',exact:true})).toHaveCount(0);
+        await expect(home.locator('.wizard-layout')).toHaveCount(0);
+        assert.equal((await member.request.put(origin+root+'/'+assignedWeek.id+'/scores',{headers:{Origin:origin},data:{
+            version:'00000000-0000-0000-0000-000000000000',scores:[{court:1,game:1,first:15,second:11}]
+        }})).status(),403);
         assert.equal((await member.request.put(origin+root+'/setup',{headers:{Origin:origin},data:{courts:4}})).status(),403);
         assert.equal((await context.request.put(origin+'/api/ScrambleData/UpdateLeagueFormat/'+id,
             {headers:{Origin:origin},data:{format:0}})).status(),409);

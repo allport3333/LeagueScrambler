@@ -26,6 +26,8 @@ namespace Allport_s_League_Scrambler.Controllers
         public sealed record SlotInput(int PlayerId, int PlayingPlayerId, int Court, int Seat, int Deduction = 0, string Reason = null);
         public sealed record Assignments(Guid Version, SlotInput[] Slots);
         public sealed record ResultInput(Guid Version, int? First, int? Second);
+        public sealed record GameScoreInput(int Court, int Game, int? First, int? Second);
+        public sealed record ScoreBatchInput(Guid Version, GameScoreInput[] Scores);
         public sealed record MovementInput(Guid Version, int[] Exchanges, System.Collections.Generic.Dictionary<int, int> TieRanks,
             string Reason, bool Confirmed = false, System.Collections.Generic.Dictionary<int, int> Overrides = null);
         public sealed record NextWeek(Guid Version, DateOnly Date);
@@ -264,8 +266,8 @@ namespace Allport_s_League_Scrambler.Controllers
                 var row = await db.LadderGames.FindAsync(weekId, court, game);
                 if (row == null) return NotFound();
                 var rules = ReadRules(week);
-                if ((input.First == null) != (input.Second == null) || input.First > 10000 || input.Second > 10000 ||
-                    (input.First.HasValue && !LadderCompetition.IsFinalScore(new(input.First.Value, input.Second.Value), rules.Target, rules.Margin)))
+                if ((input.First == null) != (input.Second == null) ||
+                    (input.First.HasValue && !IsValidScore(input.First.Value, input.Second.Value, rules)))
                     return Invalid("Enter both scores and follow the saved target and winning margin.");
                 row.FirstScore = input.First;
                 row.SecondScore = input.Second;
@@ -273,6 +275,44 @@ namespace Allport_s_League_Scrambler.Controllers
                 row.UpdatedUtc = DateTimeOffset.UtcNow;
                 return null;
             });
+
+        [HttpPut("{weekId:int}/scores")]
+        [SameOrigin]
+        public Task<IActionResult> ScoreBatch(int leagueId, int weekId, ScoreBatchInput input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, user) =>
+            {
+                var games = await db.LadderGames.Where(row => row.WeekId == weekId)
+                    .ToDictionaryAsync(row => new ValueTuple<int, int>(row.Court, row.Number));
+                if (input.Scores == null || input.Scores.Length == 0 || input.Scores.Length > games.Count)
+                    return Invalid("Supply between one and the number of generated games.");
+                if (input.Scores.Any(score => score == null))
+                    return Invalid("Every score entry must identify a court and game.");
+                if (input.Scores.Select(score => (score.Court, score.Game)).Distinct().Count() != input.Scores.Length)
+                    return Invalid("Include each court and game only once.");
+
+                var rules = ReadRules(week);
+                var invalid = input.Scores.Where(score => !games.ContainsKey((score.Court, score.Game)) ||
+                    score.First == null || score.Second == null || !IsValidScore(score.First.Value, score.Second.Value, rules))
+                    .Select(score => $"Court {score.Court}, game {score.Game}").ToArray();
+                if (invalid.Length > 0)
+                    return Invalid("Check the game and final score for " + string.Join("; ", invalid) + ".");
+
+                var recordedUtc = DateTimeOffset.UtcNow;
+                foreach (var score in input.Scores)
+                {
+                    var row = games[(score.Court, score.Game)];
+                    if (row.FirstScore == score.First && row.SecondScore == score.Second) continue;
+                    row.FirstScore = score.First;
+                    row.SecondScore = score.Second;
+                    row.RecordedBy = user;
+                    row.UpdatedUtc = recordedUtc;
+                }
+                return null;
+            });
+
+        private static bool IsValidScore(int first, int second, Rules rules) =>
+            first <= 10000 && second <= 10000 &&
+            LadderCompetition.IsFinalScore(new(first, second), rules.Target, rules.Margin);
 
         [HttpPost("{weekId:int}/movement")]
         [SameOrigin]

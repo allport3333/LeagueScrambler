@@ -14,8 +14,6 @@ button[aria-pressed=true] { border: 2px solid var(--hub-link, #315e8a); font-wei
 .table-scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 td, th { padding: .4rem; border-bottom: 1px solid var(--hub-border, #d0d9e2); text-align: start; }
-.score-cell { width: 16rem; }
-.score-editor { display: grid; grid-template-columns: 4rem 4rem max-content; gap: .35rem; align-items: center; margin-block: .1rem .2rem; }
 .score { min-width: 0; width: 100%; }
 .slot { border-top: 1px solid var(--hub-border, #d0d9e2); padding-block: .4rem; }
 .up { color: var(--hub-win-text, #166b3e); }
