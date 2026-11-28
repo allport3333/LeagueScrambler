@@ -20,7 +20,7 @@ namespace Allport_s_League_Scrambler.Controllers
     {
         public sealed record Rules(int Courts, int Target = 15, int Margin = 1, int Exchanges = 2,
             bool RestrictSubstitutes = true, bool RequireAttendance = false, bool AllowDeductions = false,
-            bool CreditSubstitutePoints = true);
+            bool? CreditSubstitutePoints = null);
         public sealed record FirstWeek(DateOnly Date, Rules Rules);
         public sealed record VersionInput(Guid Version);
         public sealed record SlotInput(int PlayerId, int PlayingPlayerId, int Court, int Seat, int Deduction = 0, string Reason = null);
@@ -39,7 +39,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
             if (!await IsLadder(db, leagueId)) return NotFound();
             var first = await db.LadderWeeks.Where(w => w.LeagueId == leagueId).OrderBy(w => w.WeekNumber).FirstOrDefaultAsync();
-            return Ok(new { rules = first == null ? await SetupRules(db, leagueId) ?? new Rules(4) : ReadRules(first),
+            return Ok(new { rules = WithDefaults(first == null ? await SetupRules(db, leagueId) ?? new Rules(4) : ReadRules(first)),
                 locked = first != null });
         }
 
@@ -61,7 +61,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 setting = new LeagueSettings { LeagueId = leagueId, SettingName = RulesSetting };
                 db.LeagueSettings.Add(setting);
             }
-            setting.SettingValue = JsonSerializer.Serialize(rules);
+            setting.SettingValue = JsonSerializer.Serialize(WithDefaults(rules));
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             return NoContent();
@@ -85,6 +85,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
         private static bool ValidRules(Rules rules) => rules is { Courts: >= 1 and <= 20, Target: >= 1 and <= 99,
             Margin: >= 1 and <= 9, Exchanges: >= 0 and <= 3 };
+
+        private static Rules WithDefaults(Rules rules) => rules with { CreditSubstitutePoints = rules.CreditSubstitutePoints ?? true };
 
         private static async Task<Rules> SetupRules(DataContext db, int leagueId)
         {
@@ -143,7 +145,7 @@ namespace Allport_s_League_Scrambler.Controllers
                     NextCourt = slots[week.Id].Single(s => s.PlayerId == result.PlayerId).NextCourt,
                     result.PlayerId, result.PlayingPlayerId, result.RawPoints, result.Deduction, result.AdjustedPoints,
                     result.UsedSubstitute,
-                    SeasonPoints = result.UsedSubstitute && !rules.CreditSubstitutePoints ? 0 : result.AdjustedPoints,
+                    SeasonPoints = result.UsedSubstitute && rules.CreditSubstitutePoints == false ? 0 : result.AdjustedPoints,
                     MovementReason = result.UsedSubstitute && rules.RestrictSubstitutes ? "Substitute restriction" :
                         decision?.Overrides?.ContainsKey(result.PlayerId) == true || decision?.TieRanks?.ContainsKey(result.PlayerId) == true ||
                         decision?.Exchanges?.Any(exchange => exchange != rules.Exchanges) == true ? decision.Reason : "Weekly court results"
@@ -184,7 +186,8 @@ namespace Allport_s_League_Scrambler.Controllers
             var zone = await db.EventFacilities.Where(e => e.LeagueId == leagueId).Select(e => e.Venue.TimeZone)
                 .FirstOrDefaultAsync() ?? "America/Detroit";
             var week = new LadderWeek { LeagueId = leagueId, WeekNumber = 1, GameDate = input.Date,
-                TimeZone = zone, Rules = JsonSerializer.Serialize(await SetupRules(db, leagueId) ?? input.Rules ?? new Rules(4)), Version = Guid.NewGuid() };
+                TimeZone = zone, Rules = JsonSerializer.Serialize(WithDefaults(await SetupRules(db, leagueId) ?? input.Rules ?? new Rules(4))),
+                Version = Guid.NewGuid() };
             db.LadderWeeks.Add(week);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
@@ -346,7 +349,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 var current = after.Single(p => p.PlayerId == previous.PlayerId);
                 var slot = slots.Single(s => s.PlayerId == previous.PlayerId);
                 return new { previous.PlayerId, OldNightTotal = previous.AdjustedPoints, NewNightTotal = current.AdjustedPoints,
-                    SeasonTotalChange = previous.UsedSubstitute && !rules.CreditSubstitutePoints ? 0 : current.AdjustedPoints - previous.AdjustedPoints,
+                    SeasonTotalChange = previous.UsedSubstitute && rules.CreditSubstitutePoints == false ? 0 : current.AdjustedPoints - previous.AdjustedPoints,
                     OldScoreRank = 1 + before.Count(p => p.AdjustedPoints > previous.AdjustedPoints),
                     NewScoreRank = 1 + after.Count(p => p.AdjustedPoints > current.AdjustedPoints),
                     PublishedNextCourt = slot.NextCourt };
@@ -423,7 +426,7 @@ namespace Allport_s_League_Scrambler.Controllers
             (LeagueAccess.CanManage(User, db, leagueId) || (LeagueAccess.TryGetAccountId(User, out var user) &&
                 await db.UsersPlayer.AnyAsync(link => link.UserId == user && db.PlayersLeagues.Any(
                     entry => entry.LeagueID == leagueId && entry.PlayerID == link.PlayerId))));
-        private static Rules ReadRules(LadderWeek week) => JsonSerializer.Deserialize<Rules>(week.Rules);
+        private static Rules ReadRules(LadderWeek week) => WithDefaults(JsonSerializer.Deserialize<Rules>(week.Rules));
         private static Task<LadderWeekSlot[]> Slots(DataContext db, int id) =>
             db.LadderWeekSlots.Where(s => s.WeekId == id).OrderBy(s => s.Court).ThenBy(s => s.Seat).ToArrayAsync();
         private static Task<LadderGame[]> Games(DataContext db, int id) =>
