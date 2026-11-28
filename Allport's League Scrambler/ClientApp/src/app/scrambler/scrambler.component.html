@@ -1135,6 +1135,7 @@ Apply Top Players (Male Standings)
     }
     @if (isLadderFormat) {
       @for (eventId of [leagueId]; track eventId) {
+        <app-ladder-setup class="setup-facility" [leagueId]="eventId" />
         <app-ladder-score-correction class="setup-facility" [leagueId]="eventId" />
       }
     }

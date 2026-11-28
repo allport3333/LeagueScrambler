@@ -1,0 +1,28 @@
+:host { display: block; min-width: 0; color: var(--hub-text, inherit); }
+.ladder-shell { max-width: 72rem; margin: 1rem auto; padding-inline: .75rem; }
+.ladder-panel, .ladder-card { border: 1px solid var(--hub-border, #ccd6e0); border-radius: .55rem; padding: 1rem; margin-block: .65rem; background: var(--hub-surface, #f8fafc); }
+.ladder-fields, .courts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; border: 0; padding: 0; }
+.ladder-fields label, .slot label { display: grid; gap: .2rem; min-width: 0; }
+.ladder-fields .check { display: flex; align-items: center; gap: .4rem; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .65rem; }
+a { color: var(--hub-link, #315e8a); }
+input, select, button { color: inherit; background: var(--hub-surface, #f8fafc); border: 1px solid var(--hub-border, #738397); padding: .35rem .5rem; border-radius: .35rem; max-width: 100%; }
+button { cursor: pointer; }
+button:disabled { opacity: .65; cursor: default; }
+button[aria-pressed=true] { border: 2px solid var(--hub-link, #315e8a); font-weight: 700; }
+:is(button, a, input, select):focus-visible { outline: 2px solid var(--hub-link, #315e8a); outline-offset: 2px; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+td, th { padding: .4rem; border-bottom: 1px solid var(--hub-border, #d0d9e2); text-align: start; }
+.score { width: 5rem; }
+.slot { border-top: 1px solid var(--hub-border, #d0d9e2); padding-block: .4rem; }
+.up { color: var(--hub-win-text, #166b3e); }
+.down { color: var(--hub-loss-text, #9c2537); }
+@media print {
+    .ladder-shell, .ladder-shell * { visibility: visible; }
+    .ladder-shell { page: ladder; max-width: none; margin: 0; color: black; }
+    .no-print { display: none !important; }
+    .ladder-panel, .ladder-card { break-inside: avoid; background: white; color: black; }
+    .table-scroll { overflow: visible; }
+}
+@page ladder { size: landscape; margin: 12mm; }

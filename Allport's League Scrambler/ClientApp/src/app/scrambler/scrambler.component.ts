@@ -2501,7 +2501,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     get canEditLeagueFormat(): boolean {
-        return this.selectedLeagueDto?.eventTypeId === 1 && (this.supportsFixedTeams || this.supportsKingQueen);
+        return this.selectedLeagueDto?.eventTypeId === 1 && (this.supportsFixedTeams || this.supportsKingQueen || this.isLadderFormat);
     }
 
     saveLeagueFormat(): void {

@@ -719,6 +719,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (string.Equals(request.SettingName.Trim(), LeagueAttendanceAvailability.SettingName, StringComparison.OrdinalIgnoreCase))
                 return BadRequest("Use the league sign-in controls to change attendance availability.");
+            if (string.Equals(request.SettingName.Trim(), LadderLeagueController.RulesSetting, StringComparison.OrdinalIgnoreCase))
+                return BadRequest("Use Ladder Season Rules to change the ladder configuration.");
 
             // Check if the setting exists
             var setting = await context.LeagueSettings

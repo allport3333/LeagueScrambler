@@ -26,6 +26,6 @@ export const leagueFormatOptions = [
     { value: LeagueFormat.TeamPlayAndKingQueen, description: 'Permanent teams and individual King/Queen competition.', available: true },
     { value: LeagueFormat.TeamPlayOnly, description: 'Permanent teams, scheduled matchups, and team standings.', available: true },
     { value: LeagueFormat.KingQueenOnly, description: 'Individual standings from rotating King/Queen teams.', available: true },
-    { value: LeagueFormat.IndividualLadder, description: 'Ranked courts with weekly promotion and relegation.', available: false },
+    { value: LeagueFormat.IndividualLadder, description: 'Ranked courts with weekly promotion and relegation.', available: true },
     { value: LeagueFormat.Casual, description: 'Independent sessions with optional attendance.', available: false }
 ].map(option => ({ ...option, label: leagueFormatLabels[option.value] }));

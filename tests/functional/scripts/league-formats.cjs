@@ -39,7 +39,7 @@ withPickupTestHost(async origin => {
             await page.goto(origin+'/league-management?view=create');
             await page.getByLabel('Event Name',{exact:true}).fill(name);
             const picker = page.locator('select').filter({has:page.getByRole('option',{name:'Team Play Only',exact:true})});
-            await expect(picker.locator('option:disabled')).toHaveText([/Ladder League/,/Casual League/]);
+            await expect(picker.locator('option:disabled')).toHaveText([/Casual League/]);
             await picker.selectOption({label});
             const response = await save('/addnewleague/',()=>button('Create League').click());
             const league = await response.json();

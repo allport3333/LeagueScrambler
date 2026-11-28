@@ -1,0 +1,59 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable } from '@angular/core';
+
+export interface LadderRules {
+    courts: number;
+    target: number;
+    margin: number;
+    exchanges: number;
+    restrictSubstitutes: boolean;
+    requireAttendance: boolean;
+    allowDeductions: boolean;
+    creditSubstitutePoints: boolean;
+}
+export interface LadderPlayer { id: number; firstName: string; lastName: string; }
+export interface LadderWeek { id: number; weekNumber: number; gameDate: string; finalizedUtc: string | null; }
+export interface LadderSlot {
+    playerId: number; playingPlayerId: number; court: number; seat: number; deduction: number;
+    deductionReason?: string | null; nextCourt?: number | null;
+}
+export interface LadderGame {
+    court: number; number: number; teams: { first: number[]; second: number[] };
+    firstScore: number | null; secondScore: number | null;
+}
+export interface LadderResult {
+    playerId: number; playingPlayerId: number; rawPoints: number; deduction: number;
+    adjustedPoints: number; usedSubstitute: boolean;
+}
+export interface LadderDetails {
+    week: LadderWeek & { version: string };
+    rules: LadderRules; slots: LadderSlot[]; players: LadderPlayer[]; games: LadderGame[];
+    results: { number: number; results: LadderResult[] }[] | null; canManage: boolean;
+}
+export interface LadderHistory extends LadderResult {
+    weekNumber: number; gameDate: string; court: number; nextCourt: number; seasonPoints: number; movementReason: string;
+}
+export interface LadderStanding {
+    playerId: number; name: string; total: number; weeksPlayed: number; currentCourt: number;
+    lastScore: number; promotions: number; relegations: number; substitutePercent: number | null; history: LadderHistory[];
+}
+export interface LadderMove { playerId: number; from: number; to: number; }
+
+@Injectable({providedIn:'root'})
+export class LadderApi {
+    constructor(private http: HttpClient) {}
+    private url(id: number, path: string): string { return '/api/leagues/' + id + '/ladder' + path; }
+    setup(id: number) { return this.http.get<{rules:LadderRules;locked:boolean}>(this.url(id,'/setup')); }
+    saveSetup(id: number, rules: LadderRules) { return this.put(id,'/setup',rules); }
+    weeks(id: number) { return this.http.get<LadderWeek[]>(this.url(id,'')); }
+    week(id: number, week: number) { return this.http.get<LadderDetails>(this.url(id,'/'+week)); }
+    standings(id: number) { return this.http.get<LadderStanding[]>(this.url(id,'/standings')); }
+    roster(id: number, date: string) {
+        return this.http.get<{players:LadderPlayer[];attended:number[]}>(this.url(id,'/roster'), {params:{date}});
+    }
+    substitutes(query: string) {
+        return this.http.get<LadderPlayer[]>('/api/ScrambleData/SearchPlayers', {params:{searchTerm:query}});
+    }
+    post<T = unknown>(id: number, path: string, body: object) { return this.http.post<T>(this.url(id,path),body); }
+    put<T = unknown>(id: number, path: string, body: object) { return this.http.put<T>(this.url(id,path),body); }
+}

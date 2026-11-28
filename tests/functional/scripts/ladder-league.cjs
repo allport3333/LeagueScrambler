@@ -25,7 +25,7 @@ withPickupTestHost(async (origin, restart) => {
             email, password, firstName:'Ladder', lastName:token
         }}));
         sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email=N'" + email + "';");
-        const {id: league} = await json(await admin.post('/api/ScrambleData/AddNewLeague/'+name,{data:[]}));
+        const {id: league} = await json(await admin.post('/api/ScrambleData/AddNewLeague/'+name+'?format=3',{data:[]}));
         const ids = [];
         for (let index = 0; index < 24; index++) {
             const player = await json(await admin.post('/api/ScrambleData/AddPlayer/'+name,{data:{
@@ -37,7 +37,6 @@ withPickupTestHost(async (origin, restart) => {
         const {id: substitute} = await json(await admin.post('/api/ScrambleData/AddPlayer/'+'Ladder substitute roster '+token,{data:{
             firstName:'Substitute', lastName:token, gender:'Female', isMale:false
         }}));
-        sql('UPDATE dbo.LeagueType SET [Format]=3 WHERE ID='+league);
         const root = '/api/leagues/'+league+'/ladder';
         const create = {date:date(0),rules:{courts:4,target:15,margin:1,exchanges:2,restrictSubstitutes:true,allowDeductions:true}};
         assert.equal((await visitor.post(root,{data:create})).status(),401);
@@ -111,7 +110,7 @@ withPickupTestHost(async (origin, restart) => {
             await page.goto(origin+'/league-management?leagueId='+league);
             await page.getByRole('tab',{name:'League Setup'}).click();
             const panel = page.getByRole('region',{name:'Finalized ladder score corrections'});
-            await expect(page.getByText('Individual Ladder League',{exact:false})).toBeVisible();
+            await expect(page.locator('p.setup-facility').filter({hasText:'Individual Ladder League'})).toBeVisible();
             await expect(panel).toBeVisible();
             await expect(panel).toContainText('Week 1', {timeout:5000});
             await panel.locator('select').first().selectOption({label:'Week 1 · '+date(0)});

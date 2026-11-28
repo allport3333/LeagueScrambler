@@ -23,10 +23,15 @@
   <p role="alert" class="state-message">{{ leagueError }}</p>
 }
 @if (player && !loading && !error && !leagueError && selectedLeagueId) {
+  @if (ladderLeague) {
+    <a mat-stroked-button [routerLink]="['/ladder',selectedLeagueId]"
+      [queryParams]="{view:'Movement History',playerId:playerId}">View Ladder Movement History</a>
+  } @else {
   <mat-tab-group class="profile-tabs compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true" [selectedIndex]="activeTab" (selectedIndexChange)="selectTab($event)">
     @if (tabKeys.includes('kq')) { <mat-tab label="King/Queen Stats"><app-detailed-player-stats [playerId]="playerId" [leagueId]="selectedLeagueId"></app-detailed-player-stats></mat-tab> }
     @if (tabKeys.includes('team')) { <mat-tab label="League Team Stats"><app-league-team-player-scores [playerId]="playerId" [leagueId]="selectedLeagueId"></app-league-team-player-scores></mat-tab> }
     @if (tabKeys.includes('player')) { <mat-tab label="League Player Stats"><app-combined-stats-tab [playerId]="playerId" [leagueId]="selectedLeagueId"></app-combined-stats-tab></mat-tab> }
   </mat-tab-group>
+  }
 }
 </section>

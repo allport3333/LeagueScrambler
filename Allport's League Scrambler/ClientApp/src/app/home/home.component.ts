@@ -18,6 +18,7 @@ import { AbstractControl, UntypedFormBuilder, UntypedFormGroup, Validators } fro
 import { catchError, combineLatest, map, of, Subscription } from 'rxjs';
 import { Player } from '../data-models/player.model';
 import { PlayerService } from '../services/player.service';
+import { LeagueFormat } from '../data-models/league-format';
 @Component({
     selector: 'app-home',
     templateUrl: './home.component.html',
@@ -26,6 +27,7 @@ import { PlayerService } from '../services/player.service';
     standalone: false
 })
 export class HomeComponent implements OnInit {
+    readonly ladderFormat = LeagueFormat.IndividualLadder;
     @ViewChild('claimProfileDialog', { static: true }) claimProfileDialog: TemplateRef<unknown>;
     loginEmail: string = '';
     loginPassword: string = '';
@@ -80,7 +82,7 @@ export class HomeComponent implements OnInit {
         if (event?.eventTypeId === 3) return {kind: 'pickup'};
         if (requested && !event) return {kind: 'unavailable'};
         if (requested && requested !== selected.leagueId) return {kind: 'loading'};
-        return {kind: 'league'};
+        return {kind: 'league', event};
     }));
 
     constructor(private loginService: LoginService, public playerService: PlayerService, private snackBar: MatSnackBar, private dialog: MatDialog, private router: Router, private authService: AuthService, private route: ActivatedRoute,private fb: UntypedFormBuilder, private destroyRef: DestroyRef, private leagues: LeagueService) {

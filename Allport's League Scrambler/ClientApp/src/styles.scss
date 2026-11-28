@@ -702,3 +702,8 @@ app-root:has(.player-mode) {
   .site-navigation-row, .legal-footer { display: none; }
   .body-content { padding: 0; }
 }
+@media print {
+  body:has(app-ladder .ladder-shell) :is(.site-navigation-row, .legal-footer, .pwa-notice) {
+    display: none !important;
+  }
+}

@@ -2311,6 +2311,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (league == null) return NotFound();
             if (league.Format == format) return Ok(new { league.Format });
             if (!Services.LeagueFormatPolicy.IsAvailable(league.Format) ||
+                await db.LadderWeeks.AnyAsync(row => row.LeagueId == leagueId) ||
                 await db.KingQueenTeam.AnyAsync(row => row.LeagueID == leagueId &&
                     (row.ScrambleWithScoresToBeSaved || db.KingQueenRoundScores.Any(score => score.KingQueenTeamId == row.Id))) ||
                 await db.ByeRounds.AnyAsync(row => row.LeagueID == leagueId) ||

@@ -31,6 +31,8 @@ import { AccountRecoveryComponent } from './account-recovery.component';
 import { ScramblerComponent } from './scrambler/scrambler.component';
 import { leagueFormatGuard } from './league-format.guard';
 import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
+import { LadderComponent } from './ladder/ladder.component';
+import { LadderSetupComponent } from './ladder/ladder-setup.component';
 import { LeagueManagementGuard, ScramblerWorkspaceComponent, WorkspaceRouteComponent, LeagueManagementDeniedComponent, requireSignedInTournament } from './scrambler/scrambler-workspace.component';
 import { FetchDataComponent } from './fetch-data/fetch-data.component';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
@@ -128,7 +130,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         WorkspaceRouteComponent,
         LeagueManagementDeniedComponent
     ],
-    bootstrap: [AppComponent], imports: [BrowserModule, LadderScoreCorrectionComponent,
+    bootstrap: [AppComponent], imports: [BrowserModule, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
         EventHomeComponent,
         EventFacilityComponent,
         FacilityPickerComponent,
@@ -196,6 +198,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
+            { path: 'ladder/:leagueId', component: LadderComponent },
             { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'player-scores', component: PlayerScoresComponent },
             { path: 'schedule', component: ScheduleComponent },

@@ -12,7 +12,13 @@
         }
       }
       @case ('pickup') { <app-event-home [pickupSession]="context.sessionId"></app-event-home> }
-      @case ('league') { <app-player-home-dashboard (claimPlayer)="openClaimModal()"></app-player-home-dashboard> }
+      @case ('league') {
+        @if (context.event?.format === ladderFormat) {
+          @for (id of [context.event.id]; track id) { <app-ladder [leagueId]="id" [home]="true" (claimPlayer)="openClaimModal()" /> }
+        } @else {
+          <app-player-home-dashboard (claimPlayer)="openClaimModal()"></app-player-home-dashboard>
+        }
+      }
       @case ('unavailable') { <p role="status">This event is unavailable to your account.</p> }
       @default { <p role="status">Loading Home&hellip;</p> }
     }

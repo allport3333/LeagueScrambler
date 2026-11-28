@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectorRef, Component, DestroyRef, Inject, Input, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, EventEmitter, Inject, Input, OnInit, Output } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -42,6 +42,7 @@ interface CorrectionImpact {
 })
 export class LadderScoreCorrectionComponent implements OnInit {
     @Input({ required: true }) leagueId!: number;
+    @Output() corrected = new EventEmitter<void>();
     weeks: Week[] = [];
     selectedWeek: number | null = null;
     selectedGame: Game | null = null;
@@ -107,6 +108,7 @@ export class LadderScoreCorrectionComponent implements OnInit {
                 game.secondScore = this.second!;
                 this.selectGame(game);
                 this.saved = true;
+                this.corrected.emit();
             },
             error: err => { this.impact = undefined; this.fail(err); }
         });

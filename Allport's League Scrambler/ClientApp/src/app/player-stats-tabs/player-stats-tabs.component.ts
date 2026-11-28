@@ -17,10 +17,14 @@ export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
     private invalidLeagueRequest = false;
     private headerRequest: Subscription;
     get selectingLeague(): boolean { return this.resolvingLeague; }
+    get ladderLeague(): boolean {
+        return this.leagues.leaguesAvailable.some(league => league.id === this.selectedLeagueId && league.format === LeagueFormat.IndividualLadder);
+    }
     get tabKeys(): string[] {
         const format = this.leagues.leaguesAvailable.find(league => league.id === this.selectedLeagueId)?.format;
         if (format === LeagueFormat.TeamPlayOnly) return ['team'];
         if (format === LeagueFormat.KingQueenOnly) return ['kq'];
+        if (format === LeagueFormat.IndividualLadder) return ['ladder'];
         return ['kq', 'team', 'player'];
     }
     constructor(private route: ActivatedRoute, private router: Router, private leagues: LeagueService, private stats: StatisticsService) { onLeagueResume(() => { if (this.player && !this.loading && this.headerRequest?.closed) this.loadHeader(true); }); }

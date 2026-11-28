@@ -76,7 +76,7 @@ withPickupTestHost(async origin => {
         const choices = await (await organizer.request.get(origin + '/api/Login/getuserleagues')).json();
         assert.equal(choices.find(event => event.id === league).format, 0);
         assert.equal(choices.find(event => event.id === tournament).format, 0);
-        for (const format of [3,4,255]) {
+        for (const format of [4,255]) {
             const rejected = await post(organizer, '/api/ScrambleData/AddNewLeague/Unsupported-' + token + '?format=' + format, []);
             assert.equal(rejected.status(), 400);
         }

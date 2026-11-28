@@ -98,6 +98,10 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             items.push({route: '/facilities', label: 'Find Facilities', icon: 'place'});
         }
         if (this.inPickup) return items.filter(item => item.route === '/' || item.route === '/pickup/find' || item.route === '/facilities');
+        if (this.selectedEvent?.format === LeagueFormat.IndividualLadder && this.loggedIn) {
+            items.splice(1, 0, {label: this.userRole === 'Player' ? 'Ladder League' : 'Ladder Management',
+                icon: 'format_list_numbered', route: ['/ladder', this.selectedLeagueId]});
+        }
         if (tournament && this.loggedIn) {
             const standings = items.findIndex(item => item.route === '/standings');
             if (standings >= 0) items[standings] = {
@@ -118,7 +122,11 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (!this.authenticationChecked) return null;
         const children: NavLink[] = [];
         if (this.loggedIn && this.playerId) {
-            children.push({ label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId], queryParams: { leagueId: this.selectedLeagueId, tab: this.selectedEvent?.format === LeagueFormat.TeamPlayOnly ? 'team' : 'kq' } });
+            children.push(this.selectedEvent?.format === LeagueFormat.IndividualLadder ?
+                { label: 'Profile', icon: 'person', route: ['/ladder', this.selectedLeagueId],
+                    queryParams: {view:'Movement History',playerId:this.playerId} } :
+                { label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId],
+                    queryParams: { leagueId: this.selectedLeagueId, tab: this.selectedEvent?.format === LeagueFormat.TeamPlayOnly ? 'team' : 'kq' } });
         }
         children.push(
             { label: 'Appearance', icon: 'palette', action: 'appearance' },
