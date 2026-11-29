@@ -63,25 +63,35 @@ function Confirm-ProductionConnection([bool] $AllowBackup = $false) {
                 if ($poolSetting.Value) { $poolSetting.Value } else { [Environment]::GetEnvironmentVariable($name,'Machine') }
             }
         }
-        if (!$value -and $AllowBackup -and $ProductionConnectionBackup) {
+        $fromBackup = !$value -and $AllowBackup -and $ProductionConnectionBackup
+        if ($fromBackup) {
             $connectionStage = 'reading the verified backup setting'
             [xml]$previous = Get-Content -LiteralPath $ProductionConnectionBackup -Raw
             $knownSetting = @($previous.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
             if ($knownSetting.Count -ne 1) { throw 'Missing or duplicate backup setting' }
             $value = $knownSetting[0].GetAttribute('value')
-            $script:connectionToCarryForward = $value
         }
         $connectionStage = 'validating the database target'
         $connection = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
-        if ($connection.DataSource -ne 'localhost' -or $connection.InitialCatalog -ne 'LeagueScrambler' -or
+        if ($connection.DataSource -notin @('localhost','lpc:localhost') -or $connection.InitialCatalog -ne 'LeagueScrambler' -or
             $connection.IntegratedSecurity -or !$connection.UserID -or !$connection.Password) { throw 'Unexpected database target or authentication' }
+        if ($fromBackup) {
+            # Keep the old driver's connection behavior on the same machine without relying on a network certificate.
+            $connection['Data Source'] = 'lpc:localhost'
+            if (!$connection.ShouldSerialize('Encrypt')) { $connection['Encrypt'] = $false }
+            $script:connectionToCarryForward = $connection.ConnectionString
+        }
         $client = [System.Data.SqlClient.SqlConnection]::new($connection.ConnectionString)
         try {
             $connectionStage = 'opening the production SQL connection'
             $client.Open()
             $probe = $client.CreateCommand()
-            $probe.CommandText = 'SELECT DB_NAME()'
-            if ($probe.ExecuteScalar() -ne 'LeagueScrambler') { throw 'Wrong connected database' }
+            $probe.CommandText = "SELECT CONCAT(DB_NAME(), '/', CONVERT(nvarchar(40),CONNECTIONPROPERTY('net_transport')))"
+            $target = $probe.ExecuteScalar()
+            if ($target -notlike 'LeagueScrambler/*' -or
+                ($connection.DataSource -eq 'lpc:localhost' -and $target -ne 'LeagueScrambler/Shared memory')) {
+                throw 'Wrong connected database or transport'
+            }
         } finally { $client.Dispose() }
     } catch { throw 'Production IIS does not supply a working localhost LeagueScrambler SQL-authenticated connection for the new release.' + " Preflight stage: $connectionStage." }
 }
@@ -220,7 +230,7 @@ SELECT @file AS VerifiedBackup;
             $variable.SetAttribute('value',$script:connectionToCarryForward)
             [void]$variables.AppendChild($variable)
             $finalConfig.Save($configuration)
-            Write-Host 'Restored the verified production database setting from the prior deployment backup.'
+            Write-Host 'Restored the verified production SQL credentials with a same-machine shared-memory connection.'
         } catch { throw 'Could not restore the verified production database setting.' }
     }
     Start-WebAppPool -Name $pool
