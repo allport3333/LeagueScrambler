@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $ReleaseRoot)
+param([Parameter(Mandatory)][string] $ReleaseRoot, [string] $ProductionConnectionBackup)
 
 $ErrorActionPreference = 'Stop'
 $owner = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -46,7 +46,7 @@ $expectedBundle = (Get-FileHash -LiteralPath $localBundle).Hash
 if (!(Test-Path -LiteralPath (Join-Path $destination 'web.config'))) { throw 'The live IIS configuration file is missing.' }
 
 $configuration = Join-Path $destination 'web.config'
-function Confirm-ProductionConnection {
+function Confirm-ProductionConnection([bool] $AllowBackup = $false) {
     try {
         [xml]$xml = Get-Content -LiteralPath $configuration -Raw
         $setting = @($xml.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
@@ -62,6 +62,13 @@ function Confirm-ProductionConnection {
                 if ($poolSetting.Value) { $poolSetting.Value } else { [Environment]::GetEnvironmentVariable($name,'Machine') }
             }
         }
+        if (!$value -and $AllowBackup -and $ProductionConnectionBackup) {
+            [xml]$previous = Get-Content -LiteralPath $ProductionConnectionBackup -Raw
+            $knownSetting = @($previous.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
+            if ($knownSetting.Count -ne 1) { throw 'Missing or duplicate backup setting' }
+            $value = $knownSetting[0].GetAttribute('value')
+            $script:connectionToCarryForward = $value
+        }
         $connection = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
         if ($connection.DataSource -ne 'localhost' -or $connection.InitialCatalog -ne 'LeagueScrambler' -or
             $connection.IntegratedSecurity -or !$connection.UserID -or !$connection.Password) { throw 'Unexpected database target or authentication' }
@@ -74,7 +81,8 @@ function Confirm-ProductionConnection {
         } finally { $client.Dispose() }
     } catch { throw 'Production IIS does not supply a working localhost LeagueScrambler SQL-authenticated connection for the new release.' }
 }
-Confirm-ProductionConnection
+$script:connectionToCarryForward = $null
+Confirm-ProductionConnection $true
 function Get-HealthyLeagueIds {
     $response = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/ScrambleData/GetLeagues') -TimeoutSec 30
     if ($response.StatusCode -ne 200 -or $response.Content.TrimStart()[0] -ne '[') { throw 'GetLeagues did not return a JSON collection.' }
@@ -192,6 +200,25 @@ SELECT @file AS VerifiedBackup;
     $copyStarted = $true
     Copy-Application $source $destination $true
     if ((Get-FileHash -LiteralPath $configuration).Hash -ne $configurationHash) { throw 'The live web.config changed during copy.' }
+    if ($script:connectionToCarryForward) {
+        try {
+            $finalConfig = [xml]::new()
+            $finalConfig.PreserveWhitespace = $true
+            $finalConfig.Load($configuration)
+            $hostNode = $finalConfig.SelectSingleNode('//aspNetCore')
+            $variables = $hostNode.SelectSingleNode('environmentVariables')
+            if (!$variables) {
+                $variables = $finalConfig.CreateElement('environmentVariables')
+                [void]$hostNode.AppendChild($variables)
+            }
+            $variable = $finalConfig.CreateElement('environmentVariable')
+            $variable.SetAttribute('name','LEAGUESCRAMBLER_DB_CONNECTION')
+            $variable.SetAttribute('value',$script:connectionToCarryForward)
+            [void]$variables.AppendChild($variable)
+            $finalConfig.Save($configuration)
+            Write-Host 'Restored the verified production database setting from the prior deployment backup.'
+        } catch { throw 'Could not restore the verified production database setting.' }
+    }
     Start-WebAppPool -Name $pool
     $healthy = $false
     for ($i=0; $i -lt 8 -and !$healthy; $i++) {
