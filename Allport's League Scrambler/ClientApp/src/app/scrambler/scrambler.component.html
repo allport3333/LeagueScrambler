@@ -1043,8 +1043,8 @@ Apply Top Players (Male Standings)
 }</section>
 </mat-card>
 </div></mat-tab>
-@if (supportsFixedTeams) {
-  <mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts"></app-manage-schedule></mat-tab>
+@if (supportsFixedTeams || isLadderFormat) {
+  <mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts" [ladder]="isLadderFormat"></app-manage-schedule></mat-tab>
 }
 <mat-tab label="League Settings">
   <div class="container-fluid">
@@ -1136,6 +1136,7 @@ Apply Top Players (Male Standings)
     @if (isLadderFormat) {
       @for (eventId of [leagueId]; track eventId) {
         <app-ladder-setup class="setup-facility" [leagueId]="eventId" />
+        <button mat-stroked-button type="button" (click)="managementTabIndex=2">Manage Ladder Schedule</button>
         <app-ladder-score-correction class="setup-facility" [leagueId]="eventId" />
       }
     }

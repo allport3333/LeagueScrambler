@@ -48,9 +48,9 @@ namespace Allport_s_League_Scrambler.Controllers
             if (league == null) return NotFound();
 
             await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            var now = AttendanceRules.EasternNow(DateTime.UtcNow);
+            var now = await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow);
             await AttendanceSerialization.Acquire(context, leagueId, now.Date);
-            if (AttendanceRules.EasternNow(DateTime.UtcNow).Date != now.Date)
+            if ((await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow)).Date != now.Date)
                 return Conflict(new { message = "The attendance date changed. Try again for the new date." });
             var availability = await LeagueAttendanceAvailability.Read(context, leagueId, now);
             var start = now.Date;

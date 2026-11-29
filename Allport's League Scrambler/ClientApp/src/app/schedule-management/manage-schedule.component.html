@@ -12,7 +12,26 @@
     <nav class="workflows" aria-label="Schedule management workflows">@for (flow of ['create','import','existing']; track flow) {
       <button mat-stroked-button [class.active]="workflow===flow" [attr.aria-pressed]="workflow===flow" (click)="setWorkflow(flow)" [disabled]="busy || reading">{{flow==='create'?'Create Schedule':flow==='import'?'Import Schedule':'Manage Existing'}}</button>
     }</nav>
-    @if (workflow==='create') {
+    @if (workflow==='create' && ladder) {
+      <section class="workflow-panel basic-create">
+        <h3>Plan Ladder nights</h3>
+        <p>Save a recurring schedule with a defined end. Edit individual dates or mark a night No Games in Manage Existing.</p>
+        <div class="controls basic-settings">
+          <mat-form-field><mat-label>First Ladder date</mat-label><input matInput type="date" [(ngModel)]="firstDate"></mat-form-field>
+          <mat-form-field><mat-label>Number of calendar weeks</mat-label><input matInput type="number" min="1" max="104" [(ngModel)]="weeks"></mat-form-field>
+          <mat-form-field><mat-label>Repeat</mat-label><mat-select [(ngModel)]="ladderInterval">
+            <mat-option [value]="1">Every week</mat-option><mat-option [value]="2">Every other week</mat-option>
+          </mat-select></mat-form-field>
+          <mat-form-field><mat-label>Excluded dates (YYYY-MM-DD)</mat-label><textarea matInput [(ngModel)]="excluded"></textarea></mat-form-field>
+        </div>
+        <fieldset class="division-choices"><legend>Playing days (defaults to the first date’s weekday)</legend>
+          @for (day of weekdays; track day; let index = $index) {
+            <mat-checkbox [checked]="ladderDays.includes(index)" (change)="toggleLadderDay(index,$event.checked)">{{ day }}</mat-checkbox>
+          }
+        </fieldset>
+        <button mat-raised-button color="primary" (click)="createLadderPreview()" [disabled]="busy || !canManage || !context.eventsAvailable">Generate Ladder Schedule Preview</button>
+      </section>
+    } @else if (workflow==='create') {
       <section class="workflow-panel basic-create">
         <h3>Configure your schedule</h3><p>By default: balanced round robin, one game per team each week, within divisions. Play every opponent before repeating; odd teams receive rotating byes.</p>
         <fieldset class="division-choices"><legend>Divisions</legend>@for (plan of populatedPlans; track plan) {
@@ -140,7 +159,7 @@
 <div class="controls secondary-actions">@if (workflow==='create') {
   <button mat-stroked-button (click)="adjustPreview=!adjustPreview">{{adjustPreview?'View Compact Preview':'Adjust Matchups'}}</button>
   }@if (dirty || editingExisting) {
-  <button mat-button (click)="addManual()" [disabled]="busy">Add Matchup</button><button mat-button (click)="addManual('event')" [disabled]="busy || !context.eventsAvailable">Add Special Event</button>
+  @if (!ladder) { <button mat-button (click)="addManual()" [disabled]="busy">Add Matchup</button> }<button mat-button (click)="addManual('event')" [disabled]="busy || !context.eventsAvailable">Add Special Event</button>
   }<button mat-button (click)="print()" [disabled]="busy">Print {{dirty?'Preview':'Schedule'}}</button><button mat-button (click)="export('csv')" [disabled]="busy">Export CSV</button><button mat-button (click)="export('xlsx')" [disabled]="busy || reading">Export Excel</button></div>
   @if (workflow==='import' || editingExisting || adjustPreview) {
     <details><summary>Preview validation and division permissions</summary><p>Weekly limits use calendar weeks, Monday through Sunday. Displayed Week labels may restart for later schedules.</p><mat-form-field><mat-label>Preview games-per-week limit</mat-label><input matInput type="number" min="1" max="10" [(ngModel)]="validationGames" (ngModelChange)="refresh()"></mat-form-field>@if (workflow!=='create') {
@@ -177,8 +196,8 @@
     <mat-option [value]="t.id">{{t.teamName}} ({{t.division || 'No Division'}} &middot; ID {{t.id}})</mat-option>
   }</mat-select></mat-form-field>
 } @else {
-  <mat-form-field><mat-label>Event type</mat-label><mat-select [(ngModel)]="e.eventType" (selectionChange)="edit(e)" [disabled]="busy">@for (type of ['Tournament','Playoffs','NoGames','Other']; track type) {
-  <mat-option [value]="type">{{type}}</mat-option>
+  <mat-form-field><mat-label>Event type</mat-label><mat-select [(ngModel)]="e.eventType" (selectionChange)="edit(e)" [disabled]="busy">@for (type of (ladder ? ['Ladder','Tournament','Playoffs','NoGames','Other'] : ['Tournament','Playoffs','NoGames','Other']); track type) {
+  <mat-option [value]="type">{{type === 'Ladder' ? 'Ladder Night' : type}}</mat-option>
   }</mat-select></mat-form-field><strong>Special Event</strong>
 }</td>
 <td data-label="Notes / Status"><mat-form-field><mat-label>{{e.kind==='event'?'Event title':'Court / location / notes'}}</mat-label><input matInput maxlength="200" [(ngModel)]="e.description" (ngModelChange)="edit(e)" [disabled]="busy || e.isProtected"></mat-form-field><strong>{{e.isProtected?'Locked: saved results':e.issues.length?'Needs Review: '+issueText(e):e.id?'Saved / valid':'Valid preview'}}</strong>@if (e.source) {

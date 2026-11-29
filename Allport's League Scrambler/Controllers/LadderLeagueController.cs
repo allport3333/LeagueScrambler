@@ -44,10 +44,9 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!await IsLadder(db, leagueId)) return NotFound();
             var first = await db.LadderWeeks.Where(w => w.LeagueId == leagueId).OrderBy(w => w.WeekNumber).FirstOrDefaultAsync();
             var rules = first == null ? await SetupRules(db, leagueId) : ReadRules(first);
-            var date = first == null ? await db.LeagueSchedule.Where(row => row.LeagueId == leagueId)
-                .Select(row => (DateTime?)row.Date).MinAsync() : null;
+            var date = first == null ? await LadderCalendar.Next(db, leagueId) : null;
             return Ok(new { rules = WithDefaults(rules ?? new Rules(4)), locked = first != null,
-                configured = rules != null, firstDate = date.HasValue ? (DateOnly?)DateOnly.FromDateTime(date.Value) : null });
+                configured = rules != null, firstDate = date });
         }
 
         [HttpPut("setup")]
@@ -126,10 +125,12 @@ namespace Allport_s_League_Scrambler.Controllers
                 ? Results(slots, games, rules) : null;
             var ids = slots.SelectMany(slot => new[] {slot.PlayerId, slot.PlayingPlayerId}).Distinct().ToArray();
             var players = await db.Players.Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.FirstName, p.LastName }).ToArrayAsync();
-            return Ok(new { week, rules, slots, players, results,
+            var canManage = LeagueAccess.CanManage(User, db, leagueId);
+            var nextScheduledDate = canManage && week.FinalizedUtc != null ? await LadderCalendar.Next(db, leagueId, week.GameDate) : null;
+            return Ok(new { week, rules, slots, players, results, nextScheduledDate,
                 games = games.Select(g => new { g.Court, g.Number, teams = JsonSerializer.Deserialize<LadderCompetition.Game>(g.TeamIds),
                     g.FirstScore, g.SecondScore }),
-                canManage = LeagueAccess.CanManage(User, db, leagueId) });
+                canManage });
         }
 
         [HttpGet("standings")]
@@ -186,6 +187,9 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!await IsLadder(db, leagueId)) return NotFound();
             if (await db.LadderWeeks.AnyAsync(week => week.LeagueId == leagueId))
                 return Conflict(new { message = "Use the finalized week to prepare the next courts." });
+            var scheduledDate = await LadderCalendar.Next(db, leagueId);
+            if (scheduledDate == null || scheduledDate != input.Date)
+                return Conflict(new { message = "Save the first Ladder night in Manage Schedule, then reload before preparing Week 1." });
             var zone = await db.EventFacilities.Where(e => e.LeagueId == leagueId).Select(e => e.Venue.TimeZone)
                 .FirstOrDefaultAsync() ?? "America/Detroit";
             var week = new LadderWeek { LeagueId = leagueId, WeekNumber = 1, GameDate = input.Date,
@@ -195,6 +199,35 @@ namespace Allport_s_League_Scrambler.Controllers
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             return Ok(new { week.Id, week.Version });
+        }
+
+        [HttpGet("calendar")]
+        public async Task<IActionResult> Calendar(int leagueId)
+        {
+            await using var db = new DataContext();
+            if (!await CanView(db, leagueId)) return NotFound();
+            var weeks = await db.LadderWeeks.Where(week => week.LeagueId == leagueId).OrderBy(week => week.WeekNumber).ToArrayAsync();
+            var days = await LadderCalendar.Read(db, leagueId);
+            var byDate = weeks.ToDictionary(week => week.GameDate);
+            var weekNumbers = 0;
+            var firstRules = weeks.Length == 0 ? await SetupRules(db, leagueId) : ReadRules(weeks[0]);
+            var ids = weeks.Select(week => week.Id).ToArray();
+            var active = await db.LadderGames.Where(game => ids.Contains(game.WeekId)).Select(game => game.WeekId).Distinct().ToListAsync();
+            string Status(LadderWeek week) => week.FinalizedUtc != null ? "Finalized" : active.Contains(week.Id) ? "In Progress" : "Prepared";
+            var plannedDates = days.Select(day => day.Date).ToHashSet();
+            var allDays = days.Concat(weeks.Where(week => !plannedDates.Contains(week.GameDate))
+                .Select(week => new LadderCalendar.Occurrence(week.GameDate, false))).OrderBy(day => day.Date);
+            var scheduled = allDays.Select(day =>
+            {
+                var saved = byDate.GetValueOrDefault(day.Date);
+                if (saved != null) weekNumbers = Math.Max(weekNumbers,saved.WeekNumber);
+                else if (!day.Canceled) weekNumbers++;
+                return new { date = day.Date, weekNumber = saved?.WeekNumber ?? (day.Canceled ? (int?)null : weekNumbers),
+                    weekId = (int?)saved?.Id, status = saved != null ? Status(saved) : day.Skipped ? "Skipped" : day.Canceled ? "Canceled" : "Scheduled",
+                    courts = saved == null ? firstRules?.Courts : ReadRules(saved).Courts, unmatched = saved != null && !plannedDates.Contains(day.Date) };
+            }).ToArray();
+            return Ok(new { today = DateOnly.FromDateTime(await LeagueAttendanceAvailability.LocalNow(db, leagueId, DateTime.UtcNow)),
+                entries = scheduled });
         }
 
         [HttpPut("{weekId:int}/assignments")]
@@ -429,13 +462,18 @@ namespace Allport_s_League_Scrambler.Controllers
         public Task<IActionResult> BuildNext(int leagueId, int weekId, NextWeek input) =>
             Change(leagueId, weekId, input.Version, async (db, week, _) =>
             {
-                if (week.FinalizedUtc == null || input.Date <= week.GameDate)
-                    return Invalid("Choose a later date after finalizing the current week.");
+                if (week.FinalizedUtc == null) return Invalid("Finalize the current week before publishing.");
+                await db.Database.ExecuteSqlRawAsync(
+                    "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000,'Schedule is busy. Retry.',1;",
+                    "LeagueScrambler:MatchupScores:" + leagueId);
                 if (await db.LadderWeeks.AnyAsync(w => w.LeagueId == leagueId && w.WeekNumber > week.WeekNumber))
                     return Conflict(new { message = "The next week's assignments already exist." });
+                var scheduledDate = await LadderCalendar.Next(db, leagueId, week.GameDate);
+                if (scheduledDate == null || scheduledDate != input.Date)
+                    return Conflict(new { message = "The league schedule changed. Reload the week and review the upcoming date." });
                 var slots = await Slots(db, weekId);
                 if (slots.Any(slot => slot.NextCourt == null)) return Invalid("The movement plan is incomplete.");
-                var next = new LadderWeek { LeagueId = leagueId, WeekNumber = week.WeekNumber + 1, GameDate = input.Date,
+                var next = new LadderWeek { LeagueId = leagueId, WeekNumber = week.WeekNumber + 1, GameDate = scheduledDate.Value,
                     TimeZone = week.TimeZone, Rules = week.Rules, Version = Guid.NewGuid() };
                 db.LadderWeeks.Add(next);
                 await db.SaveChangesAsync();

@@ -378,8 +378,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
     private openRequestedManagementTab(): void {
         const view = this.router.parseUrl(this.router.url).queryParams['view'];
+        if (view === 'schedule' && this.selectedLeagueDto && (this.supportsFixedTeams || this.isLadderFormat)) this.managementTabIndex = 2;
         if (view === 'players') this.managementTabIndex = 1;
-        if (view === 'setup' && this.selectedLeagueDto) this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
+        if (view === 'setup' && this.selectedLeagueDto) this.managementTabIndex = this.supportsFixedTeams || this.isLadderFormat ? 4 : 3;
     }
     get filteredManagementRoster(): any[] {
         const query = this.managementRosterSearch.trim().toLowerCase();
@@ -1530,7 +1531,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.createdLeagueId = null;
                 this.leagueCreationPending = false;
                 if (access.canManage) {
-                    this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
+                    this.managementTabIndex = this.supportsFixedTeams || this.isLadderFormat ? 4 : 3;
                     if (this.workspaceSection === 'league-management' && this.creatingLeague)
                         void this.router.navigate(['/league-management'], {replaceUrl: true});
                 }
@@ -2525,7 +2526,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     const updated = leagues.find(league => league.id === leagueId);
                     if (updated && this.leagueId === leagueId) {
                         this.onLeagueSelected(updated);
-                        this.managementTabIndex = this.supportsFixedTeams ? 4 : 3;
+                        this.managementTabIndex = this.supportsFixedTeams || this.isLadderFormat ? 4 : 3;
                     }
                     this.showSnackBar('League format saved.');
                 },

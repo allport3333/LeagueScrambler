@@ -26,16 +26,31 @@
   } @else {
   @if (home) {
     <div class="toolbar no-print"><a [routerLink]="['/ladder',leagueId]">Open Ladder League</a>
+      <a [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Season Schedule'}">View Season Schedule</a>
       <a routerLink="/sign-in" [queryParams]="{leagueId}">Sign In Sheet</a>
       @if (profileChecked && !ownPlayer) { <button type="button" (click)="claimPlayer.emit()">Find or claim my player</button> }
     </div>
   }
-  @if (loaded && !weeks.length) {
+  @if (loaded && (home || canManage) && view !== 'Season Schedule') {
+    <div class="toolbar season-calendar-summary">
+      @if (nextCalendarNight; as next) {
+        <span><strong>Next league night</strong> · {{ next.date + 'T12:00:00Z' | date:'fullDate':'UTC' }}</span>
+      } @else { <span>No upcoming league date is configured.</span> }
+      @if (canManage) {
+        <span>{{ finalizedCount }} finalized · {{ upcomingCount }} upcoming</span>
+        <button type="button" (click)="openView('Season Schedule')">View Season Schedule</button>
+      }
+    </div>
+  }
+  @if (view === 'Season Schedule') {
+    <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container>
+  }
+  @if (loaded && !weeks.length && view !== 'Season Schedule') {
     @if (canManage) {
       <div class="dashboard-grid">
         <section class="ladder-panel setup-checklist" aria-label="Before Week 1">
           <h2>Prepare the first week</h2>
-          <p class="muted">Save the rules and choose a date to create Week 1. Register players at any time, then use the court editor to assign them to the prepared week.</p>
+          <p class="muted">Save the rules and schedule the first Ladder night. Register players at any time, then use the court editor to assign them to the prepared week.</p>
           <ul class="checklist">
             <li><div><strong>Ladder rules</strong><small>{{ rulesConfigured ? 'Saved' : 'Not configured' }}</small></div>
               <a routerLink="/league-management" [queryParams]="{leagueId,view:'setup'}">Configure Ladder Rules</a></li>
@@ -44,7 +59,8 @@
             <li><div><strong>Initial courts</strong><small>Available after Week 1 has a date.</small></div></li>
           </ul>
           <div class="toolbar prepare">
-            <label>First league date <input type="date" [(ngModel)]="date" [disabled]="busy"></label>
+            @if (date) { <span>First scheduled date · {{ date + 'T12:00:00Z' | date:'fullDate':'UTC' }}</span> }
+            <a routerLink="/league-management" [queryParams]="{leagueId,view:'schedule'}">Manage League Schedule</a>
             <button class="primary-action" type="button" [disabled]="busy || !!prepareReason" (click)="prepareWeek()">Prepare Week 1</button>
           </div>
           @if (prepareReason) { <p class="muted">{{ prepareReason }}</p> }
@@ -68,7 +84,7 @@
     } @else { <p>No ladder weeks have been prepared.</p> }
   }
   @if (details; as current) {
-    @if (view !== 'Ladder Standings' && view !== 'Movement History') {
+    @if (view !== 'Ladder Standings' && view !== 'Movement History' && view !== 'Season Schedule') {
     <section class="ladder-panel week-overview">
       <div class="week-heading">
         <div><h2>Week {{ current.week.weekNumber }}</h2><p class="muted">{{ current.week.gameDate }} · {{ current.rules.courts }} courts</p></div>
@@ -260,9 +276,9 @@
   <a [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Movement History',playerId:id}"
     (click)="showPlayerHistory(id,$event)">{{ name(id) }}</a>
 </ng-template>
-<ng-template #courtFilter>
+<ng-template #courtFilter let-results="results">
   @if (!home || !ownSlot) {
-    <label>Show court <select aria-label="Show court" [(ngModel)]="viewCourt">
+    <label>Show court <select aria-label="Show court" [ngModel]="viewCourt" (ngModelChange)="chooseCourt($event,!!results)">
       <option [ngValue]="null">All courts</option>
       @for (court of courts; track court) { <option [ngValue]="court">Court {{ court }}{{ view === 'Weekly Games' || guided && (step === 5 || step === 6) ? ' · ' + scoredOnCourt(court) + ' of ' + games(court).length + ' scored' : '' }}</option> }
     </select></label>
@@ -401,7 +417,15 @@
             @if (editable && (!guided || step === 6)) {
               <button class="primary-action" type="button" [disabled]="busy || !scoreDrafts.length" (click)="saveScores()">Save All Courts ({{ scoreDrafts.length }} {{ scoreDrafts.length === 1 ? 'game' : 'games' }})</button>
             }
-            @if (!guided || step === 5) { <button type="button" (click)="print()">Print Matchups</button> }
+            @if (!guided || step === 5) {
+              <label>Print courts <select aria-label="Print courts" [(ngModel)]="printCourt">
+                <option [ngValue]="null">All courts</option>
+                @for (court of courts; track court) { <option [ngValue]="court">Court {{ court }}</option> }
+              </select></label>
+              <label><input type="checkbox" [(ngModel)]="printSavedScores"> Include saved scores</label>
+              <label><input type="checkbox" [(ngModel)]="printTally"> Include player tally</label>
+              <button type="button" (click)="printScoreSheets()">Print Score Sheets</button>
+            }
             @if (editable && (!guided || step === 6) && nextUnfinished) { <button type="button" (click)="focusUnfinished()">Next Unfinished Game</button> }
           </div>
         }
@@ -475,7 +499,7 @@
         @if (!guided) { <h2>Weekly Results</h2> }
         @if (current.results) { <p class="results-context">Week {{ current.week.weekNumber }} · {{ current.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }} ·
           {{ current.week.finalizedUtc ? 'Finalized' : 'Provisional' }}. {{ current.week.finalizedUtc ? 'Current Season Total includes finalized results through this week.' : 'Pending Season Total includes eligible points for this week.' }}</p> }
-        @if (current.results) { <div class="toolbar no-print"><ng-container *ngTemplateOutlet="courtFilter"></ng-container></div> }
+        @if (current.results) { <div class="toolbar no-print"><ng-container *ngTemplateOutlet="courtFilter; context: {results:true}"></ng-container></div> }
         @if (!current.results) {
           <p>{{ current.games.length - scored }} games still need scores. Nightly totals and movement are available after all scores are saved.</p>
           @if (guided && scored) { <ng-container *ngTemplateOutlet="gameWorkspace; context: {$implicit:current}"></ng-container> }
@@ -599,14 +623,65 @@
   </div>
 </ng-template>
 
+<ng-template #seasonCalendar>
+  <section class="ladder-panel" aria-label="Season Schedule">
+    <div class="week-heading"><h2>Season Schedule</h2>
+      @if (canManage) { <a routerLink="/league-management" [queryParams]="{leagueId,view:'schedule'}">Manage League Schedule</a> }
+    </div>
+    @if (calendar?.entries?.length) {
+      <div class="table-scroll">
+        <table><thead><tr><th scope="col">Week</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Courts</th></tr></thead>
+          <tbody>@for (entry of calendar!.entries; track entry.date) {
+            <tr><th scope="row">
+              @if (entry.weekId) { <button type="button" (click)="openPublishedWeek(entry.weekId)">{{ entry.weekNumber }}</button> }
+              @else { {{ entry.weekNumber ?? '—' }} }
+            </th><td>{{ entry.date + 'T12:00:00Z' | date:'mediumDate':'UTC' }}</td>
+              <td>{{ entry.status }} @if (entry.unmatched && canManage) { <small> · No matching calendar entry</small> }</td>
+              <td>{{ entry.courts ?? '—' }}</td></tr>
+          }</tbody>
+        </table>
+      </div>
+    } @else { <p>No Ladder nights are on the calendar.</p> }
+  </section>
+</ng-template>
+
 <ng-template #publishWorkspace let-current>
-          <div class="toolbar no-print">
-            @if (!nextWeek) {
-              <label>Next league date <input type="date" [(ngModel)]="date" [min]="current.week.gameDate" [disabled]="busy"></label>
-              <button type="button" (click)="publish()" [disabled]="busy || date <= current.week.gameDate">Publish Next Week</button>
-            }
-            <button type="button" (click)="showCorrections = !showCorrections">Correct Finalized Score</button>
-          </div>
+  <section class="ladder-panel" [class.no-print]="!guided" aria-label="Next Ladder week">
+    @if (nextWeek; as next) {
+      <h3>Week {{ next.weekNumber }} published</h3>
+      <p>{{ next.gameDate + 'T12:00:00Z' | date:'fullDate':'UTC' }}</p>
+      <div class="courts movement-cards">
+        @for (court of courts; track court) {
+          <section class="ladder-card"><h4>Court {{ court }}</h4><ul>
+            @for (slot of publishedSlots(court); track slot.playerId) { <li>{{ name(slot.playerId) }}</li> }
+          </ul></section>
+        }
+      </div>
+      <div class="toolbar no-print">
+        @if (guided) { <button type="button" (click)="print()">Print Next Week Courts</button> }
+        <button class="primary-action" type="button" (click)="openPublishedWeek(next.id)" [disabled]="busy">Open Next Week</button>
+      </div>
+    } @else {
+      <h3>Week {{ current.week.weekNumber + 1 }} court assignments</h3>
+      @if (current.nextScheduledDate; as date) {
+        <p><strong>Next scheduled week</strong> · {{ date + 'T12:00:00Z' | date:'fullDate':'UTC' }}</p>
+      } @else {
+        <p>No upcoming league date is configured. This week’s results are finalized. If the season has ended, you’re done.</p>
+        <a class="no-print" routerLink="/league-management" [queryParams]="{leagueId,view:'schedule'}">Manage League Schedule</a>
+      }
+      <ng-container *ngTemplateOutlet="movementCards; context: {$implicit:savedMovement,label:'Next Court'}"></ng-container>
+      <div class="toolbar no-print">
+        @if (current.nextScheduledDate) {
+          <button class="primary-action" type="button" (click)="publish()" [disabled]="busy">Publish Next Week</button>
+        }
+        <button type="button" (click)="reloadPublication()" [disabled]="busy">Refresh Schedule</button>
+      </div>
+    }
+    <div class="toolbar no-print">
+      @if (guided) { <button type="button" (click)="goToStep(7)" [disabled]="busy">View Finalized Results</button> }
+      @else { <button type="button" (click)="showCorrections = !showCorrections">Correct Finalized Score</button> }
+    </div>
+  </section>
 </ng-template>
 
 <ng-template #wizardWorkspace>
@@ -619,7 +694,7 @@
         <app-wizard-steps [label]="initialSetup ? 'Ladder setup steps' : 'Weekly Ladder steps'"
           [steps]="wizardSteps" [active]="step" [busy]="busy || stepSaving" (selectStep)="goToStep($event)" />
       </aside>
-      <section class="wizard-stage ladder-panel" aria-labelledby="ladder-step-heading">
+      <section class="wizard-stage ladder-panel" [class.results-stage]="!initialSetup && step === 7" aria-labelledby="ladder-step-heading">
         <header class="step-heading">
           <p class="eyebrow">Step {{ step }} of {{ wizardSteps.length }}</p>
           <h2 id="ladder-step-heading" tabindex="-1">{{ wizardSteps[step-1].title }}</h2>
@@ -635,7 +710,9 @@
               @if (details; as current) { <p>Week 1 is prepared for {{ current.week.gameDate }}.</p> }
               @else {
                 <p>Preparing the week saves its date and rules so initial court placements can be recorded.</p>
-                <label class="wizard-field">First league date <input type="date" [(ngModel)]="date" [disabled]="busy || stepSaving"></label>
+                @if (date) { <p>First scheduled date · {{ date + 'T12:00:00Z' | date:'fullDate':'UTC' }}</p> }
+                <div class="toolbar"><a routerLink="/league-management" [queryParams]="{leagueId,view:'schedule'}">Manage League Schedule</a>
+                  <button type="button" (click)="refreshInitialSchedule()" [disabled]="busy || stepSaving">Refresh Schedule</button></div>
               }
             }
             @case (5) {
@@ -662,6 +739,7 @@
                 </select>
               </label>
               <p>{{ weekStatus }} · {{ current.slots.length }} / {{ requiredPlayers }} positions saved.</p>
+              <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container>
               @if (current.week.finalizedUtc) {
                 <button type="button" (click)="goToStep(10)">{{ nextWeek ? 'View Published Week' : 'Prepare the Next Week' }}</button>
               }
@@ -732,28 +810,7 @@
               } @else { <p>This week is finalized. Historical score corrections are available in Review Weekly Results.</p> }
             }
             @case (10) {
-              @if (nextWeek; as next) {
-                <p>Week {{ next.weekNumber }} has been prepared and published for {{ next.gameDate }}.</p>
-                <div class="courts movement-cards">
-                  @for (court of courts; track court) {
-                    <section class="ladder-card"><h3>Court {{ court }}</h3><ul>
-                      @for (slot of publishedSlots(court); track slot.playerId) { <li>{{ name(slot.playerId) }}</li> }
-                      @empty { <li>No players assigned.</li> }
-                    </ul></section>
-                  }
-                </div>
-                <div class="toolbar no-print">
-                  <button type="button" (click)="print()">Print Next Week Courts</button>
-                  <button class="primary-action" type="button" (click)="selectWeek(next.id)" [disabled]="busy">Begin Week {{ next.weekNumber }}</button>
-                </div>
-              } @else {
-                <p>Choose a later date to create the next week using this finalized movement.</p>
-                <ng-container *ngTemplateOutlet="movementCards; context: {$implicit:savedMovement,label:'Next Court'}"></ng-container>
-                <div class="toolbar no-print">
-                  <label class="wizard-field">Next league date <input type="date" [(ngModel)]="date" [disabled]="busy" [min]="current.week.gameDate"></label>
-                  <button type="button" class="primary-action" (click)="publish()" [disabled]="busy || date <= current.week.gameDate">Publish Next Week</button>
-                </div>
-              }
+              <ng-container *ngTemplateOutlet="publishWorkspace; context: {$implicit:current}"></ng-container>
             }
           }
         }

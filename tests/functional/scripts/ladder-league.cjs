@@ -38,9 +38,24 @@ withPickupTestHost(async (origin, restart) => {
             firstName:'Substitute', lastName:token, gender:'Female', isMale:false
         }}));
         const root = '/api/leagues/'+league+'/ladder';
+        const schedule = '/api/ScheduleManagement/'+league;
+        const context = await json(await admin.get(schedule));
+        const weekly = Array.from({length:8},(_,week)=>({kind:'event',weekNumber:week+1,date:date(week),
+            eventType:'Ladder',description:'Ladder Night'}));
+        const canceled = new Date(new Date(date(0)).valueOf()+3*86400000).toISOString().slice(0,10);
+        weekly.push({kind:'event',weekNumber:1,date:canceled,eventType:'Ladder',description:'Make-up night'},
+            {kind:'event',weekNumber:1,date:canceled,eventType:'NoGames',description:'Canceled'});
+        await json(await admin.post(schedule,{data:{revision:context.revision,mode:'append',entries:weekly}}));
+        const publicSchedule = '/api/Statistics/GetLeagueSchedule/'+league;
+        assert.equal((await visitor.get(publicSchedule)).status(),404);
+        assert.ok((await admin.get(publicSchedule)).ok());
         const create = {date:date(0),rules:{courts:4,target:15,margin:1,exchanges:2,restrictSubstitutes:true,allowDeductions:true}};
         assert.equal((await visitor.post(root,{data:create})).status(),401);
         let {id,version} = await json(await admin.post(root,{data:create}));
+        const preparedCalendar = await json(await admin.get(schedule));
+        const protectedNight = preparedCalendar.entries.find(entry=>entry.date===date(0));
+        assert.equal((await admin.post(schedule,{data:{revision:preparedCalendar.revision,mode:'edit',entries:[{...protectedNight,date:'2027-01-05'}]}})).status(),409);
+        assert.equal((await json(await admin.get(root+'/calendar'))).entries[0].status,'Prepared');
         let savedDraw;
         // Court 4 fixture follows the reported player order: Crissey, Amanda, Aurel, Allie, Alexis, Ellen.
         const court4 = ids.slice(18);
@@ -101,9 +116,22 @@ withPickupTestHost(async (origin, restart) => {
             version = (await finals.find(r=>r.ok()).json()).version;
             assert.equal((await admin.put(url+'/games/1/1',{data:{version,first:15,second:8}})).status(),409);
             if (week<7) {
-                await json(await admin.post(url+'/next',{data:{version,date:date(week+1)}}));
+                assert.equal((await json(await admin.get(url))).nextScheduledDate,date(week+1));
+                if (week===0) {
+                    const upcoming = await json(await admin.get(schedule));
+                    const scheduled = upcoming.entries.find(entry=>entry.date===date(1) && entry.eventType==='Ladder');
+                    const alternate = new Date(new Date(date(1)).valueOf()+86400000).toISOString().slice(0,10);
+                    await json(await admin.post(schedule,{data:{revision:upcoming.revision,mode:'edit',entries:[{...scheduled,date:alternate}]}}));
+                    assert.equal((await json(await admin.get(url))).nextScheduledDate,alternate);
+                    assert.equal((await admin.post(url+'/next',{data:{version,date:date(1)}})).status(),409);
+                    const stale = await admin.post(url+'/next',{data:{version,date:canceled}});
+                    assert.equal(stale.status(),409);
+                    const published = await Promise.all([1,2].map(()=>admin.post(url+'/next',{data:{version,date:alternate}})));
+                    assert.deepEqual(published.map(result=>result.status()).sort(),[200,409]);
+                } else await json(await admin.post(url+'/next',{data:{version,date:date(week+1)}}));
                 ({id} = (await json(await admin.get(root)))[0]);
                 const next = await json(await admin.get(root+'/'+id));
+                if (week===0) assert.notEqual(next.week.gameDate,date(1));
                 version = next.week.version;
                 assert.ok(next.slots.every(s=>s.playingPlayerId===s.playerId));
                 assert.ok(preview.moves.every(move=>next.slots.find(slot=>slot.playerId===move.playerId).court===move.to));
@@ -117,6 +145,7 @@ withPickupTestHost(async (origin, restart) => {
         }
         const weeks = await json(await admin.get(root));
         assert.equal(weeks.filter(w=>w.finalizedUtc).length,8);
+        assert.equal((await json(await admin.get(root+'/'+weeks[0].id))).nextScheduledDate,null);
         const firstWeek = await json(await admin.get(root+'/'+weeks.at(-1).id));
         const laterWeekUrl = root+'/'+weeks[0].id;
         const laterWeek = await json(await admin.get(laterWeekUrl));

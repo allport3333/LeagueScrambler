@@ -32,3 +32,5 @@
     .wizard-actions { position:sticky; bottom:0; z-index:1; background:var(--hub-surface,#f8fafc); padding-block:.55rem; }
     .wizard-stage { scroll-margin-bottom:4rem; }
 }
+
+.results-stage .wizard-actions { position:static; }

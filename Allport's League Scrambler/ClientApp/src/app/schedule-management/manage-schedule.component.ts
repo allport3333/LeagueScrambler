@@ -14,9 +14,10 @@ import {ScheduleDateAdapter} from './schedule-date-adapter';
     standalone: false
 })
 export class ManageScheduleComponent implements OnChanges,OnDestroy,AfterViewChecked {
- @Input()leagueId:number;@Input()leagueName='';@Input()canManage=false;@Input()draftStore:any={};
+ @Input()leagueId:number;@Input()leagueName='';@Input()canManage=false;@Input()draftStore:any={};@Input()ladder=false;
  context:any;teams:ScheduleTeam[]=[];divisions:any[]=[];entries:ScheduleEntry[]=[];visible:ScheduleEntry[]=[];plans:any[]=[];crossRules:CrossRule[]=[];
  loading=false;busy=false;reading=false;dirty=false;uncertain=false;error='';notice='';workflow='create';mode='append';divisionFilter='';weekFilter=0;statusFilter='all';summary:any={};statistics:any={coverage:[],divisions:[]};
+ ladderInterval=1; ladderDays:number[]=[];
  specialDates='';weeks=10;firstDate=new Date().toISOString().slice(0,10);day=0;games=1;method='balanced';excluded='';allowCross=false;byes:any[]=[];warnings:string[]=[];deletedGames:number[]=[];deletedEvents:number[]=[];
  filename='';grid:any;mapping:any;sheet='';sheets:string[]=[];dateFormat='iso';text='';referenceUrl='';referenceKind='';columns:number[]=[];version=0;
  readonly statuses=['all','valid','review','unresolved','division','duplicate','date','invalid'];readonly labels={all:'Total Records',valid:'Valid',review:'Needs Review',unresolved:'Unresolved Teams',division:'Division Conflicts',duplicate:'Duplicates',date:'Date Conflicts',invalid:'Invalid Rows'};
@@ -36,12 +37,12 @@ export class ManageScheduleComponent implements OnChanges,OnDestroy,AfterViewChe
  private initialConfiguration = '';
  @ViewChild('previewStart') previewStart:ElementRef;
  private views:any={};private fileBuffer:ArrayBuffer=null;fileExtension='';private scrollPreview=false;previewRevision='';validationGames=1;replacementScopes:string[]=[];previewCrossRules:CrossRule[]=[];previewAllowCross=false;previewConfiguration='';customWeekday=false;advancedOpen=false;adjustPreview=false;editingExisting=false;previewWeeks:any[]=[];existingConflictCount=0;
- private readonly viewFields=['entries','dirty','uncertain','mode','deletedGames','deletedEvents','crossRules','allowCross','games','filename','workflow','plans','weeks','firstDate','day','method','excluded','byes','warnings','specialDates','divisionFilter','weekFilter','statusFilter','previewRevision','validationGames','replacementScopes','previewCrossRules','previewAllowCross','previewConfiguration','customWeekday','advancedOpen','adjustPreview','editingExisting','notice','error','grid','mapping','sheet','sheets','dateFormat','text','referenceUrl','referenceKind','columns','fileExtension'];
+ private readonly viewFields=['entries','dirty','uncertain','mode','deletedGames','deletedEvents','crossRules','allowCross','games','filename','workflow','plans','weeks','firstDate','day','method','excluded','byes','warnings','specialDates','ladderInterval','ladderDays','divisionFilter','weekFilter','statusFilter','previewRevision','validationGames','replacementScopes','previewCrossRules','previewAllowCross','previewConfiguration','customWeekday','advancedOpen','adjustPreview','editingExisting','notice','error','grid','mapping','sheet','sheets','dateFormat','text','referenceUrl','referenceKind','columns','fileExtension'];
  ngOnChanges(changes:SimpleChanges):void {if(changes.leagueId){this.remember();this.currentLeague=this.leagueId;this.views={};this.load(false);}}
  ngAfterViewChecked():void {if(this.scrollPreview&&this.previewStart){this.scrollPreview=false;const el=this.previewStart.nativeElement;el.scrollIntoView({block:'start',behavior:'smooth'});el.focus({preventScroll:true});}}
  private capture():any {const state:any={};this.viewFields.forEach(key=>state[key]=this[key]);const snapshot=JSON.parse(JSON.stringify(state));snapshot.fileBuffer=this.fileBuffer;snapshot.initialConfiguration=this.initialConfiguration;snapshot.uncertain=this.uncertain||this.busy;return snapshot;}
  private remember():void {if(this.currentLeague&&this.context){this.views[this.workflow]=this.capture();this.draftStore[this.currentLeague]={workflow:this.workflow,views:this.views};}}
- private defaults(view:string):any {const date=this.context.today||new Date().toISOString().slice(0,10),day=this.weekday(date);return {entries:view==='existing'?this.savedEntries():[],dirty:false,uncertain:false,mode:view==='existing'?'edit':this.context.entries.length?'':'append',deletedGames:[],deletedEvents:[],crossRules:[],allowCross:false,games:1,filename:'',workflow:view,plans:this.divisions.map(d=>({key:d.key,included:d.teams>=2,override:false,weeks:10,firstDate:date,day,games:1})),weeks:10,firstDate:date,day,method:'balanced',excluded:'',byes:[],warnings:[],specialDates:'',divisionFilter:'',weekFilter:0,statusFilter:'all',previewRevision:this.context.revision,validationGames:1,replacementScopes:[],previewCrossRules:[],previewAllowCross:false,previewConfiguration:'',customWeekday:false,advancedOpen:false,adjustPreview:false,editingExisting:false,notice:'',error:'',grid:null,mapping:null,sheet:'',sheets:[],dateFormat:'iso',text:'',referenceUrl:'',referenceKind:'',columns:[],fileBuffer:null,fileExtension:''};}
+ private defaults(view:string):any {const date=this.context.today||new Date().toISOString().slice(0,10),day=this.weekday(date);return {entries:view==='existing'?this.savedEntries():[],dirty:false,uncertain:false,mode:view==='existing'?'edit':this.context.entries.length?'':'append',deletedGames:[],deletedEvents:[],crossRules:[],allowCross:false,games:1,filename:'',workflow:view,plans:this.divisions.map(d=>({key:d.key,included:d.teams>=2,override:false,weeks:10,firstDate:date,day,games:1})),weeks:10,firstDate:date,day,method:'balanced',excluded:'',byes:[],warnings:[],specialDates:'',ladderInterval:1,ladderDays:[],divisionFilter:'',weekFilter:0,statusFilter:'all',previewRevision:this.context.revision,validationGames:1,replacementScopes:[],previewCrossRules:[],previewAllowCross:false,previewConfiguration:'',customWeekday:false,advancedOpen:false,adjustPreview:false,editingExisting:false,notice:'',error:'',grid:null,mapping:null,sheet:'',sheets:[],dateFormat:'iso',text:'',referenceUrl:'',referenceKind:'',columns:[],fileBuffer:null,fileExtension:''};}
  private restore(view:string):void {const state=this.views[view];Object.assign(this,this.defaults(view),state||{});this.workflow=view;this.initialConfiguration=state?.initialConfiguration||this.configuration();if(view==='existing'&&!this.dirty)this.entries=this.savedEntries();this.refresh();}
  load(reload=true):void {
   if(reload&&(this.busy||this.reading))return;if(reload)this.remember();else{this.busy=false;this.reading=false;}const retained=reload?{workflow:this.workflow,views:this.views}:this.draftStore[this.leagueId];
@@ -76,10 +77,50 @@ export class ManageScheduleComponent implements OnChanges,OnDestroy,AfterViewChe
   this.dateFieldKey=this.firstDate;this.dateFieldValue=valid?value:null;this.dateChanged();
  }
  dateChanged(plan?:any):void {if(plan)plan.day=this.weekday(plan.firstDate);else if(!this.customWeekday)this.day=this.weekday(this.firstDate);}
- private configuration():string{return JSON.stringify({plans:this.plans,weeks:this.weeks,firstDate:this.firstDate,day:this.customWeekday?this.day:this.weekday(this.firstDate),games:this.games,method:this.method,excluded:this.excluded,specialDates:this.specialDates,allowCross:this.allowCross,crossRules:this.crossRules});}
+ private configuration():string{return JSON.stringify({plans:this.plans,weeks:this.weeks,firstDate:this.firstDate,ladderInterval:this.ladderInterval,ladderDays:this.ladderDays,day:this.customWeekday?this.day:this.weekday(this.firstDate),games:this.games,method:this.method,excluded:this.excluded,specialDates:this.specialDates,allowCross:this.allowCross,crossRules:this.crossRules});}
  get configurationChanged():boolean{return this.workflow==='create'&&this.dirty&&!!this.previewConfiguration&&this.previewConfiguration!==this.configuration();}
  get effectiveCrossRules():CrossRule[]{return this.workflow==='create'&&this.dirty?this.previewAllowCross?this.previewCrossRules:[]:this.allowCross?this.crossRules:[];}
  private preparePreview():void {this.mode=this.context.entries.length?'':'append';this.deletedGames=[];this.deletedEvents=[];this.previewRevision=this.context.revision;this.previewAllowCross=this.allowCross;this.previewCrossRules=JSON.parse(JSON.stringify(this.crossRules));this.previewConfiguration=this.configuration();this.dirty=true;this.uncertain=false;this.divisionFilter='';this.weekFilter=0;this.statusFilter='all';this.adjustPreview=false;}
+ toggleLadderDay(day:number, checked:boolean):void {
+  this.ladderDays=checked?[...this.ladderDays,day]:this.ladderDays.filter(value=>value!==day);
+ }
+ async createLadderPreview():Promise<void> {
+  if(this.dirty&&!await this.confirmCurrent({title:'Replace unsaved preview',message:'Generate a new Ladder schedule preview?',action:'Replace preview',tone:'danger'}))return;
+  const first = isoDay(this.firstDate);
+  const weeks = Number(this.weeks);
+  const skipped = this.excluded.split(/[\s,]+/).filter(Boolean);
+  if(!first || !Number.isInteger(weeks) || weeks<1 || weeks>104 || skipped.some(date=>!isoDay(date))){
+   this.error='Choose a start date, 1 to 104 weeks, and valid excluded dates.';return;
+  }
+  const days = this.ladderDays.length ? this.ladderDays : [this.weekday(first)];
+  const dates = Array.from({length:weeks*7},(_,offset)=>{
+   const date = new Date(first+'T12:00:00Z');
+   date.setUTCDate(date.getUTCDate()+offset);
+   return {date:date.toISOString().slice(0,10),weekday:date.getUTCDay(),week:Math.floor(offset/7)};
+  }).filter(entry=>entry.week % this.ladderInterval === 0 && days.includes(entry.weekday)).map(entry=>entry.date);
+  const blocked = new Set([...skipped,...this.context.entries.filter(event=>event.kind==='event' &&
+   (event.eventType==='Ladder' || event.eventType==='NoGames' && !event.divisionKey)).map(event=>event.date)]);
+  const scheduled = this.context.entries.filter(event=>event.kind==='event' && event.eventType==='Ladder' &&
+   !this.context.entries.some(other=>other.eventType==='NoGames'&&!other.divisionKey&&other.date===event.date));
+  const remaining = dates.filter(date=>!blocked.has(date));
+  const all = [...new Set([...scheduled.map(event=>event.date),...remaining])].sort();
+  const entries = remaining.map(date=>({
+   ...blankEntry(date,all.indexOf(date)+1),kind:'event' as const,eventType:'Ladder',description:'Ladder Night'
+  }));
+  const existingDates = new Set(this.context.entries.filter(event=>event.eventType==='Ladder' || event.eventType==='NoGames').map(event=>event.date));
+  entries.push(...dates.filter(date=>skipped.includes(date)&&!existingDates.has(date)).map(date=>({
+   ...blankEntry(date,1+all.filter(night=>night<date).length),kind:'event' as const,eventType:'NoGames',description:'Skipped Ladder night'
+  })));
+  if(entries.some(entry=>entry.weekNumber>104)){this.error='This calendar would exceed 104 nights.';return;}
+  if(!entries.length){this.error='This range has no new playing dates to schedule.';return;}
+  this.preparePreview();
+  this.mode='append';
+  this.entries=entries;
+  this.error='';
+  this.notice='Review the Ladder dates, then save this schedule.';
+  this.refresh();
+  this.scrollPreview=true;
+ }
  async createPreview():Promise<void> {
   if(this.dirty&&!await this.confirmCurrent({title:'Replace unsaved preview',message:'Generate a new preview and discard the current unsaved schedule?',action:'Replace preview',tone:'danger'}))return;try{
    if(!isoDay(this.firstDate))throw Error('Choose a valid First Game Date.');if(this.customWeekday&&+this.day!==this.weekday(this.firstDate))throw Error('Weekly game day must match First Game Date. Change the date or weekday so the first games occur on the date shown.');if(this.method==='manual'){this.preparePreview();this.entries=[];this.validationGames=+this.games;this.replacementScopes=this.plans.filter(p=>p.included).map(p=>p.key);this.byes=[];this.error='';this.addManual();return;}
@@ -90,7 +131,7 @@ export class ManageScheduleComponent implements OnChanges,OnDestroy,AfterViewChe
   }catch(e){this.error=e.message;}
  }
  addCrossRule():void {const divisions=this.divisions.filter(d=>d.teams>0);if(divisions.length>=2)this.crossRules.push({division1:divisions[0].key,division2:divisions[1].key,everyWeeks:3,games:1});this.refresh();}
- addManual(kind='game'):void {if(!this.canManage||this.busy)return;if(this.workflow==='existing'&&!this.editingExisting)this.editSaved();if(this.mode!=='edit'&&!this.dirty){this.preparePreview();this.entries=[];}this.adjustPreview=true;const date=isoDay(this.firstDate)||new Date().toISOString().slice(0,10),e=blankEntry(date,this.weekFilter||1,this.divisionFilter||this.divisions.find(d=>d.teams>0)&&this.divisions.find(d=>d.teams>0).key||'');(e as any).expanded=true;e.kind=kind;if(kind==='event'){e.description='';e.eventType='Other';}this.entries.push(e);this.dirty=true;this.refresh();this.scrollPreview=true;}
+ addManual(kind='game'):void {if(!this.canManage||this.busy)return;if(this.workflow==='existing'&&!this.editingExisting)this.editSaved();if(this.mode!=='edit'&&!this.dirty){this.preparePreview();this.entries=[];}this.adjustPreview=true;const date=isoDay(this.firstDate)||new Date().toISOString().slice(0,10),e=blankEntry(date,this.weekFilter||1,this.divisionFilter||this.divisions.find(d=>d.teams>0)&&this.divisions.find(d=>d.teams>0).key||'');(e as any).expanded=true;e.kind=kind;if(kind==='event'){e.description='';e.eventType=this.ladder?'Ladder':'Other';if(this.ladder)e.divisionKey='';}this.entries.push(e);this.dirty=true;this.refresh();this.scrollPreview=true;}
  remove(e:ScheduleEntry):void {if(e.isProtected){this.error='Saved results protect this game.';return;}if(e.id){if(e.kind==='event')this.deletedEvents.push(e.id);else this.deletedGames.push(e.id);}this.entries=this.entries.filter(row=>row!==e);this.dirty=true;this.refresh();}
  edit(e?:ScheduleEntry):void {this.dirty=true;if(e&&e.team1Id&&!e.divisionKey)e.divisionKey=(this.teams.find(t=>t.id===e.team1Id)||{} as any).divisionKey||'';this.refresh();}
  changeDivision(e:ScheduleEntry):void {e.sourceDivision='';if(e.kind==='game'){e.team1Id=0;e.team2Id=0;}this.edit(e);}

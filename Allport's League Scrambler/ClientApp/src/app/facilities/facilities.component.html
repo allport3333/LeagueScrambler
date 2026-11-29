@@ -38,6 +38,13 @@
   } @else if (details; as data) {
     <header>
       <h1>{{ eventId ? data.events[0].name : data.facility.name }}</h1>
+      @if (eventId && data.ladderDates?.length) {
+        <section aria-label="Ladder schedule"><h2>Ladder Schedule</h2>
+          <ul>@for (night of data.ladderDates; track night.date) {
+            <li>{{ night.date }} @if (night.canceled) { <span> · Canceled</span> }</li>
+          }</ul>
+        </section>
+      }
       @if (eventId) { <p><a [routerLink]="['/facilities', data.facility.id]">{{ data.facility.name }}</a></p> }
       <p>{{ address(data.facility) }}</p>
       @if (data.facility.distanceMiles != null) { <p>{{ data.facility.approximate ? 'Approximately ' : '' }}{{ data.facility.distanceMiles }} miles away</p> }

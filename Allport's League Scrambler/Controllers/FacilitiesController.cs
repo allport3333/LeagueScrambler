@@ -103,7 +103,10 @@ public sealed partial class FacilitiesController(TransactionalMail mail) : Contr
         var distance = search.Centers.Count == 1 ? PickupLocations.Find(search, venue.City, venue.Region,
             venue.PostalCode, venue.Country, venue.Name, venue.Latitude, venue.Longitude, 50) : null;
         var openStreetMap = await db.FacilityProviderIdentities.AnyAsync(row => row.VenueId == id && row.SourceKey.StartsWith("osm:"));
-        return Ok(new { facility = Present(venue, profile, distance, openStreetMap), events, pickup });
+        var ladderDates = eventId.HasValue && await db.Leagues.AnyAsync(league => league.ID == eventId && league.Format == LeagueFormat.IndividualLadder)
+            ? (await LadderCalendar.Read(db, eventId.Value)).Select(day => new { day.Date, day.Canceled }).ToArray()
+            : [];
+        return Ok(new { facility = Present(venue, profile, distance, openStreetMap), events, pickup, ladderDates });
     }
 
     [AllowAnonymous, HttpGet("event/{leagueId:int}")]

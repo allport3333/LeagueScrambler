@@ -42,7 +42,7 @@ namespace Allport_s_League_Scrambler.Controllers
   [HttpGet("{leagueId:int}/{playerId:int}")]
   public async Task<IActionResult> Status(int leagueId,int playerId) {
    if(leagueId<=0||playerId<=0)return BadRequest();
-   using(var context=new DataContext())return Ok(await ReadState(context,leagueId,playerId,AttendanceRules.EasternNow(DateTime.UtcNow)));
+   using(var context=new DataContext())return Ok(await ReadState(context,leagueId,playerId,await LeagueAttendanceAvailability.LocalNow(context,leagueId,DateTime.UtcNow)));
   }
   [HttpPost("{leagueId:int}/{playerId:int}")]
   [SameOrigin]
@@ -54,7 +54,7 @@ namespace Allport_s_League_Scrambler.Controllers
    if(leagueId<=0||playerId<=0)return BadRequest();
    using(var context=new DataContext())
    using(var transaction=context.Database.BeginTransaction(IsolationLevel.Serializable)) {
-    var now=AttendanceRules.EasternNow(DateTime.UtcNow);
+    var now=await LeagueAttendanceAvailability.LocalNow(context,leagueId,DateTime.UtcNow);
     await AttendanceSerialization.Acquire(context,leagueId,now.Date);
     var state=await ReadState(context,leagueId,playerId,now);
     if(!state.IsOwnProfile)return Forbid();

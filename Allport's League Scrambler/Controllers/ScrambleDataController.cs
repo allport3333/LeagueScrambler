@@ -1193,7 +1193,7 @@ namespace Allport_s_League_Scrambler.Controllers
             using (var context = new DataContext())
             using (var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
             {
-                var now = AttendanceRules.EasternNow(DateTime.UtcNow);
+                var now = await LeagueAttendanceAvailability.LocalNow(context, playerSignIn.LeagueId, DateTime.UtcNow);
                 await AttendanceSerialization.Acquire(context, playerSignIn.LeagueId, now.Date);
                 if (!await context.Leagues.AnyAsync(l => l.ID == playerSignIn.LeagueId))
                 {
@@ -1609,7 +1609,7 @@ namespace Allport_s_League_Scrambler.Controllers
             }
 
             using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
-            var now = AttendanceRules.EasternNow(DateTime.UtcNow);
+            var now = await LeagueAttendanceAvailability.LocalNow(context, signInRecord.LeagueId, DateTime.UtcNow);
             await AttendanceSerialization.Acquire(context, signInRecord.LeagueId, signInRecord.DateTime.Date);
             await context.Entry(signInRecord).ReloadAsync();
             if (context.Entry(signInRecord).State == EntityState.Detached) return NoContent();

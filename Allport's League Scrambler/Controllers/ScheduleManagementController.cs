@@ -20,7 +20,7 @@ namespace Allport_s_League_Scrambler.Controllers {
   public class TeamInfo {public int Id;public string TeamName;public string DivisionKey;public string Division;}
   public class State {
    public List<LeagueDivision> Divisions;public List<TeamInfo> Teams;public List<LeagueSchedule> Games;public List<LeagueScheduleEvent> Events;
-   public HashSet<int> Protected;public bool EventsAvailable;public string Revision;public int DefaultDay;
+   public HashSet<int> Protected;public HashSet<DateTime> ProtectedLadderDates;public bool EventsAvailable;public string Revision;public int DefaultDay;
   }
   public static string Key(string value){return (value??"").Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant();}
   public static bool EventsExist(DataContext c){
@@ -36,6 +36,9 @@ namespace Allport_s_League_Scrambler.Controllers {
     var matches=s.Divisions.Where(candidate=>Key(candidate.Name)==Key(t.Division)||Key(candidate.Code)==Key(t.Division)).ToList();
     var d=matches.Count==1?matches[0]:null;return new TeamInfo{Id=t.Id,TeamName=t.TeamName,DivisionKey=d!=null?"d:"+d.Id:string.IsNullOrWhiteSpace(t.Division)?"none":"text:"+Key(t.Division),Division=d!=null?(string.IsNullOrWhiteSpace(d.Name)?d.Code:d.Name):t.Division??""};
    }).ToList();
+   s.ProtectedLadderDates=c.Leagues.Any(l=>l.ID==leagueId&&l.Format==LeagueFormat.IndividualLadder)
+    ? c.LadderWeeks.Where(w=>w.LeagueId==leagueId).Select(w=>w.GameDate).AsEnumerable().Select(d=>d.ToDateTime(TimeOnly.MinValue)).ToHashSet()
+    : new HashSet<DateTime>();
    s.EventsAvailable=EventsExist(c);s.Events=s.EventsAvailable?c.LeagueScheduleEvent.AsNoTracking().Where(e=>e.LeagueId==leagueId).OrderBy(e=>e.Id).ToList():new List<LeagueScheduleEvent>();
    DayOfWeek weekday;var setting=c.LeagueSettings.Where(x=>x.LeagueId==leagueId&&x.SettingName=="dayOfLeague").Select(x=>x.SettingValue).FirstOrDefault();s.DefaultDay=Enum.TryParse(setting,true,out weekday)?(int)weekday:(int)DateTime.Today.DayOfWeek;
    var leagueTeamIds=s.Teams.Select(t=>t.Id).ToList();
@@ -49,7 +52,7 @@ namespace Allport_s_League_Scrambler.Controllers {
   }
   static string Day(DateTime d){return d.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);}
   public static object Context(State s,int leagueId){return new{leagueId,s.Revision,today=Day(DateTime.Today),s.DefaultDay,teams=s.Teams.Select(t=>new{t.Id,t.TeamName,t.DivisionKey,t.Division}),divisions=s.Divisions.Select(d=>new{d.Id,d.Name,d.Code}),eventsAvailable=s.EventsAvailable,
-   entries=s.Games.Select(g=>new{g.Id,kind="game",g.WeekNumber,date=Day(g.Date),g.Team1Id,g.Team2Id,description=g.MatchDescription,divisionKey="",eventType="",isProtected=s.Protected.Contains(g.Id)}).Cast<object>().Concat(s.Events.Select(e=>(object)new{e.Id,kind="event",e.WeekNumber,date=Day(e.Date),team1Id=0,team2Id=0,description=e.Title,e.DivisionKey,e.EventType,isProtected=false})).ToList()};}
+   entries=s.Games.Select(g=>new{g.Id,kind="game",g.WeekNumber,date=Day(g.Date),g.Team1Id,g.Team2Id,description=g.MatchDescription,divisionKey="",eventType="",isProtected=s.Protected.Contains(g.Id)}).Cast<object>().Concat(s.Events.Select(e=>(object)new{e.Id,kind="event",e.WeekNumber,date=Day(e.Date),team1Id=0,team2Id=0,description=e.Title,e.DivisionKey,e.EventType,isProtected=e.EventType=="Ladder"&&s.ProtectedLadderDates.Contains(e.Date.Date)})).ToList()};}
   [HttpGet("{leagueId:int}")]
   public IActionResult Get(int leagueId){using(var c=new DataContext()){if(!LeagueAccess.CanManage(User,c,leagueId))return Forbid();if(!c.Leagues.Any(l=>l.ID==leagueId))return NotFound();return Ok(Context(Read(c,leagueId),leagueId));}}
   static bool Changed(LeagueSchedule old,ManagedScheduleEntry entry,DateTime date){return old.WeekNumber!=entry.WeekNumber||old.Date.Date!=date.Date||old.Team1Id!=entry.Team1Id||old.Team2Id!=entry.Team2Id||(old.MatchDescription??"")!=(entry.Description??"");}
@@ -75,12 +78,22 @@ namespace Allport_s_League_Scrambler.Controllers {
      var remove=new HashSet<int>(request.DeleteGameIds);var removeEvents=new HashSet<int>(request.DeleteEventIds);
      if(remove.Any(id=>!s.Games.Any(g=>g.Id==id))||removeEvents.Any(id=>!s.Events.Any(e=>e.Id==id)))return BadRequest("A removed record does not belong to this league.");
      if(request.Mode=="replace-future")remove.UnionWith(ReplacementGameIds(s,request.Entries,request.ReplaceDivisions,DateTime.Today));
+     if(s.Events.Any(e=>removeEvents.Contains(e.Id)&&e.EventType=="Ladder"&&s.ProtectedLadderDates.Contains(e.Date.Date)))
+      return Conflict(new{message="A prepared Ladder week protects this date from removal."});
      if(remove.Any(s.Protected.Contains))return Conflict(new{message="Games with saved results cannot be removed."});
+     if(request.Entries.Any(e=>e.EventType=="Ladder") && !c.Leagues.Any(l=>l.ID==leagueId && l.Format==LeagueFormat.IndividualLadder))return BadRequest("Only Ladder Leagues can schedule Ladder nights.");
      var changes=new Dictionary<int,ManagedScheduleEntry>();var parsed=new Dictionary<ManagedScheduleEntry,DateTime>();
      foreach(var e in request.Entries){DateTime date;if(!DateTime.TryParseExact(e.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out date)||date.Year<1753||date.Year>9998||e.WeekNumber<1||e.WeekNumber>104||e.Id<0||(e.Description??"").Length>500)return BadRequest("Every row needs a valid ISO date, week 1–104 and short notes.");parsed[e]=date;
       if(e.Kind=="event"){
        if(!s.EventsAvailable)return BadRequest("Standalone events require the additive schedule-events migration.");
-       if(string.IsNullOrWhiteSpace(e.Description)||e.Description.Length>200||!new[]{"Tournament","Playoffs","NoGames","Other"}.Contains(e.EventType)||!string.IsNullOrEmpty(e.DivisionKey)&&!divisions.Contains(e.DivisionKey))return BadRequest("Check the event title, type and division.");
+       if(e.EventType=="Ladder" && !string.IsNullOrEmpty(e.DivisionKey))return BadRequest("Ladder nights must belong to the entire Ladder League.");
+       if(string.IsNullOrWhiteSpace(e.Description)||e.Description.Length>200||!new[]{"Tournament","Playoffs","NoGames","Other","Ladder"}.Contains(e.EventType)||!string.IsNullOrEmpty(e.DivisionKey)&&!divisions.Contains(e.DivisionKey))return BadRequest("Check the event title, type and division.");
+       if(e.EventType=="NoGames"&&string.IsNullOrEmpty(e.DivisionKey)&&s.ProtectedLadderDates.Contains(date.Date))
+        return Conflict(new{message="A prepared Ladder week protects this date from cancellation."});
+       var savedEvent=e.Id>0?s.Events.FirstOrDefault(x=>x.Id==e.Id):null;
+       if(savedEvent?.EventType=="Ladder"&&s.ProtectedLadderDates.Contains(savedEvent.Date.Date)&&
+        (savedEvent.Date.Date!=date.Date||e.EventType!="Ladder"||e.WeekNumber!=savedEvent.WeekNumber))
+        return Conflict(new{message="A prepared Ladder week protects this date, type and week number."});
        if(e.Id>0&&(!s.Events.Any(x=>x.Id==e.Id)||removeEvents.Contains(e.Id)))return BadRequest("An edited event does not belong to this league or is also deleted.");continue;
       }
       if(e.Kind!="game"||e.Team1Id==e.Team2Id||!teams.ContainsKey(e.Team1Id)||!teams.ContainsKey(e.Team2Id))return BadRequest("Each game requires two different teams from the selected league.");

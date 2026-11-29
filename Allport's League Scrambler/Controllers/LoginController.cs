@@ -190,7 +190,7 @@ namespace Allport_s_League_Scrambler.Controllers
         public async Task<IActionResult> GetLockSignInStatus(int leagueId)
         {
             using var context = new DataContext();
-            var state = await LeagueAttendanceAvailability.Read(context, leagueId, AttendanceRules.EasternNow(DateTime.UtcNow));
+            var state = await LeagueAttendanceAvailability.Read(context, leagueId, await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow));
             return Ok(state.Locked);
         }
 
@@ -200,7 +200,7 @@ namespace Allport_s_League_Scrambler.Controllers
             using var context = new DataContext();
             if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId != 2))
                 return NotFound();
-            return Ok(await LeagueAttendanceAvailability.Read(context, leagueId, AttendanceRules.EasternNow(DateTime.UtcNow)));
+            return Ok(await LeagueAttendanceAvailability.Read(context, leagueId, await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow)));
         }
 
         public class LockSignInRequest
@@ -229,7 +229,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 return NotFound("League not found.");
 
             using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
-            var now = AttendanceRules.EasternNow(DateTime.UtcNow);
+            var now = await LeagueAttendanceAvailability.LocalNow(context, request.LeagueId, DateTime.UtcNow);
             await AttendanceSerialization.Acquire(context, request.LeagueId, now.Date);
             var current = await LeagueAttendanceAvailability.Read(context, request.LeagueId, now);
             var setting = await context.LeagueSettings.FirstOrDefaultAsync(s =>

@@ -14,13 +14,13 @@ namespace Allport_s_League_Scrambler.Hubs
         internal static string Group(int leagueId, DateTime date) => FormattableString.Invariant($"league-{leagueId}-{date:yyyy-MM-dd}");
 
         // The league kiosk and its current attendance are already publicly readable.
-        // A connection can follow one league and only its current Eastern attendance date.
+        // A connection can follow one league and only its current league attendance date.
         public async Task<string> Follow(int leagueId)
         {
             await using var context = new DataContext();
             if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId != 2))
                 throw new HubException("League attendance is unavailable.");
-            var date = AttendanceRules.EasternNow(DateTime.UtcNow).Date;
+            var date = (await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow)).Date;
             var group = Group(leagueId, date);
             if (Context.Items.TryGetValue("attendanceGroup", out var previous) && previous is string oldGroup && oldGroup != group)
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, oldGroup);

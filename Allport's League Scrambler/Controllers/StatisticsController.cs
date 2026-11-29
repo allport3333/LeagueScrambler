@@ -270,6 +270,13 @@ namespace Allport_s_League_Scrambler.Controllers
         {
             using (var _context = new DataContext())
             {
+                if (_context.Leagues.Any(league => league.ID == leagueId && league.Format == LeagueFormat.IndividualLadder) &&
+                    !LeagueAccess.CanManage(User, _context, leagueId) &&
+                    !(LeagueAccess.TryGetAccountId(User, out var account) && _context.UsersPlayer.Any(link => link.UserId == account &&
+                        _context.PlayersLeagues.Any(member => member.LeagueID == leagueId && member.PlayerID == link.PlayerId))) &&
+                    !_context.EventFacilities.Any(listing => listing.LeagueId == leagueId && listing.PublicListing && listing.League.IsActive))
+                    return NotFound();
+
                 var schedule = ScheduleManagementController.PublicSchedule(_context, leagueId);
 
                 return Ok(schedule);

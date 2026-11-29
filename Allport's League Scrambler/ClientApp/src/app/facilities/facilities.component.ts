@@ -35,6 +35,7 @@ export interface Facility {
 interface FacilityResult { facilities: Facility[]; hasMore: boolean; locationChoices: string[]; }
 interface FacilityDetails {
     facility: Facility;
+    ladderDates?: {date:string;canceled:boolean}[];
     events: { leagueId: number; eventType: number; name: string; sport?: string; season?: string; description?: string; date?: string; contactAvailable: boolean }[];
     pickup: { id: string; name: string; sport: string; startsUtc: string }[];
 }

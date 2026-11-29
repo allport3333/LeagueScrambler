@@ -1,11 +1,12 @@
+import { openLadderScoreSheets } from './ladder-score-sheet';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
-import { DatePipe, DecimalPipe, Location, NgTemplateOutlet } from '@angular/common';
+import { DatePipe, DecimalPipe, formatDate, Location, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, Observable } from 'rxjs';
 import { LoginService } from '../services/login.service';
 import { LeagueService } from '../services/league.service';
-import { LadderApi, LadderDetails, LadderGame, LadderMove, LadderPlayer, LadderResult, LadderRules, LadderSlot, LadderStanding, LadderWeek } from './ladder-api';
+import { LadderApi, LadderCalendar, LadderDetails, LadderGame, LadderMove, LadderPlayer, LadderResult, LadderRules, LadderSlot, LadderStanding, LadderWeek } from './ladder-api';
 import { LadderScoreCorrectionComponent } from '../scrambler/ladder-score-correction.component';
 import { EventFacilityComponent } from '../facilities/event-facility.component';
 import { MatDialog } from '@angular/material/dialog';
@@ -16,7 +17,7 @@ import { WizardStep, WizardStepsComponent } from '../wizard-steps.component';
 import { injectConfirmation } from '../confirmation-dialog';
 import { protectPendingWork } from '../pwa/pending-work.service';
 
-type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History';
+type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule';
 
 @Component({
     selector: 'app-ladder',
@@ -42,11 +43,16 @@ export class LadderComponent implements OnInit {
     private readonly setupTitles = ['League Details','Ladder Season Rules','Register Players','Choose First Date','Initial Court Placement','Review Setup'];
     private readonly weekTitles = ['Select or Prepare Week','Attendance and Substitutes','Court Assignments','Generate Games',
         'Review and Print Matchups','Enter Scores','Review Weekly Results','Preview Movement','Finalize Week','Publish Next Week'];
-    readonly views: View[] = ['Courts','Weekly Games','Results','Ladder Standings','Movement History'];
+    readonly views: View[] = ['Courts','Weekly Games','Results','Ladder Standings','Movement History','Season Schedule'];
     view: View = 'Courts';
     weeks: LadderWeek[] = [];
     details?: LadderDetails;
     publishedWeek?: LadderDetails;
+    calendar?: LadderCalendar;
+    private resultsCourt: number | null = null;
+    printCourt: number | null = null;
+    printSavedScores = false;
+    printTally = false;
     selectedWeek = 0;
     standings: LadderStanding[] = [];
     roster: LadderPlayer[] = [];
@@ -105,6 +111,7 @@ export class LadderComponent implements OnInit {
         void this.run(async () => {
             this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
+            this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
             if (this.weeks.length) {
                 const requested = Number(this.route.snapshot.queryParamMap.get('week'));
                 await this.readWeek((this.weeks.find(w => w.id === requested) ?? this.weeks.find(w => w.weekNumber === requested) ?? this.weeks[0]).id);
@@ -135,6 +142,7 @@ export class LadderComponent implements OnInit {
             this.currentRoster = roster;
             break;
         }
+        if (this.selectedWeek !== id) this.resultsCourt = null;
         this.selectedWeek = id;
         this.details = details;
         this.canManage = details.canManage && !this.home;
@@ -152,7 +160,7 @@ export class LadderComponent implements OnInit {
         this.movement = undefined;
         this.showCorrections = false;
         if (this.canManage) await this.readRoster();
-        const next = this.guided ? this.nextWeek : undefined;
+        const next = this.canManage ? this.nextWeek : undefined;
         this.publishedWeek = next ? this.currentRoster?.week.id === next.id ? this.currentRoster :
             await firstValueFrom(this.api.week(this.leagueId,next.id)) : undefined;
     }
@@ -295,7 +303,7 @@ export class LadderComponent implements OnInit {
         this.step = step;
         this.editingCourts = (!this.initialSetup && step === 2) ||
             (!this.assignmentsSaved && (this.initialSetup ? step === 5 : step === 3));
-        this.viewCourt = this.initialSetup ? null : [5,7].includes(step) ? 1 : step === 6 ? this.nextUnfinished?.court ?? 1 : null;
+        this.viewCourt = this.initialSetup ? null : step === 5 ? 1 : step === 7 ? this.resultsCourt : step === 6 ? this.nextUnfinished?.court ?? 1 : null;
         this.rememberStep();
         if (this.loaded) requestAnimationFrame(() => document.getElementById('ladder-step-heading')?.focus());
     }
@@ -393,8 +401,22 @@ export class LadderComponent implements OnInit {
     }
     get prepareReason(): string {
         if (!this.rulesConfigured) return 'Save your Ladder Season Rules before preparing Week 1.';
-        if (!this.date) return 'Choose the first league date to prepare Week 1.';
+        if (!this.date) return 'Save the first Ladder night in Manage Schedule before preparing Week 1.';
         return '';
+    }
+    get finalizedCount(): number { return this.weeks.filter(week => !!week.finalizedUtc).length; }
+    get upcomingCount(): number {
+        return this.calendar?.entries.filter(day => day.date >= this.calendar!.today && day.status === 'Scheduled').length ?? 0;
+    }
+    get nextCalendarNight() {
+        return this.calendar?.entries.find(day => day.date >= this.calendar!.today && ['Scheduled','Prepared','In Progress'].includes(day.status));
+    }
+    async refreshInitialSchedule(): Promise<void> {
+        await this.run(async () => {
+            const setup = await firstValueFrom(this.api.setup(this.leagueId));
+            this.date = this.suggestedDate = setup.firstDate ?? '';
+            this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
+        });
     }
     get nextAction(): {label:string; view:View} {
         if (this.details?.week.finalizedUtc) return {label:this.nextWeek ? 'Review Finalized Results' : 'Publish Next Week',view:'Results'};
@@ -529,7 +551,11 @@ export class LadderComponent implements OnInit {
     }
     private defaultCourt(view: View): number | null {
         if (view === 'Weekly Games') return this.nextUnfinished?.court ?? 1;
-        return view === 'Results' && window.matchMedia('(max-width: 850px)').matches ? 1 : null;
+        return view === 'Results' ? this.resultsCourt : null;
+    }
+    chooseCourt(court: number | null, results: boolean): void {
+        this.viewCourt = court;
+        if (results) this.resultsCourt = court;
     }
     async selectWeek(id: number): Promise<void> {
         if (this.guided) {
@@ -636,6 +662,7 @@ export class LadderComponent implements OnInit {
             const created = await firstValueFrom(this.api.post<{id:number}>(this.leagueId,'',{date:this.date}));
             this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
             await this.readWeek(created.id);
+            this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
             this.date = this.suggestedDate = '';
         },'Week 1 prepared.');
     }
@@ -783,24 +810,48 @@ export class LadderComponent implements OnInit {
         });
     }
     async finalize(): Promise<void> {
-        if (!this.movement || !window.confirm('Finalize this week’s scores and publish the reviewed court movement?')) return;
+        const current = this.details;
+        const movement = this.movement;
+        if (!current || this.busy || !movement || !this.scoresComplete) return;
+        const moving = movement.filter(move => move.from !== move.to).length;
+        const approved = await this.confirm({
+            title:'Finalize Week '+current.week.weekNumber+'?',
+            action:'Finalize Week',
+            details:[
+                {label:'League',value:this.leagueName},
+                {label:'League date',value:formatDate(current.week.gameDate+'T12:00:00Z','longDate','en-US','UTC')},
+                {label:'Courts',value:current.rules.courts},
+                {label:'Games completed',value:this.scored+' / '+current.games.length},
+                {label:'Missing scores',value:current.games.length-this.scored},
+                {label:'Players moving',value:moving},
+                {label:'Movement',value:'Ready'},
+                {label:'Blocking exceptions',value:'None'}
+            ],
+            message:'This finalizes the week’s scores and approved movement. Next week’s assignments are published separately.'
+        });
+        if (!approved || this.busy || this.details !== current || this.movement !== movement) return;
         await this.change(this.api.post(this.leagueId,this.weekPath+'/finalize',this.movementInput(true)),'Week finalized.');
-        if (this.error) {
-            this.movement = undefined;
-            if (this.guided) this.enterStep(8);
-        }
+        if (this.error) this.movement = undefined;
         if (this.guided && this.details?.week.finalizedUtc) this.enterStep(10);
     }
     async publish(): Promise<void> {
-        if (!window.confirm('Create the next week using the finalized court assignments?')) return;
+        const current = this.details;
+        const date = current?.nextScheduledDate;
+        if (this.busy || !current?.week.finalizedUtc || !date || this.nextWeek) return;
         await this.run(async () => {
-            await firstValueFrom(this.api.post(this.leagueId,this.weekPath+'/next',{version:this.details?.week.version,date:this.date}));
-            this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
-            this.standings = await firstValueFrom(this.api.standings(this.leagueId));
-            await this.readWeek(this.guided ? this.selectedWeek : this.weeks[0].id);
-            if (!this.guided) this.view = 'Courts';
-            this.date = this.suggestedDate = '';
+            await firstValueFrom(this.api.post(this.leagueId,this.weekPath+'/next',{version:current.week.version,date}));
+            await this.readPublication();
         },'Next week’s courts are ready.');
+    }
+    async reloadPublication(): Promise<void> { await this.run(() => this.readPublication()); }
+    private async readPublication(): Promise<void> {
+        this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
+        await this.readWeek(this.selectedWeek);
+        this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
+    }
+    async openPublishedWeek(id: number): Promise<void> {
+        await this.selectWeek(id);
+        if (!this.guided && this.selectedWeek === id) this.openView('Courts');
     }
     async reloadAfterCorrection(): Promise<void> {
         await this.run(async () => {
@@ -814,6 +865,7 @@ export class LadderComponent implements OnInit {
             this.weeks = await firstValueFrom(this.api.weeks(this.leagueId));
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
             await this.readWeek(this.selectedWeek);
+            this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
         },message);
     }
     private async run(action: () => Promise<void>, message = ''): Promise<void> {
@@ -825,6 +877,13 @@ export class LadderComponent implements OnInit {
             const payload = (error as {error?:string|{message?:string}}).error;
             this.error = (typeof payload === 'string' ? payload : payload?.message) || 'The ladder request failed. Refresh and try again.';
         } finally { this.busy = false; }
+    }
+    printScoreSheets(): void {
+        if (!this.details?.games.length) return;
+        const opened = openLadderScoreSheets(this.details,this.leagueName,id => this.names([id]),{
+            court:this.printCourt,savedScores:this.printSavedScores,tally:this.printTally
+        });
+        if (!opened) this.error = 'Allow pop-ups to open the score sheet preview.';
     }
     print(): void { window.print(); }
 }

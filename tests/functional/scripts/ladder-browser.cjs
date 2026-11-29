@@ -30,7 +30,7 @@ withPickupTestHost(async (origin, restart) => {
         assert.equal((await post('/api/login/register',{email,password,firstName:'Ladder',lastName:'Organizer'})).status(),200);
         sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='"+email+"';");
         assert.equal((await post('/api/login/login',{email,password})).status(),200);
-        await page.goto(origin+'/league-management?view=create');
+        await page.goto(origin+'/league-management?view=create',{waitUntil:'domcontentloaded'});
         const name = 'Ladder Browser '+token;
         await page.getByLabel('Event Name',{exact:true}).fill(name);
         await choose('Competition format','Individual Ladder League');
@@ -40,6 +40,12 @@ withPickupTestHost(async (origin, restart) => {
         assert.equal(event.format,3);
         const id = event.id;
         const root = '/api/leagues/'+id+'/ladder';
+        const schedule = '/api/ScheduleManagement/'+id;
+        const calendar = await (await context.request.get(origin+schedule)).json();
+        assert.ok((await post(schedule,{revision:calendar.revision,mode:'append',entries:[
+            {kind:'event',weekNumber:1,date:localDate,eventType:'Ladder',description:'Ladder Night'},
+            {kind:'event',weekNumber:2,date:nextDate,eventType:'Ladder',description:'Ladder Night'}
+        ]})).ok());
         await page.goto(origin+'/ladder/'+id);
         await expect(button('Prepare Week 1')).toBeDisabled();
         await expect(page.getByText('Save your Ladder Season Rules before preparing Week 1.')).toBeVisible();
@@ -55,8 +61,7 @@ withPickupTestHost(async (origin, restart) => {
         await expect(page.getByLabel(/Allow nightly point deductions/)).toBeChecked();
         await expect(page.getByLabel(/Credit substitute points to season totals/)).not.toBeChecked();
         await page.getByRole('link',{name:'Open Ladder Management',exact:true}).click();
-        await expect(page.getByText('Choose the first league date to prepare Week 1.')).toBeVisible();
-        await page.getByLabel('First league date').fill(localDate);
+        await expect(page.getByText(/First scheduled date/)).toBeVisible();
         await page.screenshot({path:path.join(screenshots,'setup-dated-desktop.png')});
         await button('Prepare Week 1').click();
         await expect(page.getByText('Week 1 prepared.')).toBeVisible();
@@ -248,6 +253,17 @@ withPickupTestHost(async (origin, restart) => {
                 assert.ok((await saved).ok());
                 if (week===1 && court===1 && game===1) {
                     await expect(page.getByText('Scores in progress',{exact:true})).toBeVisible();
+                    await choose('Print courts','Court 1');
+                    await page.getByLabel('Include saved scores').check();
+                    const popup = page.waitForEvent('popup');
+                    await button('Print Score Sheets').click();
+                    const printed = await popup;
+                    await expect(printed.locator('.sheet')).toHaveCount(1);
+                    await expect(printed.locator('.score-box').first()).toHaveText('15');
+                    await expect(printed.locator('.score-box').last()).toHaveText('');
+                    const pdf = await printed.pdf({path:path.join(screenshots,'partial-court.pdf'),preferCSSPageSize:true});
+                    assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,1);
+                    await printed.close();
                     await page.evaluate(()=>window.scrollTo(0,0));
                     await page.screenshot({path:path.join(screenshots,'partial-scores-desktop.png')});
                     await button('Courts').click();
@@ -286,12 +302,13 @@ withPickupTestHost(async (origin, restart) => {
             await expect(page.getByText(/used as tiebreaker/).first()).toBeVisible();
             await expect(page.getByRole('spinbutton',{name:/Tie rank/})).toHaveCount(0);
             await button('Finalize Week').click();
+            await page.getByRole('alertdialog').getByRole('button',{name:'Finalize Week',exact:true}).click();
             await expect(page.getByText('Week finalized.')).toBeVisible();
             if (week===1) await page.screenshot({path:path.join(screenshots,'finalized-week-desktop.png')});
             if (week===1) {
-                await page.getByLabel('Next league date').fill(nextDate);
                 await button('Publish Next Week').click();
                 await expect(page.getByText('Next week’s courts are ready.')).toBeVisible();
+                await button('Open Next Week').click();
                 await expect(page.getByRole('heading',{name:'Week 2',exact:true})).toBeVisible();
                 const weeks = await (await context.request.get(origin+root)).json();
                 const first = await (await context.request.get(origin+root+'/'+weeks[1].id)).json();
@@ -379,6 +396,7 @@ withPickupTestHost(async (origin, restart) => {
         const home = await member.newPage();
         await home.goto(origin+'/?leagueId='+id);
         await expect(home.getByRole('heading',{name:/Your Court/})).toBeVisible();
+        await expect(home.getByRole('link',{name:'View Season Schedule'})).toBeVisible();
         await expect(home.getByText(/Season score .* Latest weekly score/)).toBeVisible();
         await expect(home.getByRole('heading',{name:/King\/Queen/})).toHaveCount(0);
         await home.getByRole('link',{name:'View My Movement History'}).click();
