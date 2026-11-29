@@ -1,4 +1,3 @@
-import { LadderCorrectionDraft } from '../ladder/ladder-week-review.component';
 import { Component, Injectable, ChangeDetectionStrategy, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { of } from 'rxjs';
@@ -31,7 +30,7 @@ export class LeagueManagementGuard  {
 // No algorithm/form/team state is copied into a second management controller.
 @Component({
     selector: 'app-scrambler-workspace',
-    providers: [LeagueFacilityDraft, LadderCorrectionDraft],
+    providers: [LeagueFacilityDraft],
     template: '<app-scrambler-component [workspaceSection]="section"></app-scrambler-component><router-outlet></router-outlet>',
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false
@@ -50,8 +49,7 @@ export class ScramblerWorkspaceComponent {
 })
 export class WorkspaceRouteComponent {
     private readonly draft = inject(LeagueFacilityDraft);
-    private readonly ladderDraft = inject(LadderCorrectionDraft);
-    async canLeave(): Promise<boolean> { return await this.draft.canLeave() && await this.ladderDraft.canLeave(); }
+    canLeave(): boolean | Promise<boolean> { return this.draft.canLeave(); }
 }
 
 @Component({

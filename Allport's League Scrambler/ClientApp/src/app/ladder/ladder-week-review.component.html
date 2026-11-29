@@ -20,13 +20,13 @@
     }
   </section>
 } @else {
-<section class="ladder-panel" aria-label="Week corrections">
+<section class="ladder-panel correction-editor" aria-label="Week corrections">
   <h3>{{ details.week.finalizedUtc ? 'Review Finalized Week for Correction' : 'Review Week Corrections' }}</h3>
   @if (details.week.finalizedUtc) {
     <p>The official results stay available during review. Confirmed corrections update this week and preserve later saved rosters and scores.</p>
   }
   <form (ngSubmit)="review()" (input)="preview = undefined">
-    <fieldset class="ladder-fields" [disabled]="busy">
+    <fieldset class="correction-fields" [disabled]="busy">
       <label>Correction
         <select aria-label="Correction" name="kind" [(ngModel)]="kind" (ngModelChange)="resetPlayers()">
           @if (!details.week.finalizedUtc && !hasScores) { <option value="placement">Swap saved court positions</option> }
@@ -57,13 +57,13 @@
           </select>
         </label>
       } @else if (kind === 'participation') {
-        @if (details.rules.allowDeductions) { <label>Point deduction <input name="deduction" type="number" min="0" max="10000" [(ngModel)]="deduction"></label> }
-        <label class="check"><input name="sub" type="checkbox" [(ngModel)]="subPlaying"> Substitute played</label>
-        @if (subPlaying) { <label>Substitute name (optional) <input name="substituteName" maxlength="100" [(ngModel)]="substituteName"></label> }
+        @if (details.rules.allowDeductions) { <label class="deduction-field">Point deduction <input name="deduction" type="number" min="0" max="10000" [(ngModel)]="deduction"></label> }
+        <label class="check substitute-toggle"><input name="sub" type="checkbox" [(ngModel)]="subPlaying"> Substitute played</label>
+        @if (subPlaying) { <label class="substitute-field">Substitute name (optional) <input name="substituteName" maxlength="100" [(ngModel)]="substituteName"></label> }
       }
-      <label>Correction reason <input name="reason" maxlength="500" [(ngModel)]="reason" required></label>
+      <label class="correction-reason">Correction reason <textarea name="reason" rows="3" maxlength="500" [(ngModel)]="reason" required></textarea></label>
     </fieldset>
-    <div class="toolbar">
+    <div class="toolbar correction-actions">
       <button type="submit" [disabled]="busy || !reason.trim() || !reverseId && kind !== 'restore-movement' && (!playerId || kind !== 'participation' && kind !== 'restore-standing' && !otherId)">{{ reverseId ? 'Preview Reversal' : 'Preview Correction' }}</button>
       @if (dirty) { <button type="button" (click)="discard()" [disabled]="busy">Discard Correction Draft</button> }
     </div>
@@ -104,18 +104,31 @@
   @if (error) { <p class="feedback error" role="alert">{{ error }}</p> }
   @if (notice) { <p class="feedback" role="status">{{ notice }}</p> }
 </section>
-<section class="ladder-panel" aria-label="Correction history">
+<section class="ladder-panel correction-history" aria-label="Correction history">
   <h3>Correction History</h3>
-  @for (entry of history?.entries ?? []; track entry.id) {
-    <p><strong>{{ description(entry) }}</strong> · {{ entry.recordedUtc | date:'medium' }} · Organizer {{ entry.actorId }}<br>{{ entry.reason }}
-      @if (entry.appliedVersion === details.week.version) { <button type="button" (click)="reverse(entry)" [disabled]="busy || dirty">Review Reversal</button> }
-    </p>
-  }
-  @for (entry of history?.scores ?? []; track entry.id) {
-    <p><strong>Court {{ entry.court }}, game {{ entry.gameNumber }} · Score corrected</strong>
-      · {{ entry.correctedUtc | date:'medium' }} · Organizer {{ entry.actorId }}<br>{{ entry.reason }}</p>
-  }
-  @if (history && !history.entries.length && !history.scores.length) { <p>No audited corrections for this week.</p> }
+  @if (history && (history.entries.length || history.scores.length)) {
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Recorded corrections">
+      <table>
+        <thead><tr><th scope="col">Correction</th><th scope="col">Recorded</th><th scope="col">Organizer</th><th scope="col">Reversal</th></tr></thead>
+        <tbody>
+          @for (entry of history.entries; track entry.id) {
+            <tr><th scope="row">{{ description(entry) }}<small>{{ entry.reason }}</small></th>
+              <td><time [attr.datetime]="entry.recordedUtc">{{ entry.recordedUtc | date:'medium' }}</time></td><td>{{ entry.actorId }}</td>
+              <td>@if (entry.appliedVersion === details.week.version) {
+                <button type="button" (click)="reverse(entry)" [disabled]="busy || dirty">Review Reversal</button>
+              } @else { <span class="muted">Unavailable after later changes</span> }</td>
+            </tr>
+          }
+          @for (entry of history.scores; track entry.id) {
+            <tr><th scope="row">Court {{ entry.court }}, game {{ entry.gameNumber }} · Score corrected<small>{{ entry.reason }}</small></th>
+              <td><time [attr.datetime]="entry.correctedUtc">{{ entry.correctedUtc | date:'medium' }}</time></td><td>{{ entry.actorId }}</td>
+              <td class="muted">Use score correction</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else if (history) { <p class="muted">No audited corrections for this week.</p> }
 </section>
 
 }

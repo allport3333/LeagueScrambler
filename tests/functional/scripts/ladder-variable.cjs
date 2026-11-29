@@ -108,9 +108,14 @@ withPickupTestHost(async origin => {
         const smallFirst=await json(post(small.root,{date:date(1)}));
         const smallUrl=small.root+'/'+smallFirst.id;
         await assign(smallUrl,roster(small.players,4),false);
-        await page.goto(origin+'/league-management?leagueId='+small.id+'&view=weeks');
-        await page.getByRole('tab',{name:'Ladder Weeks',exact:true}).click();
-        for(const width of [1920,1440,768,390]) {
+        await page.goto(origin+'/league-management?leagueId='+small.id);
+        await expect(page.getByRole('tab',{name:'League Setup',exact:true})).toBeVisible();
+        await expect(page.getByRole('tab',{name:'Ladder Weeks',exact:true})).toHaveCount(0);
+        await page.goto(origin+'/ladder/'+small.id+'?week='+smallFirst.id+'&view=Corrections');
+        await expect(btn('Corrections')).toHaveAttribute('aria-pressed','true');
+        const screenshots=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'leaguehub-ladder-layout-'));
+        console.log('Ladder layout screenshots '+screenshots);
+        for(const width of [2560,1920,1440,1024,768,390]) {
             await page.setViewportSize({width,height:900});
             try { await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
             catch(error) {
@@ -119,10 +124,14 @@ withPickupTestHost(async origin => {
                     .filter(el=>el.right>innerWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)));
                 throw error;
             }
-            await expect(btn('Correction History')).toBeVisible();
+            await expect(page.locator('.correction-editor')).toBeVisible();
+            if(width >= 1440) {
+                const bounds=await page.locator('.correction-editor').boundingBox();
+                assert.ok(bounds.width >= 950 && bounds.width <= 1100);
+            }
+            await page.screenshot({path:require('path').join(screenshots,'corrections-'+width+'.png'),fullPage:true});
         }
         await page.setViewportSize({width:1440,height:900});
-        await btn('Correction History').click();
         await page.getByLabel('Correction',{exact:true}).selectOption('placement');
         const playerSelect=page.getByLabel('Correction player',{exact:true});
         await playerSelect.selectOption({index:1});
@@ -140,9 +149,16 @@ withPickupTestHost(async origin => {
         assert.equal(swapped.slots.find(slot=>slot.playerId===small.players[0]).court,2);
         const audits=await json(get(smallUrl+'/review-history'));
         const reversalInput={version:swapped.week.version,kind:'reverse',reason:'Restore the original placement',reverseId:audits.entries[0].id};
-        const reversal=await json(post(smallUrl+'/review-preview',reversalInput));
         assert.equal((await put(smallUrl+'/review',{...reversalInput,confirmed:true,previewToken:'reversalInput'})).status(),409);
-        await json(put(smallUrl+'/review',{...reversalInput,confirmed:true,previewToken:reversal.previewToken}));
+        await expect(btn('Review Reversal')).toBeEnabled();
+        await page.screenshot({path:require('path').join(screenshots,'correction-history.png'),fullPage:true});
+        await btn('Review Reversal').click();
+        await page.getByLabel('Correction reason').fill(reversalInput.reason);
+        await btn('Preview Reversal').click();
+        await expect(page.getByRole('region',{name:'Correction preview'})).toBeVisible();
+        await btn('Apply Reviewed Correction').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Apply Correction',exact:true}).click();
+        await expect(page.getByRole('region',{name:'Correction history'})).toContainText('Reversed prior correction');
         assert.equal((await json(get(smallUrl))).slots.find(slot=>slot.playerId===small.players[0]).court,1);
         await page.goto(origin+'/ladder/'+small.id+'/wizard?week='+smallFirst.id+'&step=3');
         await expect(page.getByRole('checkbox',{name:/Sub playing tonight for/})).toHaveCount(8);
@@ -309,8 +325,19 @@ withPickupTestHost(async origin => {
         assert.deepEqual(future.slots,preservedFuture.slots);
         assert.deepEqual(future.games,preservedFuture.games);
         assert.deepEqual(future.results,preservedFuture.results);
-        await page.goto(origin+'/league-management?leagueId='+mixed.id+'&view=weeks&week='+week4.id);
-        await page.getByRole('tab',{name:'Ladder Weeks',exact:true}).click();
+        await page.goto(origin+'/ladder/'+mixed.id+'?week='+week4.id+'&view=Weekly%20Standings');
+        const weekSelector=page.getByLabel('League week');
+        const selectedWeek=week=>expect(page.getByRole('region',{name:'Selected week'}).getByRole('heading',{level:2})).toHaveText('Week '+week);
+        await selectedWeek(4);
+        await btn('Open Current Week').click();
+        await selectedWeek(5);
+        await page.reload();
+        await selectedWeek(5);
+        await weekSelector.selectOption({index:1});
+        await selectedWeek(4);
+        await page.goto(origin+'/ladder/'+mixed.id);
+        await selectedWeek(4);
+        await btn('Ladder Standings').click();
         await btn('Weekly Standings & Movement').click();
         await expect(page.getByRole('region',{name:'Weekly standings and movement'}).getByText('Administrative override',{exact:false})).toHaveCount(2);
         const latestOfficial=await json(get(url));

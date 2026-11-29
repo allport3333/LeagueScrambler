@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, Injectable, inject, Input, Output, EventEmitter, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Input, Output, EventEmitter, OnInit } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -25,11 +25,6 @@ interface WeekStandings {
 }
 interface AuditHistory { entries:AuditRow[]; scores:ScoreAudit[]; }
 
-@Injectable()
-export class LadderCorrectionDraft {
-    canLeave: () => boolean | Promise<boolean> = () => true;
-}
-
 @Component({
     selector:'app-ladder-week-review', changeDetection:ChangeDetectionStrategy.Eager, imports:[DatePipe,FormsModule],
     styleUrl:'./ladder.component.css', templateUrl:'./ladder-week-review.component.html'
@@ -55,16 +50,7 @@ export class LadderWeekReviewComponent implements OnInit {
     preview?: ReviewPreview;
     private reviewed?: ReturnType<LadderWeekReviewComponent['payload']>;
     private readonly confirm = injectConfirmation();
-    constructor(private api:LadderApi) {
-        protectPendingWork(() => this.dirty);
-        const draft = inject(LadderCorrectionDraft,{optional:true});
-        if (draft) {
-            const guard = () => !this.dirty || this.confirm({title:'Discard correction draft?',
-                message:'The reviewed correction has not been saved.',action:'Discard Draft',tone:'danger'});
-            draft.canLeave = guard;
-            inject(DestroyRef).onDestroy(() => { if (draft.canLeave === guard) draft.canLeave = () => true; });
-        }
-    }
+    constructor(private api:LadderApi) { protectPendingWork(() => this.dirty); }
     ngOnInit():void {
         if (this.standingsOnly) this.api.reviewStandings<WeekStandings>(this.leagueId,this.path).subscribe({
             next: result => this.standings = result, error: error => this.fail(error)

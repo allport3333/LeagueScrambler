@@ -181,11 +181,8 @@ withPickupTestHost(async (origin, restart) => {
                 storageState:await admin.storageState()});
             await json(await context.request.post(origin+'/api/login/login',{headers:{Origin:origin},data:{email,password}}));
             const page = await context.newPage();
-            await page.goto(origin+'/league-management?leagueId='+league);
-            await page.getByRole('tab',{name:'League Setup'}).click();
+            await page.goto(origin+'/ladder/'+league+'?view=Corrections&week='+firstWeek.week.id);
             const panel = page.getByRole('region',{name:'Finalized ladder score corrections'});
-            await expect(page.locator('p.setup-facility').filter({hasText:'Individual Ladder League'})).toBeVisible();
-            await page.getByText('Advanced · Correct a Finalized Ladder Score',{exact:true}).click();
             await expect(panel).toBeVisible();
             await expect(panel).toContainText('Week 1', {timeout:5000});
             await panel.locator('select').first().selectOption({label:'Week 1 · '+date(0)});

@@ -18,7 +18,7 @@ import { protectPendingWork } from '../pwa/pending-work.service';
 
 import { LadderWeekReviewComponent } from './ladder-week-review.component';
 
-type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule' | 'Attendance and Substitutes' | 'Correction History' | 'Weekly Standings';
+type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule' | 'Attendance and Substitutes' | 'Corrections';
 
 @Component({
     selector: 'app-ladder',
@@ -31,7 +31,7 @@ type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Moveme
 export class LadderComponent implements OnInit {
     @Input() leagueId = 0;
     @Input() home = false;
-    @Input() embeddedManagement = false;
+    weeklyStanding = false;
     @ViewChild(LadderWeekReviewComponent) weekReview?: LadderWeekReviewComponent;
     @Output() claimPlayer = new EventEmitter<void>();
     @ViewChild('facilityEditor') facilityEditor?: EventFacilityComponent;
@@ -47,6 +47,8 @@ export class LadderComponent implements OnInit {
     private readonly weekTitles = ['Select or Prepare Week','Review Court Assignments','Attendance and Substitutes','Generate Games',
         'Review and Print Matchups','Enter Scores','Review Weekly Results','Preview Movement','Finalize Week','Publish Next Week'];
     readonly views: View[] = ['Courts','Attendance and Substitutes','Weekly Games','Results','Ladder Standings','Movement History','Season Schedule'];
+    readonly operationViews: View[] = ['Courts','Attendance and Substitutes','Weekly Games','Season Schedule'];
+    readonly reportingViews: View[] = ['Results','Ladder Standings','Movement History'];
     view: View = 'Courts';
     weeks: LadderWeek[] = [];
     details?: LadderDetails;
@@ -100,10 +102,14 @@ export class LadderComponent implements OnInit {
     ngOnInit(): void {
         this.leagueId ||= Number(this.route.snapshot.paramMap.get('leagueId'));
         this.guided = !this.home && !!this.route.snapshot.data['guided'];
-        if (!this.home && !this.embeddedManagement) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
+        if (!this.home) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
         this.playerView = !!this.route.snapshot.data['playerView'];
         const requested = this.home ? null : this.route.snapshot.data['playerView'] ?? this.route.snapshot.queryParamMap.get('view');
         if (this.views.includes(requested as View)) this.view = requested as View;
+        if (!this.playerView && !this.guided && !this.home) {
+            if (requested === 'Corrections' || requested === 'Correction History') this.view = 'Corrections';
+            if (requested === 'Weekly Standings') { this.view = 'Ladder Standings'; this.weeklyStanding = true; }
+        }
         this.historyPlayer = Number(this.route.snapshot.queryParamMap.get('playerId')) || 0;
         this.login.getUsersPlayer().subscribe({next: player => {
             this.ownPlayer = player?.playerId ?? 0;
@@ -115,7 +121,7 @@ export class LadderComponent implements OnInit {
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
             this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
             if (this.weeks.length) {
-                const requested = Number(this.route.snapshot.queryParamMap.get('week')) || (this.embeddedManagement ? this.readCursor('review-week') : 0);
+                const requested = Number(this.route.snapshot.queryParamMap.get('week')) || (!this.playerView && !this.guided && !this.home ? this.readCursor('review-week') : 0);
                 const available = this.playerView && this.view === 'Results' ? this.weeks.filter(w => !!w.finalizedUtc) : this.weeks;
                 const selected = available.find(w => w.id === requested) ?? available.find(w => w.weekNumber === requested) ??
                     (this.playerView && this.view === 'Weekly Games'
@@ -151,7 +157,7 @@ export class LadderComponent implements OnInit {
         }
         if (this.selectedWeek !== id) { this.resultsCourt = null; this.resultGamePage = 0; this.showCorrections = false; }
         this.selectedWeek = id;
-        if (this.embeddedManagement) { try { sessionStorage.setItem(this.cursorKey('review-week'),String(id)); } catch {} }
+        if (!this.playerView && !this.guided && !this.home) { try { sessionStorage.setItem(this.cursorKey('review-week'),String(id)); } catch {} }
         this.details = details;
         this.canManage = details.canManage && !this.home && !this.playerView;
         this.assignments = details.slots.length ? details.slots.map(row => ({...row})) :
@@ -655,7 +661,16 @@ export class LadderComponent implements OnInit {
             return draft.first !== game.firstScore || draft.second !== game.secondScore;
         });
         if ((unsubmittedScores || this.assignmentsDirty) && !window.confirm('Discard the unsaved edits for this week?')) return;
-        await this.run(() => this.readWeek(id));
+        await this.run(async () => {
+            await this.readWeek(id);
+            if (this.playerView || this.home) return;
+            const [path, search] = this.location.path().split('?');
+            const query = new URLSearchParams(search);
+            if (query.has('week')) {
+                query.set('week', String(id));
+                this.location.replaceState(path, query.toString());
+            }
+        });
     }
     chooseWizardWeek(event: Event): void {
         const select = event.target as HTMLSelectElement;

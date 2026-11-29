@@ -952,7 +952,7 @@ Apply Top Players (Male Standings)
 
   </div>
 } @else {
-<h1>Player and League Management</h1><mat-tab-group class="management-tabs compact-tabs" [(selectedIndex)]="managementTabIndex" (selectedTabChange)="revealManagementTab(managementWorkspace)" mat-align-tabs="center" [mat-stretch-tabs]="false" [preserveContent]="isLadderFormat" [disablePagination]="!isLadderFormat">@if (isActionAllowed) {<mat-tab label="Edit / Remove Players"><div class="management-players-section">
+<h1>Player and League Management</h1><mat-tab-group class="management-tabs compact-tabs" [(selectedIndex)]="managementTabIndex" (selectedTabChange)="revealManagementTab(managementWorkspace)" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="!isLadderFormat">@if (isActionAllowed) {<mat-tab label="Edit / Remove Players"><div class="management-players-section">
   <mat-card appearance="outlined" class="management-form-card management-roster-card">
     <h2>Current League Players</h2><p class="management-context">{{ selectedLeague || 'Select a league to manage its players.' }}</p>
     <div class="management-roster-tools"><div class="roster-search-row"><mat-form-field appearance="outline" class="roster-search"><mat-label>Search current league players</mat-label><input matInput [(ngModel)]="managementRosterSearch" (ngModelChange)="showAllManagementPlayers=false" placeholder="Player name"></mat-form-field></div><div class="roster-filter-row"><mat-form-field appearance="outline" class="roster-division-filter"><mat-label>Filter division</mat-label><mat-select [(ngModel)]="managementRosterDivision" (selectionChange)="showAllManagementPlayers=true"><mat-option value="all">All divisions</mat-option><mat-option value="0">No Division</mat-option>@for (d of leagueDivisionsForSelectedLeague; track d) {
@@ -1139,13 +1139,7 @@ Apply Top Players (Male Standings)
       </div>
     }
     @if (isLadderFormat) {
-      @for (eventId of [leagueId]; track eventId) {
-        <button class="setup-facility" mat-stroked-button type="button" (click)="managementTabIndex=3">Configure Ladder Rules in League Settings</button>
-        <details class="setup-facility setup-advanced">
-          <summary>Advanced · Correct a Finalized Ladder Score</summary>
-          <app-ladder-score-correction [leagueId]="eventId" />
-        </details>
-      }
+      <button class="setup-facility" mat-stroked-button type="button" (click)="managementTabIndex=3">Configure Ladder Rules in League Settings</button>
     }
     <app-event-facility class="setup-facility" [eventId]="leagueId" [wide]="isLadderFormat" [manage]="true" [leagueName]="selectedLeague" />
     <mat-card appearance="outlined" class="setup-card">
@@ -1184,13 +1178,6 @@ Apply Top Players (Male Standings)
     </mat-card>
   }
 </div></mat-tab>
-@if (isLadderFormat && isActionAllowed) {
-  <mat-tab label="Ladder Weeks">
-    <ng-template matTabContent>
-      @for (eventId of [leagueId]; track eventId) { <app-ladder [leagueId]="eventId" [embeddedManagement]="true" /> }
-    </ng-template>
-  </mat-tab>
-}
 @if (userRole === 'Admin') {
   <mat-tab label="Recovery Review">
     <ng-template matTabContent><app-account-recovery [embeddedReview]="true" /></ng-template>

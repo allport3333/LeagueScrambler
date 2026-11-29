@@ -372,7 +372,7 @@ withPickupTestHost(async (origin, restart) => {
                 assert.ok(sub.history[0].adjustedPoints>0);
                 assert.equal(sub.total,0);
                 await choose('League week','Week 1 · '+localDate+' · Finalized');
-                await expect(page.getByText('Next week published for '+nextDate+'.')).toBeVisible();
+                await expect(button('View Next Week')).toBeVisible();
                 await page.evaluate(()=>window.scrollTo(0,0));
                 await page.screenshot({path:path.join(screenshots,'finalized-with-next-week.png')});
                 await button('View Next Week').click();
@@ -446,8 +446,7 @@ withPickupTestHost(async (origin, restart) => {
         await expect.poll(()=>lockedSetup.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
         await lockedSetup.screenshot({path:path.join(screenshots,'midseason-rules-tablet.png')});
         await lockedSetup.getByRole('tab',{name:'League Setup',exact:true}).click();
-        await lockedSetup.getByText('Advanced · Correct a Finalized Ladder Score',{exact:true}).click();
-        await expect(lockedSetup.getByRole('region',{name:'Finalized ladder score corrections'})).toBeVisible();
+        await expect(lockedSetup.getByRole('region',{name:'Finalized ladder score corrections'})).toHaveCount(0);
         await lockedSetup.getByRole('tab',{name:'Manage Schedule',exact:true}).click();
         await expect(lockedSetup.getByRole('tab',{name:'Schedule',exact:false})).toHaveAttribute('aria-selected','true');
         await lockedSetup.close();

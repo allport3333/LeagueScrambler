@@ -139,7 +139,8 @@ SELECT name FROM (VALUES
  ('011-LadderAttendanceReview.sql',CASE WHEN COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL
    OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL
    OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL THEN 1 ELSE 0 END),
- ('012-LadderRuleChanges.sql',CASE WHEN OBJECT_ID('dbo.LadderRuleChange','U') IS NULL THEN 1 ELSE 0 END)
+ ('012-LadderRuleChanges.sql',CASE WHEN OBJECT_ID('dbo.LadderRuleChange','U') IS NULL THEN 1 ELSE 0 END),
+ ('013-LadderWeekReview.sql',CASE WHEN OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
 "@)
 function Get-ProductionLeagueIds([bool] $PublicOnly) {
@@ -155,7 +156,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^01[012]-|^00[789]-' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^01[0123]-|^00[789]-' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path (Join-Path $env:LOCALAPPDATA 'LeagueHubProductionBackups') ("LeagueHub-$stamp-"+$commit.Substring(0,12))
@@ -220,7 +221,7 @@ SELECT @file AS VerifiedBackup;
         $directives = @(':on error exit', $catalogGuard, 'SET XACT_ABORT ON; BEGIN TRANSACTION;', 'GO')
         foreach ($migration in $migrations) { $directives += @((':r "' + $migration + '"'),'GO') }
         $directives += @(
-            "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
+            "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL OR OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
             'COMMIT TRANSACTION;','GO'
         )
         Set-Content -LiteralPath $driver -Value $directives -Encoding Ascii
