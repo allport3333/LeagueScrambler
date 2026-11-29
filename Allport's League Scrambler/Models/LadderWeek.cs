@@ -11,6 +11,8 @@ namespace Allport_s_League_Scrambler.Models
         public string TimeZone { get; set; }
         public string Rules { get; set; }
         public Guid Version { get; set; }
+        public DateTimeOffset? AttendanceReviewedUtc { get; set; }
+        public int? AttendanceReviewedBy { get; set; }
         public DateTimeOffset? FinalizedUtc { get; set; }
         public int? FinalizedBy { get; set; }
         public string MovementDecision { get; set; }
@@ -21,6 +23,8 @@ namespace Allport_s_League_Scrambler.Models
         public int WeekId { get; set; }
         public int PlayerId { get; set; }
         public int PlayingPlayerId { get; set; }
+        public bool SubPlaying { get; set; }
+        public string SubstituteName { get; set; }
         public int Court { get; set; }
         public int Seat { get; set; }
         public int Deduction { get; set; }

@@ -14,6 +14,8 @@ withPickupTestHost(async (origin,restart) => {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
         page.on('dialog',dialog => dialog.accept());
+        page.on('pageerror',error=>console.error('Browser error: '+error.message));
+        page.on('response',response=>{ if (response.url().includes('/ladder') && response.status()>=500) console.error(response.status()+' '+response.url()); });
         const token = randomUUID().slice(0,8);
         const screenshots = fs.mkdtempSync(path.join(os.tmpdir(),'leaguehub-ladder-wizard-'));
         const email = 'wizard-'+token+'@example.invalid';
@@ -110,15 +112,22 @@ withPickupTestHost(async (origin,restart) => {
         await button('Begin Week 1').click();
         await stage('Attendance and Substitutes');
         await expect(page.getByRole('region',{name:'Court assignment editor'})).toHaveCount(0);
-        await expect(page.getByText('Attendance is recorded for reference. Sign-in is optional for game generation.')).toBeVisible();
+        await expect(page.getByText('Review each registered position and its substitutes. Sign-in is optional for game generation.')).toBeVisible();
         if (await button('Unlock Sign In').isVisible()) await button('Unlock Sign In').click();
         await button('Sign in Wizard Player 00 '+token).click();
-        await expect(page.getByText('1 signed in · 24 / 24 court positions saved.')).toBeVisible();
-        await button('Edit Wizard Player 06 '+token).click();
-        await page.getByLabel('Playing participant',{exact:true}).selectOption({label:'Wizard Player 24 '+token});
-        await button('Save & Continue').click();
-        await stage('Court Assignments');
-        await expect(page.getByText(/Sub Wizard Player 24.*Stays on this court/)).toBeVisible();
+        await expect(page.getByText('1 signed in · 24 / 24 positions saved.')).toBeVisible();
+        const sub = page.getByRole('checkbox',{name:'Sub playing tonight for Wizard Player 06 '+token});
+        await sub.check();
+        await button('Confirm Attendance and Continue').click();
+        await stage('Generate Games');
+        await page.reload();
+        await stage('Generate Games');
+        await go(3,'Attendance and Substitutes');
+        await expect(sub).toBeChecked();
+        const substituteName = page.getByLabel('Substitute name (optional) for Wizard Player 06 '+token,{exact:true});
+        await expect(substituteName).toHaveValue('');
+        await substituteName.fill('Jamie');
+        await expect(page.locator('app-wizard-steps ol button').nth(3)).toBeDisabled();
         for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {
             await page.setViewportSize({width,height:900});
             await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
@@ -130,7 +139,7 @@ withPickupTestHost(async (origin,restart) => {
         await page.setViewportSize({width:1440,height:900});
         let firstId;
         for (let week=1; week<=2; week++) {
-            if (week===1) await button('Continue').click();
+            await button('Confirm Attendance and Continue').click();
             await stage('Generate Games');
             await expect(button('Continue')).toBeDisabled();
             await stageButton('Generate Games').click();
@@ -146,6 +155,7 @@ withPickupTestHost(async (origin,restart) => {
                 const print = await popupPromise;
                 await expect(print.locator('.sheet')).toHaveCount(4);
                 await expect(print.locator('.score-box')).toHaveCount(80);
+                await expect(print.locator('tbody').filter({hasText:'Wizard Player 06 '+token+' (Sub: Jamie)'})).toHaveCount(1);
                 assert.ok((await print.locator('.score-box').allTextContents()).every(value=>value===''));
                 await print.emulateMedia({media:'print'});
                 const pdf = await print.pdf({path:path.join(screenshots,'four-courts.pdf'),preferCSSPageSize:true});
@@ -196,6 +206,7 @@ withPickupTestHost(async (origin,restart) => {
                         await expect(page.getByText('Scores in progress',{exact:true})).toBeVisible();
                         await expect(page.getByRole('link',{name:'Resume Week 1'})).toBeVisible();
                         await page.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
+                        await stage('Enter Scores');
                         await page.reload();
                         await stage('Enter Scores');
                         await expect(page.getByLabel('Court 1 game 1 team A score',{exact:true})).toHaveValue('15');
@@ -270,10 +281,10 @@ withPickupTestHost(async (origin,restart) => {
                 await stageButton('Publish Next Week').click();
                 await expect(page.getByRole('heading',{name:'Week 2 published'})).toBeVisible();
                 await button('Open Next Week').click();
-                await stage('Generate Games');
+                await stage('Attendance and Substitutes');
                 await restart();
                 await page.reload();
-                await stage('Generate Games');
+                await stage('Attendance and Substitutes');
                 const schedule = await open('/api/ScheduleManagement/'+id);
                 const canceled = schedule.entries.filter(entry=>entry.date>nextDate).map(entry=>({...entry,eventType:'NoGames',description:'Canceled test night'}));
                 assert.ok((await post('/api/ScheduleManagement/'+id,{revision:schedule.revision,mode:'edit',entries:canceled})).ok());

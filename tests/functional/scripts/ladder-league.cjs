@@ -73,12 +73,29 @@ withPickupTestHost(async (origin, restart) => {
             });
             const stay = slots.find(s=>s.court===2);
             slots = slots.map(s=>s.playerId===stay.playerId ? {
-                ...s,playingPlayerId:substitute,deduction:1,reason:'Fixture adjustment'
+                ...s,subPlaying:true,substituteName:"Jamie",deduction:1,reason:'Fixture adjustment'
             } : s);
             const invalid = {...slots[0],playerId:slots[1].playerId};
             assert.equal((await admin.put(url+'/assignments',{data:{version,slots:[invalid,...slots.slice(1)]}})).status(),400);
             version = (await json(await admin.put(url+'/assignments',{data:{version,slots}}))).version;
+            assert.equal((await admin.post(url+'/games',{data:{version}})).status(),400);
+            if (week===0) {
+                // Exercise the legacy relationship without using it for a new substitution in the API.
+                sql("UPDATE dbo.LadderWeekSlot SET SubPlaying=0, SubstituteName=NULL, PlayingPlayerId="+substitute+
+                    " WHERE WeekId="+id+" AND PlayerId="+stay.playerId+";");
+                slots=(await json(await admin.get(url))).slots.map(slot=>({...slot,reason:slot.deductionReason}));
+            }
+            version = (await json(await admin.put(url+'/assignments',{data:{version,slots,confirmAttendance:true}}))).version;
+            const reviewed = await json(await admin.get(url));
+            assert.ok(reviewed.week.attendanceReviewedUtc);
+            if(week===1) {
+                slots = slots.map(slot => slot.playerId===stay.playerId ? {...slot,substituteName:'Rachel'} : slot);
+                version=(await json(await admin.put(url+'/assignments',{data:{version,slots}}))).version;
+                assert.equal((await admin.post(url+'/games',{data:{version}})).status(),400);
+                version=(await json(await admin.put(url+'/assignments',{data:{version,slots,confirmAttendance:true}}))).version;
+            }
             version = (await json(await admin.post(url+'/games',{data:{version}}))).version;
+            assert.equal((await admin.put(url+'/assignments',{data:{version,slots}})).status(),409);
             assert.equal((await admin.post(url+'/games',{data:{version}})).status(),409);
             const draw = await json(await admin.get(url));
             assert.equal(draw.games.length,40);

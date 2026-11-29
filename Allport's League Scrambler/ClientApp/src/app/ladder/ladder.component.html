@@ -1,4 +1,4 @@
-<section class="ladder-shell">
+<section class="ladder-shell" [class.player-facing]="home || playerView">
   <header class="ladder-hero" [class.wizard-hero]="guided || view !== 'Courts'">
     <div>
       <p class="eyebrow">{{ guided ? (initialSetup ? 'Ladder Setup Wizard' : 'Weekly Ladder Wizard') : home ? 'Ladder Home' : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</p>
@@ -8,7 +8,7 @@
         <p class="wizard-context">Week {{ details.week.weekNumber }} · {{ details.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }}</p>
       }
     </div>
-    @if (loaded) {
+    @if (loaded && !home && !playerView) {
       <div class="hero-actions no-print">
         <span class="status-pill">{{ weekStatus }}</span>
         @if (guided) { <a [routerLink]="['/ladder',leagueId]" [queryParams]="{week:selectedWeek || null}">Return to Ladder Management</a> }
@@ -23,14 +23,75 @@
   @if (busy && !loaded) { <p role="status">Loading Ladder League…</p> }
   @if (guided) {
     <ng-container *ngTemplateOutlet="wizardWorkspace"></ng-container>
+  } @else if (home || playerView) {
+    @if (loaded) {
+      @if (home || view === 'Ladder Standings') {
+        <p class="player-next"><strong>Next league night</strong> · @if (nextCalendarNight; as next) {
+          {{ next.date + 'T12:00:00Z' | date:'fullDate':'UTC' }}
+        } @else { No upcoming date is scheduled. }</p>
+        <nav class="toolbar no-print" aria-label="Ladder player links">
+          <a [routerLink]="['/ladder',leagueId,'play','schedule']">View Season Schedule</a>
+          <a [routerLink]="['/ladder',leagueId,'play','games']">Upcoming Games</a>
+          @if (latestFinalized) { <a [routerLink]="['/ladder',leagueId,'play','results']">View Latest Results</a> }
+          @if (profileChecked) { <a routerLink="/sign-in" [queryParams]="{leagueId}">Sign In Sheet</a> }
+          @if (home && profileChecked && !ownPlayer) { <button type="button" (click)="claimPlayer.emit()">Find or claim my player</button> }
+        </nav>
+        @if (myCourt; as assigned) {
+          <section class="ladder-panel player-court-summary">
+            <h2>Your Court {{ assigned.court }}</h2>
+            <p>{{ courtPlayerNames(assigned.court) }}</p>
+            @if (standing(ownPlayer); as own) {
+              <p>Latest Night {{ own.lastScore }} · Season Total {{ own.total }} · Last Movement {{ currentMove(assigned) }}</p>
+            }
+            <div class="toolbar">
+              <button type="button" (click)="scrollToCourt(assigned.court)">View My Court</button>
+              <a [routerLink]="['/ladder',leagueId,'play','games']" [queryParams]="{court:assigned.court}">View My Matchups</a>
+              <a [routerLink]="['/ladder',leagueId,'play','history']" [queryParams]="{playerId:ownPlayer}">View My Movement History</a>
+            </div>
+          </section>
+        }
+        @if (latestFinalized; as latest) {
+          <section class="ladder-panel latest-movement">
+            <h2>Latest Court Movement</h2>
+            <p>Week {{ latest.weekNumber }} · {{ latestMovementCount('Up') }} up · {{ latestMovementCount('Down') }} down · {{ latestMovementCount('Stay') }} staying</p>
+            <ul>@for (item of latestMovement; track item.playerId) {
+              @if (item.move === 'Up' || item.move === 'Down') {
+                <li [class.move-up]="item.move === 'Up'" [class.move-down]="item.move === 'Down'">
+                  <ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:item.playerId}"></ng-container>
+                  <span>{{ item.move }} · Court {{ item.court }} → {{ item.nextCourt }} · {{ item.adjustedPoints }} points</span>
+                </li>
+              }
+            }</ul>
+            <a [routerLink]="['/ladder',leagueId,'play','history']">View Full Movement History</a>
+          </section>
+        }
+        <ng-container *ngTemplateOutlet="standingWorkspace"></ng-container>
+      } @else {
+        <a class="no-print" routerLink="/" [queryParams]="{leagueId}">Back to Ladder Home</a>
+        @switch (view) {
+          @case ('Season Schedule') { <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container> }
+          @case ('Movement History') { <ng-container *ngTemplateOutlet="historyWorkspace"></ng-container> }
+          @case ('Weekly Games') {
+            @if (details; as saved) {
+              <p>Week {{ saved.week.weekNumber }} · {{ saved.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }}</p>
+              <ng-container *ngTemplateOutlet="gameWorkspace; context: {$implicit:saved}"></ng-container>
+            } @else { <p>Matchups will appear when they are available.</p> }
+          }
+          @case ('Results') {
+            <h2>Finalized Weekly Results</h2>
+            @if (details; as saved) {
+              <label>Results week <select [ngModel]="selectedWeek" (ngModelChange)="openPublishedWeek($event)">
+                @for (week of finalizedWeeks; track week.id) {
+                  <option [ngValue]="week.id">Week {{ week.weekNumber }} · {{ week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }}</option>
+                }
+              </select></label>
+              <ng-container *ngTemplateOutlet="resultWorkspace; context: {$implicit:saved}"></ng-container>
+            } @else { <p>Finalized results will appear here after the first league night.</p> }
+          }
+        }
+      }
+    }
   } @else {
-  @if (home) {
-    <div class="toolbar no-print"><a [routerLink]="['/ladder',leagueId]">Open Ladder League</a>
-      <a [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Season Schedule'}">View Season Schedule</a>
-      <a routerLink="/sign-in" [queryParams]="{leagueId}">Sign In Sheet</a>
-      @if (profileChecked && !ownPlayer) { <button type="button" (click)="claimPlayer.emit()">Find or claim my player</button> }
-    </div>
-  }
   @if (loaded && (home || canManage) && view !== 'Season Schedule') {
     <div class="toolbar season-calendar-summary">
       @if (nextCalendarNight; as next) {
@@ -88,7 +149,7 @@
     <section class="ladder-panel week-overview">
       <div class="week-heading">
         <div><h2>Week {{ current.week.weekNumber }}</h2><p class="muted">{{ current.week.gameDate }} · {{ current.rules.courts }} courts</p></div>
-        @if (view === 'Courts' && canEditCourts && current.slots.length && !current.games.length) {
+        @if (view === 'Courts' && canEditCourts && attendanceReady && !current.games.length) {
           <button class="primary-action no-print" type="button" (click)="generate()" [disabled]="busy || assignmentsDirty">Generate Games</button>
         } @else if (canManage && view !== nextAction.view) {
           <button class="primary-action no-print" type="button" (click)="openView(nextAction.view)">{{ nextAction.label }}</button>
@@ -131,20 +192,6 @@
         <a class="primary-action" routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a>
       </section>
     }
-    @if (home && ownSlot; as assigned) {
-      <section class="ladder-panel">
-        <h2>Your Court {{ assigned.court }}</h2>
-        <p>{{ courtNames(assigned.court) }}</p>
-        @if (ownStanding; as standing) {
-          <p>Season score {{ standing.total }} · Latest weekly score {{ standing.lastScore }} ·
-            Season rank {{ seasonRank(standing) }}</p>
-          @if (standing.history.at(-1); as recent) {
-            <p>Latest movement {{ movementLabel(recent.court,recent.nextCourt) }} · Court {{ recent.nextCourt }}</p>
-          }
-        }
-        <a [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Movement History',playerId:ownPlayer}">View My Movement History</a>
-      </section>
-    }
     <nav class="toolbar no-print" aria-label="Ladder sections">
       @for (section of views; track section) {
         <button type="button" [attr.aria-pressed]="view === section" (click)="openView(section)">{{ section }}</button>
@@ -154,127 +201,27 @@
       @case ('Courts') {
         <ng-container *ngTemplateOutlet="courtWorkspace; context: {$implicit: current}"></ng-container>
       }
+      @case ('Attendance and Substitutes') {
+        <ng-container *ngTemplateOutlet="attendanceWorkspace; context: {$implicit:current}"></ng-container>
+      }
       @case ('Weekly Games') {
         <ng-container *ngTemplateOutlet="gameWorkspace; context: {$implicit: current}"></ng-container>
       }
       @case ('Results') {
         <ng-container *ngTemplateOutlet="resultWorkspace; context: {$implicit: current}"></ng-container>
       }
-      @case ('Ladder Standings') {
-        <h2>Ladder Standings</h2>
-        @if (currentRoster; as roster) {
-          <p><strong>Current assignments · Week {{ roster.week.weekNumber }}</strong> · {{ roster.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }} ·
-            {{ roster.rules.courts }} courts · {{ roster.slots.length }} assigned</p>
-          @if (latestFinalized; as latest) {
-            <p class="muted">Latest finalized week {{ latest.weekNumber }} · {{ latest.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }}</p>
-          }
-          @if (roster.week.finalizedUtc) {
-            <p class="muted">Finalized movement takes effect here when the next roster is published.</p>
-          }
-        }
-        <div class="toolbar no-print">
-          <label>Find player <input type="search" [(ngModel)]="search"></label>
-          <label>View <select aria-label="Standings view" [(ngModel)]="standingView">
-            <option value="current">Current Ladder Position</option><option value="rosters">Current Court Rosters</option><option value="season">Season Statistics</option>
-          </select></label>
-          @if (standingView === 'season') {
-            <label>Sort by <select aria-label="Sort by" [(ngModel)]="sort">
-              <option value="total">Season total</option><option value="lastScore">Latest night score</option><option value="weeksPlayed">Weeks played</option>
-              <option value="promotions">Promotions</option><option value="relegations">Relegations</option>
-            </select></label>
-          }
-          @if (standingView === 'rosters' && currentRoster) { <button type="button" (click)="print()">Print Current Courts</button> }
-        </div>
-        @if (standingView === 'season') {
-          <p>Season statistics are based on finalized results. Sorting leaves court assignments in place.</p>
-          @if (!standings.length) { <p>Season statistics appear after the first week is finalized.</p> }
-          @else {
-            <div class="table-scroll court-table" role="region" tabindex="0" aria-label="Season statistics"><table>
-              <thead><tr><th scope="col">Player</th><th scope="col">Current Court</th><th scope="col">Season Total</th><th scope="col">Latest Night</th><th scope="col">Weeks</th><th scope="col">Up</th><th scope="col">Down</th><th scope="col">Sub %</th></tr></thead>
-              <tbody>@for (row of filteredStandings; track row.playerId) {
-                <tr><th scope="row"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:row.playerId}"></ng-container></th>
-                  <td>{{ currentCourt(row) || '—' }}</td><td>{{ row.total }}</td><td>{{ row.lastScore }}</td>
-                  <td>{{ row.weeksPlayed }}</td><td>{{ row.promotions }}</td><td>{{ row.relegations }}</td><td>{{ (row.substitutePercent | number:'1.0-1') ?? '—' }}</td></tr>
-              }</tbody>
-            </table></div>
-          }
-        } @else if (currentRoster) {
-          <div [class.current-roster-grid]="standingView === 'rosters'">
-            @for (court of currentCourts; track court) {
-              <section class="court-table" [attr.aria-label]="'Current court '+court">
-                <h3>Ladder Court {{ court }}</h3>
-                @if (standingView === 'rosters') {
-                  <ol class="current-roster">@for (slot of currentSlots(court,true); track slot.playerId) {
-                    <li [class.filtered-roster-slot]="!matchesPlayer(slot)"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:slot.playerId}"></ng-container></li>
-                  }
-                  @if (!currentSlots(court).length) { <li class="no-print">No matching players.</li> }</ol>
-                } @else {
-                  <div class="table-scroll" role="region" tabindex="0" [attr.aria-label]="'Standings for court '+court"><table>
-                    <thead><tr><th scope="col">Player</th><th scope="col">Roster Slot</th><th scope="col">Latest Night</th><th scope="col">Season Total</th><th scope="col">Weeks</th><th scope="col">Last Movement</th><th scope="col">Up</th><th scope="col">Down</th><th scope="col">Sub %</th></tr></thead>
-                    <tbody>@for (slot of currentSlots(court); track slot.playerId) {
-                      @let row = standing(slot.playerId);
-                      @let move = currentMove(slot);
-                      <tr [class.move-up]="move === 'Up' && currentRoster.week.weekNumber === (latestFinalized?.weekNumber ?? 0)+1"
-                        [class.move-down]="move === 'Down' && currentRoster.week.weekNumber === (latestFinalized?.weekNumber ?? 0)+1">
-                        <th scope="row"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:slot.playerId}"></ng-container></th>
-                        <td>{{ slot.seat }}</td><td>{{ row?.lastScore ?? '—' }}</td><td><strong>{{ row?.total ?? '—' }}</strong></td>
-                        <td>{{ row?.weeksPlayed ?? 0 }}</td><td>{{ move }}</td><td>{{ row?.promotions ?? 0 }}</td><td>{{ row?.relegations ?? 0 }}</td>
-                        <td>{{ (row?.substitutePercent | number:'1.0-1') ?? '—' }}</td>
-                      </tr>
-                    } @empty { <tr><td colspan="9">No matching players.</td></tr> }</tbody>
-                  </table></div>
-                }
-              </section>
-            }
-          </div>
-        } @else { <p>Current standings appear once the first court assignments are saved.</p> }
-      }
-      @case ('Movement History') {
-        <h2>Movement History</h2>
-        <div class="toolbar no-print">
-        <label>Find player <input type="search" [(ngModel)]="historySearch"></label>
-        <label>Player <select [(ngModel)]="historyPlayer"><option [ngValue]="0">Choose a player</option>
-          @for (row of historyOptions; track row.id) { <option [ngValue]="row.id">{{ row.name }}</option> }
-        </select></label>
-        </div>
-        @if (standing(historyPlayer); as selected) {
-          <p><strong>{{ selected.name }}</strong> · Current court {{ currentCourt(selected) || '—' }} · Started on Court {{ selected.history[0]?.court }} ·
-            {{ selected.weeksPlayed }} weeks played · {{ selected.promotions }} up · {{ selected.relegations }} down · {{ selected.total }} season points</p>
-          <div class="table-scroll" tabindex="0" aria-label="Court progression by week">
-            <ol class="court-progression" [style.--court-count]="historyCourtCount(selected)">
-              @for (row of selected.history; track row.weekNumber) {
-                <li>
-                  <strong>Week {{ row.weekNumber }}</strong>
-                  <span class="progression-marker" [style.grid-row]="row.court + 1"
-                    [class.move-up]="row.nextCourt < row.court" [class.move-down]="row.nextCourt > row.court">
-                    Court {{ row.court }} <small>{{ movementLabel(row.court,row.nextCourt) }}</small>
-                  </span>
-                </li>
-              }
-              @if (pendingHistoryPlacement(selected); as placement) {
-                <li><strong>Week {{ placement.week }}</strong>
-                  <span class="progression-marker" [style.grid-row]="placement.court + 1">Court {{ placement.court }} <small>Assigned</small></span>
-                </li>
-              }
-            </ol>
-          </div>
-          <div class="table-scroll" tabindex="0" aria-label="Player movement history"><table>
-            <thead><tr><th scope="col">Week</th><th scope="col">Date</th><th scope="col">Court</th><th scope="col">Movement</th><th scope="col">Next Court</th><th scope="col">Night Score</th><th scope="col">Participation</th><th scope="col">Reason</th></tr></thead>
-            <tbody>@for (row of selected.history; track row.weekNumber) {
-              <tr><th>{{ row.weekNumber }}</th><td>{{ row.gameDate }}</td><td>{{ row.court }}</td>
-                <td>{{ movementLabel(row.court,row.nextCourt) }}</td><td>{{ row.nextCourt }}</td>
-                <td>{{ row.adjustedPoints }}</td><td>{{ row.usedSubstitute ? 'Substitute played' : 'Played' }}</td><td>{{ row.movementReason }}</td></tr>
-            }</tbody>
-          </table></div>
-        } @else if (historyPlayer) { <p>This player has no finalized weekly results yet.</p> }
-      }
+      @case ('Ladder Standings') { <ng-container *ngTemplateOutlet="standingWorkspace"></ng-container> }
+      @case ('Movement History') { <ng-container *ngTemplateOutlet="historyWorkspace"></ng-container> }
     }
   }
   }
 </section>
 <ng-template #playerHistoryLink let-id>
-  <a [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Movement History',playerId:id}"
-    (click)="showPlayerHistory(id,$event)">{{ name(id) }}</a>
+  @if (home || playerView) {
+    <a [routerLink]="['/ladder',leagueId,'play','history']" [queryParams]="{playerId:id}">{{ name(id) }}</a>
+  } @else {
+    <a [attr.href]="'/ladder/'+leagueId+'/play/history?playerId='+id" (click)="showPlayerHistory(id,$event)">{{ name(id) }}</a>
+  }
 </ng-template>
 <ng-template #courtFilter let-results="results">
   @if (!home || !ownSlot) {
@@ -358,19 +305,30 @@
                 <div class="slot">
                   <div class="slot-content">
                     <strong>{{ name(slot.playerId) }}</strong>
-                    @if (slot.playingPlayerId !== slot.playerId) {
-                      <small>Sub {{ name(slot.playingPlayerId) }}{{ current.rules.restrictSubstitutes ? ' · Stays on this court' : '' }}</small>
-                    } @else if (canManage && !current.week.finalizedUtc) {
+                    @if (substituteLabel(slot); as sub) {
+                      <small>{{ sub }}{{ current.rules.restrictSubstitutes ? ' · Stays on this court' : '' }}</small>
+                    }
+                    @if (canManage && !current.week.finalizedUtc) {
                       <small>{{ attendance.has(slot.playerId) ? 'Signed in' : 'No sign-in recorded' }}</small>
                     }
                   </div>
-                  @if (canEditCourts && editingCourts) {
-                    <div class="slot-actions no-print">
-                      <button type="button" (click)="editParticipant(slot)" [disabled]="busy" [attr.aria-label]="'Edit '+name(slot.playerId)" [attr.aria-expanded]="editingSlot === slot">Edit</button>
-                      @if (guided && step === 2 && canRecordAttendanceToday && attendanceAvailability?.locked === false &&
-                          !attendance.has(slot.playerId) && slot.playerId === slot.playingPlayerId) {
+                  @if (canEditCourts && reviewingAttendance) {
+                    <div class="substitute-controls no-print">
+                      <label><input type="checkbox" [ngModel]="!!substituteLabel(slot)" (ngModelChange)="setSubstitute(slot,$event)"
+                        [attr.aria-label]="'Sub playing tonight for '+name(slot.playerId)" [disabled]="busy"> Sub playing tonight</label>
+                      @if (substituteLabel(slot)) {
+                        <input type="text" maxlength="100" placeholder="Substitute name (optional)"
+                          [attr.aria-label]="'Substitute name (optional) for '+name(slot.playerId)"
+                          [ngModel]="slot.substituteName" (ngModelChange)="setSubstituteName(slot,$event)" [disabled]="busy">
+                      }
+                      @if (canRecordAttendanceToday && attendanceAvailability?.locked === false && !attendance.has(slot.playerId)) {
                         <button type="button" (click)="recordWeekAttendance(slot.playerId)" [disabled]="busy" [attr.aria-label]="'Sign in '+name(slot.playerId)">Sign In</button>
                       }
+                    </div>
+                  }
+                  @if (canEditCourts && (editingCourts || reviewingAttendance)) {
+                    <div class="slot-actions no-print">
+                      @if (current.rules.allowDeductions) { <button type="button" (click)="editParticipant(slot)" [disabled]="busy" [attr.aria-label]="'Edit '+name(slot.playerId)" [attr.aria-expanded]="editingSlot === slot">Edit Deduction</button> }
                       @if (showPlacementTools) {
                         <button type="button" (click)="focusPlacement(court,slot.seat)" [disabled]="busy" [attr.aria-label]="'Swap '+name(slot.playerId)">Swap</button>
                         <button type="button" (click)="removeAssignment(slot)" [disabled]="busy" [attr.aria-label]="'Remove '+name(slot.playerId)">Remove</button>
@@ -378,14 +336,6 @@
                     </div>
                     @if (editingSlot === slot) {
                       <div class="slot-edit no-print">
-                        <label>Playing participant
-                          <select aria-label="Playing participant" [(ngModel)]="slot.playingPlayerId" [disabled]="busy">
-                            <option [ngValue]="slot.playerId">{{ name(slot.playerId) }} (registered)</option>
-                            @for (player of participants(slot); track player.id) { <option [ngValue]="player.id">{{ player.firstName }} {{ player.lastName }}</option> }
-                          </select>
-                        </label>
-                        <label>Find a substitute outside this roster <input type="search" [(ngModel)]="substituteSearch" (keydown.enter)="findSubstitutes()"></label>
-                        <button type="button" (click)="findSubstitutes()" [disabled]="busy || substituteSearch.trim().length < 2">Search Players</button>
                         @if (current.rules.allowDeductions) {
                           <label>Deduction <input type="number" min="0" [(ngModel)]="slot.deduction" [disabled]="busy"></label>
                           @if (slot.deduction) { <label>Deduction reason <input maxlength="500" [(ngModel)]="slot.deductionReason" [disabled]="busy"></label> }
@@ -407,7 +357,7 @@
 </ng-template>
 
 <ng-template #gameWorkspace let-current>
-        @if (!guided) { <h2>Weekly Games</h2> }
+        @if (!guided) { <h2>{{ playerView ? 'Upcoming Games' : 'Weekly Games' }}</h2> }
         @if (current.games.length) {
           @if (editable && (!guided || step === 6)) {
             <p class="muted">Play to {{ rules?.target }} with a winning margin of {{ rules?.margin }}. Press Enter in either score field to save the game.</p>
@@ -417,7 +367,7 @@
             @if (editable && (!guided || step === 6)) {
               <button class="primary-action" type="button" [disabled]="busy || !scoreDrafts.length" (click)="saveScores()">Save All Courts ({{ scoreDrafts.length }} {{ scoreDrafts.length === 1 ? 'game' : 'games' }})</button>
             }
-            @if (!guided || step === 5) {
+            @if (!playerView && (!guided || step === 5)) {
               <label>Print courts <select aria-label="Print courts" [(ngModel)]="printCourt">
                 <option [ngValue]="null">All courts</option>
                 @for (court of courts; track court) { <option [ngValue]="court">Court {{ court }}</option> }
@@ -429,13 +379,13 @@
             @if (editable && (!guided || step === 6) && nextUnfinished) { <button type="button" (click)="focusUnfinished()">Next Unfinished Game</button> }
           </div>
         }
-        @if (!current.games.length) { <p>Games appear after the organizer generates them from the saved court roster.</p> }
+        @if (!current.games.length) { <p>Matchups for this league night are not available yet.</p> }
         @for (court of courts; track court) {
           @if (games(court).length && (!home || !ownSlot || ownSlot?.court === court) && (!viewCourt || viewCourt === court)) {
             <section class="ladder-panel">
               <div class="week-heading"><h3>Court {{ court }}</h3>
                 <div class="hero-actions">
-                  <span class="muted">{{ scoredOnCourt(court) }} / {{ games(court).length }} scored</span>
+                  @if (!playerView) { <span class="muted">{{ scoredOnCourt(court) }} / {{ games(court).length }} scored</span> }
                   @if (editable && (!guided || step === 6)) {
                     <button class="no-print" type="button" [attr.aria-label]="'Save Court '+court+' Scores'"
                       (click)="saveScores(court)" [disabled]="busy || !pendingCourtScores(court)">Save Court Scores ({{ pendingCourtScores(court) }})</button>
@@ -455,7 +405,7 @@
                             [id]="'ladder-first-'+court+'-'+game.number" [attr.aria-label]="'Court '+court+' game '+game.number+' team A score'"
                             [(ngModel)]="scores[scoreKey(game)].first" [disabled]="busy">
                         }
-                        <strong [class.print-only]="editing">{{ game.firstScore ?? '—' }}</strong>
+                        @if (!playerView) { <strong [class.print-only]="editing">{{ game.firstScore ?? '—' }}</strong> }
                       </div>
                       <span class="versus">vs</span>
                       <div class="matchup-team team-b">
@@ -465,10 +415,10 @@
                             [attr.aria-label]="'Court '+court+' game '+game.number+' team B score'"
                             [(ngModel)]="scores[scoreKey(game)].second" [disabled]="busy">
                         }
-                        <strong [class.print-only]="editing">{{ game.secondScore ?? '—' }}</strong>
+                        @if (!playerView) { <strong [class.print-only]="editing">{{ game.secondScore ?? '—' }}</strong> }
                       </div>
                       <div class="matchup-action">
-                        <small [class.no-print]="editing" aria-live="polite">{{ editing ? scoreStatus(game) : current.week.finalizedUtc ? 'Finalized' : game.firstScore == null ? 'Unentered' : 'Saved' }}</small>
+                        @if (!playerView) { <small [class.no-print]="editing" aria-live="polite">{{ editing ? scoreStatus(game) : current.week.finalizedUtc ? 'Finalized' : game.firstScore == null ? 'Unentered' : 'Saved' }}</small> }
                         @if (editing) {
                           <button class="no-print" type="submit" [attr.aria-label]="'Save court '+court+' game '+game.number"
                             [disabled]="busy || !validScore(game) || !scoreModified(game)">Save Score</button>
@@ -517,9 +467,9 @@
                   @let slot = assignedSlot(row.playerId);
                   <tr [class.move-up]="movementLabel(court.number,slot?.nextCourt) === 'Up'" [class.move-down]="movementLabel(court.number,slot?.nextCourt) === 'Down'">
                     <th scope="row"><a [routerLink]="['/player-stats-tabs',row.playerId]" [queryParams]="{leagueId}">{{ name(row.playerId) }}</a>
-                      <a class="history-link no-print" [attr.aria-label]="'Movement history for '+name(row.playerId)" [routerLink]="['/ladder',leagueId]" [queryParams]="{view:'Movement History',playerId:row.playerId}"
+                      <a class="history-link no-print" [attr.aria-label]="'Movement history for '+name(row.playerId)" [routerLink]="['/ladder',leagueId,'play','history']" [queryParams]="{playerId:row.playerId}"
                         (click)="guided ? null : showPlayerHistory(row.playerId,$event)">History</a></th>
-                    <td>{{ row.usedSubstitute ? 'Sub '+name(row.playingPlayerId) : 'Played' }}</td>
+                    <td>{{ substituteLabel(assignedSlot(row.playerId)) || 'Played' }}</td>
                     @for (game of games(court.number); track game.number) { <td>{{ gamePoint(row,game) ?? '—' }}</td> }
                     <td>{{ row.deduction }}</td><td><strong>{{ row.adjustedPoints }}</strong></td><td><strong>{{ seasonTotal(row.playerId) }}</strong></td>
                     @if (!current.week.finalizedUtc) { <td><strong>{{ pendingSeasonTotal(row) }}</strong></td> }
@@ -534,7 +484,7 @@
                 <details [class.move-up]="move === 'Up'" [class.move-down]="move === 'Down'">
                   <summary>
                     <strong>{{ name(row.playerId) }}</strong>
-                    <span>{{ row.usedSubstitute ? 'Sub '+name(row.playingPlayerId) : 'Played' }} · {{ move }}</span>
+                    <span>{{ substituteLabel(assignedSlot(row.playerId)) || 'Played' }} · {{ move }}</span>
                     <span>Night Total <strong>{{ row.adjustedPoints }}</strong></span>
                     <span>Current Season Total <strong>{{ seasonTotal(row.playerId) }}</strong></span>
                   </summary>
@@ -623,6 +573,26 @@
   </div>
 </ng-template>
 
+<ng-template #attendanceWorkspace let-current>
+  @if (!guided) { <h2>Attendance and Substitutes</h2> }
+  <p>Review each registered position and its substitutes. Sign-in is optional for game generation.</p>
+  <p>{{ attendance.size }} signed in · {{ current.slots.length }} / {{ requiredPlayers }} positions saved.
+    @if (attendanceReady) { <strong>Attendance reviewed</strong> }
+  </p>
+  @if (canRecordAttendanceToday && attendanceAvailability?.locked) {
+    <button type="button" (click)="openWeekAttendance()" [disabled]="busy">Unlock Sign In</button>
+  }
+  @if (!assignmentsSaved) { <p>Save court assignments before confirming attendance.</p> }
+  <ng-container *ngTemplateOutlet="courtWorkspace; context: {$implicit:current}"></ng-container>
+  @if (!guided && canEditCourts && assignmentsSaved) {
+    <div class="toolbar no-print">
+      @if (assignmentsDirty) { <button type="button" (click)="saveAssignments()" [disabled]="busy">Save Substitute Changes</button> }
+      <button class="primary-action" type="button" (click)="saveAssignments(true)" [disabled]="busy">Confirm Attendance and Continue</button>
+      @if (attendanceReady) { <button type="button" (click)="generate()" [disabled]="busy">Generate Games</button> }
+    </div>
+  }
+</ng-template>
+
 <ng-template #seasonCalendar>
   <section class="ladder-panel" aria-label="Season Schedule">
     <div class="week-heading"><h2>Season Schedule</h2>
@@ -633,7 +603,10 @@
         <table><thead><tr><th scope="col">Week</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Courts</th></tr></thead>
           <tbody>@for (entry of calendar!.entries; track entry.date) {
             <tr><th scope="row">
-              @if (entry.weekId) { <button type="button" (click)="openPublishedWeek(entry.weekId)">{{ entry.weekNumber }}</button> }
+              @if (entry.weekId && playerView) {
+                <a [routerLink]="['/ladder',leagueId,'play',entry.status === 'Finalized' ? 'results' : 'games']" [queryParams]="{week:entry.weekId}">{{ entry.weekNumber }}</a>
+              }
+              @else if (entry.weekId) { <button type="button" (click)="openPublishedWeek(entry.weekId)">{{ entry.weekNumber }}</button> }
               @else { {{ entry.weekNumber ?? '—' }} }
             </th><td>{{ entry.date + 'T12:00:00Z' | date:'mediumDate':'UTC' }}</td>
               <td>{{ entry.status }} @if (entry.unmatched && canManage) { <small> · No matching calendar entry</small> }</td>
@@ -745,23 +718,13 @@
               }
             }
             @case (2) {
-              <p>{{ current.rules.requireAttendance ? 'Each playing position must have a signed-in registered player or a substitute before games can be generated.' : 'Attendance is recorded for reference. Sign-in is optional for game generation.' }}</p>
-              <p>{{ attendance.size }} signed in · {{ current.slots.length }} / {{ requiredPlayers }} court positions saved.</p>
-              @if (canRecordAttendanceToday && attendanceAvailability?.locked) {
-                <div class="toolbar"><p>{{ attendanceAvailability?.reason }}</p>
-                  <button type="button" (click)="openWeekAttendance()" [disabled]="busy">Unlock Sign In</button></div>
-              }
-              @if (editable && !canRecordAttendanceToday) {
-                <p class="muted">Sign-ins can be recorded on the week’s date. Saved attendance and substitute assignments are shown here.</p>
-              }
-              @if (!current.slots.length) { <p>Save court assignments to attach attendance and substitutes to individual positions.</p> }
-              <ng-container *ngTemplateOutlet="courtWorkspace; context: {$implicit:current}"></ng-container>
-            }
-            @case (3) {
               @if (!assignmentsSaved && roster.length < requiredPlayers) {
                 <ng-container *ngTemplateOutlet="registerWorkspace"></ng-container>
               }
               <ng-container *ngTemplateOutlet="courtWorkspace; context: {$implicit:current}"></ng-container>
+            }
+            @case (3) {
+              <ng-container *ngTemplateOutlet="attendanceWorkspace; context: {$implicit:current}"></ng-container>
             }
             @case (4) {
               <div class="courts">
@@ -854,4 +817,113 @@
       </ul>
     }
   </section>
+</ng-template>
+
+<ng-template #standingWorkspace>
+        <h2>{{ home || playerView ? 'Current Ladder Standings' : 'Ladder Standings' }}</h2>
+        @if (currentRoster; as roster) {
+          <p><strong>Current assignments · Week {{ roster.week.weekNumber }}</strong> · {{ roster.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }} ·
+            {{ roster.rules.courts }} courts · {{ roster.slots.length }} assigned</p>
+          @if (latestFinalized; as latest) {
+            <p class="muted">Latest finalized week {{ latest.weekNumber }} · {{ latest.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }}</p>
+          }
+          @if (roster.week.finalizedUtc) {
+            <p class="muted">Finalized movement takes effect here when the next roster is published.</p>
+          }
+        }
+        <div class="toolbar no-print">
+          <label>Find player <input type="search" [(ngModel)]="search"></label>
+          <label>View <select aria-label="Standings view" [(ngModel)]="standingView">
+            <option value="current">Current Ladder Position</option><option value="rosters">Current Court Rosters</option><option value="season">Season Statistics</option>
+          </select></label>
+          @if (standingView === 'season') {
+            <label>Sort by <select aria-label="Sort by" [(ngModel)]="sort">
+              <option value="total">Season total</option><option value="lastScore">Latest night score</option><option value="weeksPlayed">Weeks played</option>
+              <option value="promotions">Promotions</option><option value="relegations">Relegations</option>
+            </select></label>
+          }
+          @if (standingView === 'rosters' && currentRoster) { <button type="button" (click)="print()">Print Current Courts</button> }
+        </div>
+        @if (standingView === 'season') {
+          <p>Season statistics are based on finalized results. Sorting leaves court assignments in place.</p>
+          @if (!standings.length) { <p>Season statistics appear after the first week is finalized.</p> }
+          @else {
+            <div class="table-scroll court-table" role="region" tabindex="0" aria-label="Season statistics"><table>
+              <thead><tr><th scope="col">Player</th><th scope="col">Current Court</th><th scope="col">Season Total</th><th scope="col">Latest Night</th><th scope="col">Weeks</th><th scope="col">Up</th><th scope="col">Down</th><th scope="col">Sub %</th></tr></thead>
+              <tbody>@for (row of filteredStandings; track row.playerId) {
+                <tr><th scope="row"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:row.playerId}"></ng-container></th>
+                  <td>{{ currentCourt(row) || '—' }}</td><td>{{ row.total }}</td><td>{{ row.lastScore }}</td>
+                  <td>{{ row.weeksPlayed }}</td><td>{{ row.promotions }}</td><td>{{ row.relegations }}</td><td>{{ (row.substitutePercent | number:'1.0-1') ?? '—' }}</td></tr>
+              }</tbody>
+            </table></div>
+          }
+        } @else if (currentRoster) {
+          <div [class.current-roster-grid]="standingView === 'rosters'">
+            @for (court of currentCourts; track court) {
+              <section class="court-table" [id]="'ladder-court-'+court" [attr.aria-label]="'Current court '+court">
+                <h3>Ladder Court {{ court }}</h3>
+                @if (standingView === 'rosters') {
+                  <ol class="current-roster">@for (slot of currentSlots(court,true); track slot.playerId) {
+                    <li [class.filtered-roster-slot]="!matchesPlayer(slot)"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:slot.playerId}"></ng-container>@if (substituteLabel(slot); as sub) { <small> ({{ sub }})</small> }</li>
+                  }
+                  @if (!currentSlots(court).length) { <li class="no-print">No matching players.</li> }</ol>
+                } @else {
+                  <div class="table-scroll" role="region" tabindex="0" [attr.aria-label]="'Standings for court '+court"><table class="current-standing-table">
+                    <thead><tr><th scope="col">Player</th><th scope="col">Roster Slot</th><th scope="col">Latest Night</th><th scope="col">Season Total</th><th scope="col">Weeks</th><th scope="col">Last Movement</th><th scope="col">Up</th><th scope="col">Down</th><th scope="col">Sub %</th></tr></thead>
+                    <tbody>@for (slot of currentSlots(court); track slot.playerId) {
+                      @let row = standing(slot.playerId);
+                      @let move = currentMove(slot);
+                      <tr [class.move-up]="move === 'Up' && currentRoster.week.weekNumber === (latestFinalized?.weekNumber ?? 0)+1"
+                        [class.move-down]="move === 'Down' && currentRoster.week.weekNumber === (latestFinalized?.weekNumber ?? 0)+1">
+                        <th scope="row"><ng-container *ngTemplateOutlet="playerHistoryLink; context: {$implicit:slot.playerId}"></ng-container></th>
+                        <td data-label="Roster Slot">{{ slot.seat }}</td><td data-label="Latest Night">{{ row?.lastScore ?? '—' }}</td><td data-label="Season Total"><strong>{{ row?.total ?? '—' }}</strong></td>
+                        <td data-label="Weeks">{{ row?.weeksPlayed ?? 0 }}</td><td data-label="Last Movement">{{ move }}</td><td data-label="Up">{{ row?.promotions ?? 0 }}</td><td data-label="Down">{{ row?.relegations ?? 0 }}</td>
+                        <td data-label="Sub %">{{ (row?.substitutePercent | number:'1.0-1') ?? '—' }}</td>
+                      </tr>
+                    } @empty { <tr><td colspan="9">No matching players.</td></tr> }</tbody>
+                  </table></div>
+                }
+              </section>
+            }
+          </div>
+        } @else { <p>Current standings appear once the first court assignments are saved.</p> }
+</ng-template>
+<ng-template #historyWorkspace>
+        <h2>Movement History</h2>
+        <div class="toolbar no-print">
+        <label>Find player <input type="search" [(ngModel)]="historySearch"></label>
+        <label>Player <select [(ngModel)]="historyPlayer"><option [ngValue]="0">Choose a player</option>
+          @for (row of historyOptions; track row.id) { <option [ngValue]="row.id">{{ row.name }}</option> }
+        </select></label>
+        </div>
+        @if (standing(historyPlayer); as selected) {
+          <p><strong>{{ selected.name }}</strong> · Current court {{ currentCourt(selected) || '—' }} · Started on Court {{ selected.history[0]?.court }} ·
+            {{ selected.weeksPlayed }} weeks played · {{ selected.promotions }} up · {{ selected.relegations }} down · {{ selected.total }} season points</p>
+          <div class="table-scroll" tabindex="0" aria-label="Court progression by week">
+            <ol class="court-progression" [style.--court-count]="historyCourtCount(selected)">
+              @for (row of selected.history; track row.weekNumber) {
+                <li>
+                  <strong>Week {{ row.weekNumber }}</strong>
+                  <span class="progression-marker" [style.grid-row]="row.court + 1"
+                    [class.move-up]="row.nextCourt < row.court" [class.move-down]="row.nextCourt > row.court">
+                    Court {{ row.court }} <small>{{ movementLabel(row.court,row.nextCourt) }}</small>
+                  </span>
+                </li>
+              }
+              @if (pendingHistoryPlacement(selected); as placement) {
+                <li><strong>Week {{ placement.week }}</strong>
+                  <span class="progression-marker" [style.grid-row]="placement.court + 1">Court {{ placement.court }} <small>Assigned</small></span>
+                </li>
+              }
+            </ol>
+          </div>
+          <div class="table-scroll" tabindex="0" aria-label="Player movement history"><table>
+            <thead><tr><th scope="col">Week</th><th scope="col">Date</th><th scope="col">Court</th><th scope="col">Movement</th><th scope="col">Next Court</th><th scope="col">Night Score</th><th scope="col">Participation</th><th scope="col">Reason</th></tr></thead>
+            <tbody>@for (row of selected.history; track row.weekNumber) {
+              <tr><th>{{ row.weekNumber }}</th><td>{{ row.gameDate }}</td><td>{{ row.court }}</td>
+                <td>{{ movementLabel(row.court,row.nextCourt) }}</td><td>{{ row.nextCourt }}</td>
+                <td>{{ row.adjustedPoints }}</td><td>{{ row.usedSubstitute ? 'Substitute played' : 'Played' }}</td><td>{{ row.movementReason }}</td></tr>
+            }</tbody>
+          </table></div>
+        } @else if (historyPlayer) { <p>This player has no finalized weekly results yet.</p> }
 </ng-template>

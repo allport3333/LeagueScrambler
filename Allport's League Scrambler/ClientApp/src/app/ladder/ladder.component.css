@@ -77,3 +77,21 @@ td, th { padding: .4rem; border-bottom: 1px solid var(--hub-border, #d0d9e2); te
     .table-scroll { overflow: visible; }
 }
 @page ladder { size: landscape; margin: 12mm; }
+
+.substitute-controls { display:grid; gap:.25rem; min-width:0; }
+.substitute-controls input[type=text] { width:100%; }
+.substitute-controls label { display:flex; align-items:center; gap:.3rem; }
+
+.player-next { margin-block: .75rem; }
+.player-court-summary p, .latest-movement p { margin: .35rem 0; }
+.latest-movement ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap: .35rem .7rem; margin: .5rem 0; padding: 0; list-style: none; }
+.latest-movement li { display:flex; flex-wrap:wrap; gap:.25rem .6rem; padding:.25rem .45rem; }
+.player-facing [id^="ladder-court-"] { scroll-margin-top: 5rem; }
+@media screen and (max-width: 700px) {
+  .player-facing .current-standing-table { min-width: 0; }
+  .player-facing .current-standing-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .player-facing .current-standing-table tbody tr { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .player-facing .current-standing-table tbody th { grid-column:1 / -1; }
+  .player-facing .current-standing-table tbody td { text-align:left; white-space:normal; }
+  .player-facing .current-standing-table tbody td::before { display:block; content:attr(data-label); font-size:.72rem; }
+}

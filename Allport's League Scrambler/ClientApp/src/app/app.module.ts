@@ -31,6 +31,7 @@ import { AccountRecoveryComponent } from './account-recovery.component';
 import { ScramblerComponent } from './scrambler/scrambler.component';
 import { leagueFormatGuard } from './league-format.guard';
 import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
+import { ladderManagementGuard } from './ladder/ladder-management.guard';
 import { LadderComponent } from './ladder/ladder.component';
 import { LadderSetupComponent } from './ladder/ladder-setup.component';
 import { LeagueManagementGuard, ScramblerWorkspaceComponent, WorkspaceRouteComponent, LeagueManagementDeniedComponent, requireSignedInTournament } from './scrambler/scrambler-workspace.component';
@@ -198,9 +199,14 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
-            { path: 'ladder/:leagueId', component: LadderComponent,
+            { path: 'ladder/:leagueId/play', component: LadderComponent, data: {playerView: 'Ladder Standings'} },
+            { path: 'ladder/:leagueId/play/results', component: LadderComponent, data: {playerView: 'Results'}, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
+            { path: 'ladder/:leagueId/play/games', component: LadderComponent, data: {playerView: 'Weekly Games'}, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
+            { path: 'ladder/:leagueId/play/schedule', component: LadderComponent, data: {playerView: 'Season Schedule'} },
+            { path: 'ladder/:leagueId/play/history', component: LadderComponent, data: {playerView: 'Movement History'} },
+            { path: 'ladder/:leagueId', component: LadderComponent, canActivate: [ladderManagementGuard],
                 canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
-            { path: 'ladder/:leagueId/wizard', component: LadderComponent, data: {guided: true},
+            { path: 'ladder/:leagueId/wizard', component: LadderComponent, data: {guided: true}, canActivate: [ladderManagementGuard],
                 canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
             { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'player-scores', component: PlayerScoresComponent },

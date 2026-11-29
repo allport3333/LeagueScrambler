@@ -17,7 +17,7 @@ import { WizardStep, WizardStepsComponent } from '../wizard-steps.component';
 import { injectConfirmation } from '../confirmation-dialog';
 import { protectPendingWork } from '../pwa/pending-work.service';
 
-type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule';
+type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule' | 'Attendance and Substitutes';
 
 @Component({
     selector: 'app-ladder',
@@ -34,6 +34,7 @@ export class LadderComponent implements OnInit {
     @ViewChild('facilityEditor') facilityEditor?: EventFacilityComponent;
     @ViewChild(LadderSetupComponent) seasonRules?: LadderSetupComponent;
     guided = false;
+    playerView = false;
     initialSetup = false;
     step = 1;
     stepSaving = false;
@@ -41,9 +42,9 @@ export class LadderComponent implements OnInit {
     creatingPlayer = false;
     private readonly confirm = injectConfirmation();
     private readonly setupTitles = ['League Details','Ladder Season Rules','Register Players','Choose First Date','Initial Court Placement','Review Setup'];
-    private readonly weekTitles = ['Select or Prepare Week','Attendance and Substitutes','Court Assignments','Generate Games',
+    private readonly weekTitles = ['Select or Prepare Week','Review Court Assignments','Attendance and Substitutes','Generate Games',
         'Review and Print Matchups','Enter Scores','Review Weekly Results','Preview Movement','Finalize Week','Publish Next Week'];
-    readonly views: View[] = ['Courts','Weekly Games','Results','Ladder Standings','Movement History','Season Schedule'];
+    readonly views: View[] = ['Courts','Attendance and Substitutes','Weekly Games','Results','Ladder Standings','Movement History','Season Schedule'];
     view: View = 'Courts';
     weeks: LadderWeek[] = [];
     details?: LadderDetails;
@@ -56,7 +57,6 @@ export class LadderComponent implements OnInit {
     selectedWeek = 0;
     standings: LadderStanding[] = [];
     roster: LadderPlayer[] = [];
-    substitutes: LadderPlayer[] = [];
     assignments: LadderSlot[] = [];
     attendance = new Set<number>();
     attendanceAvailability?: LeagueAttendanceAvailability;
@@ -72,7 +72,6 @@ export class LadderComponent implements OnInit {
     date = '';
     private suggestedDate = '';
     search = '';
-    substituteSearch = '';
     historyPlayer = 0;
     ownPlayer = 0;
     profileChecked = false;
@@ -100,7 +99,8 @@ export class LadderComponent implements OnInit {
         this.leagueId ||= Number(this.route.snapshot.paramMap.get('leagueId'));
         this.guided = !this.home && !!this.route.snapshot.data['guided'];
         if (!this.home) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
-        const requested = this.route.snapshot.queryParamMap.get('view');
+        this.playerView = !!this.route.snapshot.data['playerView'];
+        const requested = this.home ? null : this.route.snapshot.data['playerView'] ?? this.route.snapshot.queryParamMap.get('view');
         if (this.views.includes(requested as View)) this.view = requested as View;
         this.historyPlayer = Number(this.route.snapshot.queryParamMap.get('playerId')) || 0;
         this.login.getUsersPlayer().subscribe({next: player => {
@@ -114,9 +114,14 @@ export class LadderComponent implements OnInit {
             this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
             if (this.weeks.length) {
                 const requested = Number(this.route.snapshot.queryParamMap.get('week'));
-                await this.readWeek((this.weeks.find(w => w.id === requested) ?? this.weeks.find(w => w.weekNumber === requested) ?? this.weeks[0]).id);
+                const available = this.playerView && this.view === 'Results' ? this.weeks.filter(w => !!w.finalizedUtc) : this.weeks;
+                const selected = available.find(w => w.id === requested) ?? available.find(w => w.weekNumber === requested) ??
+                    (this.playerView && this.view === 'Weekly Games'
+                        ? available.find(w => w.id === this.nextCalendarNight?.weekId) ?? available.find(w => !w.finalizedUtc)
+                        : available[0]);
+                if (selected) await this.readWeek(selected.id);
             }
-            else if (!this.home) {
+            else if (!this.home && !this.playerView) {
                 try {
                     const setup = await firstValueFrom(this.api.setup(this.leagueId));
                     this.canManage = true;
@@ -145,7 +150,7 @@ export class LadderComponent implements OnInit {
         if (this.selectedWeek !== id) this.resultsCourt = null;
         this.selectedWeek = id;
         this.details = details;
-        this.canManage = details.canManage && !this.home;
+        this.canManage = details.canManage && !this.home && !this.playerView;
         this.assignments = details.slots.length ? details.slots.map(row => ({...row})) :
             Array.from({length:details.rules.courts*6},(_,index) => ({
                 court: Math.floor(index/6)+1, seat: index%6+1, playerId:0, playingPlayerId:0, deduction:0
@@ -154,6 +159,8 @@ export class LadderComponent implements OnInit {
         this.editingCourts = !details.slots.length;
         this.targetCourt = 1;
         this.viewCourt = this.defaultCourt(this.view);
+        const requestedCourt = Number(this.route.snapshot.queryParamMap.get('court'));
+        if (this.playerView && this.view === 'Weekly Games' && this.courts.includes(requestedCourt)) this.viewCourt = requestedCourt;
         this.failedScores.clear();
         this.targetSeat = null;
         this.editingSlot = undefined;
@@ -169,14 +176,16 @@ export class LadderComponent implements OnInit {
         const roster = await firstValueFrom(this.api.roster(this.leagueId,this.details?.week.gameDate));
         this.roster = roster.players;
         this.attendance = new Set(roster.attended);
-        if (this.guided && this.editable) this.attendanceAvailability =
+        if (this.editable) this.attendanceAvailability =
             await firstValueFrom(this.players.getLeagueAttendanceAvailability(this.leagueId));
     }
 
     get assignmentsSaved(): boolean { return !!this.details && this.details.slots.length === this.requiredPlayers; }
     get attendanceReady(): boolean {
-        return this.assignmentsSaved && (!this.rules?.requireAttendance ||
-            !!this.details?.slots.every(slot => slot.playerId !== slot.playingPlayerId || this.attendance.has(slot.playerId)));
+        return this.gamesSaved || this.assignmentsSaved && !!this.details?.week.attendanceReviewedUtc && !this.assignmentsDirty;
+    }
+    get reviewingAttendance(): boolean {
+        return this.guided ? !this.initialSetup && this.step === 3 : this.view === 'Attendance and Substitutes';
     }
     get canRecordAttendanceToday(): boolean {
         return this.editable && !!this.attendanceAvailability &&
@@ -206,7 +215,7 @@ export class LadderComponent implements OnInit {
             (!!this.date && this.date !== this.suggestedDate) ||
             !!this.newPlayer.firstName.trim() || !!this.newPlayer.lastName.trim();
     }
-    get showPlacementTools(): boolean { return !this.guided || this.initialSetup || this.step === 3; }
+    get showPlacementTools(): boolean { return !this.reviewingAttendance && (!this.guided || this.initialSetup || this.step === 2); }
     get wizardEntryLabel(): string {
         if (!this.details) return this.rulesConfigured ? 'Continue Ladder Setup' : 'Start Ladder Wizard';
         return this.details.week.finalizedUtc ? 'Review Finalized Week' : 'Resume Week '+this.details.week.weekNumber;
@@ -219,11 +228,11 @@ export class LadderComponent implements OnInit {
             const available = [true,true,this.rulesConfigured,this.rulesConfigured && registered,!!this.details && registered,this.assignmentsSaved];
             return this.setupTitles.map((title,index) => ({title,complete:complete[index],available:available[index]}));
         }
-        const complete = [!!this.details,(finalized || !!this.rules?.requireAttendance && this.attendanceReady),this.assignmentsSaved,this.gamesSaved,false,
+        const complete = [!!this.details,this.assignmentsSaved,this.attendanceReady,this.gamesSaved,false,
             this.scoresComplete,this.scoresComplete,finalized,finalized,!!this.nextWeek];
-        const available = [true,!!this.details,!!this.details,this.gamesSaved || this.attendanceReady,this.gamesSaved,
+        const available = [true,!!this.details,this.assignmentsSaved,this.attendanceReady,this.gamesSaved,
             this.gamesSaved,this.gamesSaved,this.scoresComplete,finalized || !!this.movement,finalized];
-        return this.weekTitles.map((title,index) => ({title,complete:complete[index],available:available[index],optional:index === 4 || index === 1 && !this.rules?.requireAttendance}));
+        return this.weekTitles.map((title,index) => ({title,complete:complete[index],available:available[index],optional:index === 4}));
     }
     get wizardHint(): string {
         if (this.initialSetup) {
@@ -232,9 +241,9 @@ export class LadderComponent implements OnInit {
             if (this.step === 4 && !this.details) return this.prepareReason;
             if (this.step === 5 && this.placed < this.requiredPlayers) return 'Fill all '+this.requiredPlayers+' court positions.';
         } else {
-            if (this.step === 3 && this.placed < this.requiredPlayers) return 'Fill all '+this.requiredPlayers+' court positions.';
+            if (this.step === 2 && this.placed < this.requiredPlayers) return 'Fill all '+this.requiredPlayers+' court positions.';
             if (this.step === 3 && this.assignmentsSaved && !this.attendanceReady && !this.gamesSaved)
-                return 'Confirm sign-ins or assign substitutes before generating games.';
+                return 'Review all courts and confirm attendance before generating games.';
             if (this.step === 6 && !this.scoresComplete) return 'Save scores as you go. Complete all games to review weekly results.';
             if (this.step === 7 && !this.scoresComplete) return 'Finish score entry before reviewing movement.';
             if (this.step === 8 && !this.movement && !this.details?.week.finalizedUtc) return 'Calculate and review the movement preview.';
@@ -251,7 +260,8 @@ export class LadderComponent implements OnInit {
                 case 6: return 'Begin Week 1';
             }
         }
-        if (!this.initialSetup && ([2,3].includes(this.step) && this.assignmentsDirty || this.step === 6 && this.scoreDrafts.length)) return 'Save & Continue';
+        if (!this.initialSetup && this.step === 3 && !this.gamesSaved) return 'Confirm Attendance and Continue';
+        if (!this.initialSetup && (this.step === 2 && this.assignmentsDirty || this.step === 6 && this.scoreDrafts.length)) return 'Save & Continue';
         return 'Continue';
     }
     get canContinue(): boolean {
@@ -264,8 +274,8 @@ export class LadderComponent implements OnInit {
             if (this.step === 5) return this.placed === this.requiredPlayers;
         } else {
             if (this.step >= 9) return false;
-            if (this.step === 2) return !this.assignmentsDirty || this.placed === this.requiredPlayers;
-            if (this.step === 3) return this.placed === this.requiredPlayers;
+            if (this.step === 2) return this.placed === this.requiredPlayers;
+            if (this.step === 3) return this.assignmentsSaved;
             if (this.step === 6) return this.scoresComplete || this.scoreDrafts.length > 0;
         }
         return !!this.wizardSteps[this.step]?.available;
@@ -294,15 +304,15 @@ export class LadderComponent implements OnInit {
         const recommended = this.initialSetup ?
             !this.rulesConfigured ? 1 : this.roster.length < this.requiredPlayers ? 3 : !this.details ? 4 : !this.assignmentsSaved ? 5 : 6 :
             this.details?.week.finalizedUtc ? 10 : this.scoresComplete ? 8 : this.gamesSaved ? 6 :
-                this.assignmentsSaved ? this.attendanceReady ? 4 : 2 : 3;
+                this.assignmentsSaved ? this.attendanceReady ? 4 : 3 : 2;
         const remembered = this.readCursor((this.initialSetup ? 'setup:' : 'step:')+this.selectedWeek);
         const candidate = explicit || (this.initialSetup ? remembered : 0);
         this.enterStep(this.wizardSteps[candidate-1]?.available ? candidate : recommended);
     }
     private enterStep(step: number): void {
         this.step = step;
-        this.editingCourts = (!this.initialSetup && step === 2) ||
-            (!this.assignmentsSaved && (this.initialSetup ? step === 5 : step === 3));
+        this.editingCourts = (!this.initialSetup && step === 3) ||
+            (!this.assignmentsSaved && (this.initialSetup ? step === 5 : step === 2));
         this.viewCourt = this.initialSetup ? null : step === 5 ? 1 : step === 7 ? this.resultsCourt : step === 6 ? this.nextUnfinished?.court ?? 1 : null;
         this.rememberStep();
         if (this.loaded) requestAnimationFrame(() => document.getElementById('ladder-step-heading')?.focus());
@@ -350,11 +360,11 @@ export class LadderComponent implements OnInit {
                 }
                 if (this.step === 6) {
                     this.initialSetup = false;
-                    this.enterStep(2);
+                    this.enterStep(3);
                     return;
                 }
             }
-            if ((this.initialSetup ? this.step === 5 : [2,3].includes(this.step)) && this.assignmentsDirty) {
+            if ((this.initialSetup ? this.step === 5 : this.step === 2) && this.assignmentsDirty) {
                 if (!await this.saveAssignments()) return;
             }
             if (this.initialSetup && this.step === 3 && (this.newPlayer.firstName || this.newPlayer.lastName) &&
@@ -363,7 +373,8 @@ export class LadderComponent implements OnInit {
             if (!this.initialSetup && this.step === 6 && this.scoreDrafts.length) {
                 if (!await this.saveScores() || !this.scoresComplete) return;
             }
-            const next = !this.initialSetup && this.step === 3 && !this.attendanceReady && !this.gamesSaved ? 2 : this.step+1;
+            if (!this.initialSetup && this.step === 3 && !this.gamesSaved && !await this.saveAssignments(true)) return;
+            const next = this.step+1;
             this.discardForStep(next);
             this.enterStep(next);
         } finally { this.stepSaving = false; }
@@ -397,7 +408,7 @@ export class LadderComponent implements OnInit {
             return this.scored < current.games.length ? 'Scores in progress' : 'Ready for movement review';
         }
         if (this.canManage && this.roster.length < this.requiredPlayers && !current.slots.length) return 'Awaiting player registration';
-        return current.slots.length === this.requiredPlayers ? 'Ready to generate games' : 'Court assignments incomplete';
+        return current.slots.length === this.requiredPlayers ? this.attendanceReady ? 'Ready to generate games' : 'Attendance review required' : 'Court assignments incomplete';
     }
     get prepareReason(): string {
         if (!this.rulesConfigured) return 'Save your Ladder Season Rules before preparing Week 1.';
@@ -420,14 +431,14 @@ export class LadderComponent implements OnInit {
     }
     get nextAction(): {label:string; view:View} {
         if (this.details?.week.finalizedUtc) return {label:this.nextWeek ? 'Review Finalized Results' : 'Publish Next Week',view:'Results'};
-        if (!this.details?.games.length) return {label:this.details?.slots.length ? 'Generate Weekly Games' : 'Assign Players to Courts',view:'Courts'};
+        if (!this.details?.games.length) return {label:this.assignmentsSaved ? this.attendanceReady ? 'Generate Weekly Games' : 'Review Attendance and Substitutes' : 'Assign Players to Courts',view:this.assignmentsSaved && !this.attendanceReady ? 'Attendance and Substitutes' : 'Courts'};
         return this.scored === this.details.games.length ? {label:'Review Results and Movement',view:'Results'} :
             {label:this.scored ? 'Resume Scoring' : 'Enter Scores',view:'Weekly Games'};
     }
     get leagueName(): string { return this.leagues.leaguesAvailable.find(league => league.id === this.leagueId)?.leagueName ?? ''; }
     get scored(): number { return this.details?.games.filter(g => g.firstScore != null && g.secondScore != null).length ?? 0; }
     get editable(): boolean { return this.canManage && !!this.details && !this.details.week.finalizedUtc; }
-    get canEditCourts(): boolean { return this.editable && !this.scored; }
+    get canEditCourts(): boolean { return this.editable && !this.gamesSaved; }
     get availableSeat(): LadderSlot | undefined {
         const slots = this.slots(this.targetCourt);
         return this.targetSeat == null ? slots.find(slot => !slot.playerId) :
@@ -457,6 +468,20 @@ export class LadderComponent implements OnInit {
     }
     get currentCourts(): number[] {
         return Array.from({length:this.currentRoster?.rules.courts ?? 0}, (_,index) => index+1);
+    }
+    get finalizedWeeks(): LadderWeek[] { return this.weeks.filter(week => !!week.finalizedUtc); }
+    latestMovementCount(move: string): number { return this.latestMovement.filter(row => row.move === move).length; }
+    courtPlayerNames(court: number): string {
+        return this.currentSlots(court,true).map(slot => this.name(slot.playerId)).join(', ');
+    }
+    scrollToCourt(court: number): void {
+        document.getElementById('ladder-court-'+court)?.scrollIntoView({block:'start'});
+    }
+    get myCourt(): LadderSlot | undefined { return this.currentRoster?.slots.find(slot => slot.playerId === this.ownPlayer); }
+    get latestMovement() {
+        const week = this.latestFinalized?.weekNumber;
+        return this.standings.flatMap(player => player.history.filter(entry => entry.weekNumber === week)
+            .map(entry => ({...entry, name:player.name, move:this.movementLabel(entry.court,entry.nextCourt)})));
     }
     get latestFinalized(): LadderWeek | undefined { return this.weeks.find(week => !!week.finalizedUtc); }
     currentSlots(court: number, includeFiltered = false): LadderSlot[] {
@@ -529,16 +554,30 @@ export class LadderComponent implements OnInit {
     name(id: number): string {
         if (!id) return 'Open position';
         const player = this.details?.players.find(p => p.id === id) ?? this.roster.find(p => p.id === id) ??
-            this.substitutes.find(p => p.id === id) ?? this.publishedWeek?.players.find(p => p.id === id) ?? this.currentRoster?.players.find(p => p.id === id);
+            this.publishedWeek?.players.find(p => p.id === id) ?? this.currentRoster?.players.find(p => p.id === id);
         return player ? player.firstName+' '+player.lastName : this.standings.find(s => s.playerId === id)?.name ?? 'Player '+id;
     }
-    names(ids: number[]): string {
-        return ids.map(id => this.name(this.details?.slots.find(s => s.playerId === id)?.playingPlayerId ?? id)).join(', ');
+    substituteLabel(slot?: LadderSlot): string {
+        if (!slot) return '';
+        if (slot.subPlaying) return slot.substituteName ? 'Sub: '+slot.substituteName : 'Sub';
+        return slot.playingPlayerId !== slot.playerId ? 'Sub: '+this.name(slot.playingPlayerId) : '';
     }
-    participants(slot: LadderSlot): LadderPlayer[] {
-        const unique = new Map([...this.roster,...(this.details?.players ?? []),...this.substitutes].map(p => [p.id,p]));
-        const playing = new Set(this.assignments.filter(row => row !== slot).map(row => row.playingPlayerId));
-        return [...unique.values()].filter(p => p.id !== slot.playerId && !playing.has(p.id));
+    setSubstituteName(slot: LadderSlot, name: string): void {
+        slot.subPlaying = true;
+        slot.substituteName = name;
+    }
+    names(ids: number[]): string {
+        return ids.map(id => {
+            const sub = this.substituteLabel(this.assignedSlot(id));
+            return this.name(id) + (sub ? ' ('+sub+')' : '');
+        }).join(', ');
+    }
+    setSubstitute(slot: LadderSlot, checked: boolean): void {
+        slot.subPlaying = checked;
+        if (!checked) {
+            slot.playingPlayerId = slot.playerId;
+            slot.substituteName = null;
+        }
     }
     canPlace(id: number): boolean {
         const target = this.availableSeat;
@@ -581,12 +620,6 @@ export class LadderComponent implements OnInit {
         void this.selectWeek(id);
     }
     async refreshAttendance(): Promise<void> { await this.run(() => this.readRoster(),'Attendance refreshed.'); }
-    async findSubstitutes(): Promise<void> {
-        const query = this.substituteSearch.trim();
-        if (query.length < 2) return;
-        await this.run(async () => { this.substitutes = await firstValueFrom(this.api.substitutes(query)); },
-            'Substitute search updated.');
-    }
     selectPlacement(court: number, seat: number | null = null): void {
         this.targetCourt = court;
         this.targetSeat = seat;
@@ -601,7 +634,7 @@ export class LadderComponent implements OnInit {
         if (!this.canEditCourts || !target || !this.canPlace(id)) return;
         const source = this.assignments.find(slot => slot.playerId === id);
         const placement = (slot: LadderSlot) => ({
-            playerId:slot.playerId,playingPlayerId:slot.playingPlayerId,deduction:slot.deduction,deductionReason:slot.deductionReason
+            playerId:slot.playerId,playingPlayerId:slot.playingPlayerId,subPlaying:slot.subPlaying,substituteName:slot.substituteName,deduction:slot.deduction,deductionReason:slot.deductionReason
         });
         if (source) {
             const previous = placement(target);
@@ -624,6 +657,8 @@ export class LadderComponent implements OnInit {
     }
     private setPlayer(slot: LadderSlot,id: number): void {
         slot.playerId = slot.playingPlayerId = id;
+        slot.subPlaying = false;
+        slot.substituteName = null;
         slot.deduction = 0;
         slot.deductionReason = null;
     }
@@ -666,16 +701,15 @@ export class LadderComponent implements OnInit {
             this.date = this.suggestedDate = '';
         },'Week 1 prepared.');
     }
-    async saveAssignments(): Promise<boolean> {
-        if (!this.canEditCourts || this.placed !== this.requiredPlayers || !this.assignmentsDirty) return false;
-        if (this.details?.games.length && !window.confirm('Changing court assignments removes this week’s unscored games. Continue?')) return false;
+    async saveAssignments(confirmAttendance = false): Promise<boolean> {
+        if (!this.canEditCourts || this.placed !== this.requiredPlayers || !confirmAttendance && !this.assignmentsDirty) return false;
         await this.change(this.api.put(this.leagueId,this.weekPath+'/assignments',{
-            version:this.details?.week.version, slots:this.assignments.map(s => ({...s,reason:s.deductionReason}))
-        }),'Court assignments saved.');
+            version:this.details?.week.version, confirmAttendance, slots:this.assignments.map(s => ({...s,reason:s.deductionReason}))
+        }),confirmAttendance ? 'Attendance review confirmed.' : 'Court assignments saved.');
         return !this.error && this.assignmentsSaved && !this.assignmentsDirty;
     }
     async generate(): Promise<void> {
-        if (this.assignmentsDirty) return;
+        if (!this.attendanceReady || this.gamesSaved) return;
         await this.change(this.api.post(this.leagueId,this.weekPath+'/games',{version:this.details?.week.version}),'Weekly games generated.');
         if (!this.error && !this.guided) this.openView('Weekly Games');
     }
@@ -851,7 +885,7 @@ export class LadderComponent implements OnInit {
     }
     async openPublishedWeek(id: number): Promise<void> {
         await this.selectWeek(id);
-        if (!this.guided && this.selectedWeek === id) this.openView('Courts');
+        if (!this.guided && !this.playerView && this.selectedWeek === id) this.openView('Courts');
     }
     async reloadAfterCorrection(): Promise<void> {
         await this.run(async () => {

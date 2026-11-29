@@ -24,8 +24,8 @@ namespace Allport_s_League_Scrambler.Controllers
             bool? CreditSubstitutePoints = null);
         public sealed record FirstWeek(DateOnly Date, Rules Rules);
         public sealed record VersionInput(Guid Version);
-        public sealed record SlotInput(int PlayerId, int PlayingPlayerId, int Court, int Seat, int Deduction = 0, string Reason = null);
-        public sealed record Assignments(Guid Version, SlotInput[] Slots);
+        public sealed record SlotInput(int PlayerId, int PlayingPlayerId, int Court, int Seat, int Deduction = 0, string Reason = null, bool SubPlaying = false, string SubstituteName = null);
+        public sealed record Assignments(Guid Version, SlotInput[] Slots, bool ConfirmAttendance = false);
         public sealed record ResultInput(Guid Version, int? First, int? Second);
         public sealed record GameScoreInput(int Court, int Game, int? First, int? Second);
         public sealed record ScoreBatchInput(Guid Version, GameScoreInput[] Scores);
@@ -121,15 +121,23 @@ namespace Allport_s_League_Scrambler.Controllers
             var slots = await Slots(db, weekId);
             var games = await Games(db, weekId);
             var rules = ReadRules(week);
-            var results = games.Length == rules.Courts * 10 && games.All(g => g.FirstScore.HasValue && g.SecondScore.HasValue)
+            var canManage = LeagueAccess.CanManage(User, db, leagueId);
+            var results = (canManage || week.FinalizedUtc.HasValue) && games.Length == rules.Courts * 10 && games.All(g => g.FirstScore.HasValue && g.SecondScore.HasValue)
                 ? Results(slots, games, rules) : null;
             var ids = slots.SelectMany(slot => new[] {slot.PlayerId, slot.PlayingPlayerId}).Distinct().ToArray();
             var players = await db.Players.Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.FirstName, p.LastName }).ToArrayAsync();
-            var canManage = LeagueAccess.CanManage(User, db, leagueId);
             var nextScheduledDate = canManage && week.FinalizedUtc != null ? await LadderCalendar.Next(db, leagueId, week.GameDate) : null;
-            return Ok(new { week, rules, slots, players, results, nextScheduledDate,
+            return Ok(new {
+                week = new { week.Id, week.WeekNumber, week.GameDate, week.FinalizedUtc,
+                    Version = canManage ? (Guid?)week.Version : null,
+                    AttendanceReviewedUtc = canManage ? week.AttendanceReviewedUtc : null },
+                rules, players, results, nextScheduledDate,
+                slots = slots.Select(slot => new { slot.PlayerId, slot.PlayingPlayerId, slot.Court, slot.Seat,
+                    slot.SubPlaying, slot.SubstituteName, slot.Deduction, slot.NextCourt,
+                    DeductionReason = canManage ? slot.DeductionReason : null }),
                 games = games.Select(g => new { g.Court, g.Number, teams = JsonSerializer.Deserialize<LadderCompetition.Game>(g.TeamIds),
-                    g.FirstScore, g.SecondScore }),
+                    FirstScore = canManage || week.FinalizedUtc.HasValue ? g.FirstScore : null,
+                    SecondScore = canManage || week.FinalizedUtc.HasValue ? g.SecondScore : null }),
                 canManage });
         }
 
@@ -233,31 +241,36 @@ namespace Allport_s_League_Scrambler.Controllers
         [HttpPut("{weekId:int}/assignments")]
         [SameOrigin]
         public Task<IActionResult> Assign(int leagueId, int weekId, Assignments input) =>
-            Change(leagueId, weekId, input.Version, async (db, week, _) =>
+            Change(leagueId, weekId, input.Version, async (db, week, actor) =>
             {
                 var rules = ReadRules(week);
                 var slots = input.Slots ?? [];
-                if (await db.LadderGames.AnyAsync(game => game.WeekId == weekId && game.FirstScore != null))
-                    return Invalid("Assignments cannot change once a game has a saved score.");
+                if (await db.LadderGames.AnyAsync(game => game.WeekId == weekId))
+                    return Conflict(new { message = "Assignments and substitutes are protected after games are generated." });
                 if (slots.Length != rules.Courts * 6 || slots.Any(s => s.Court < 1 || s.Court > rules.Courts ||
                     s.Seat is < 1 or > 6 || s.PlayerId <= 0 || s.PlayingPlayerId <= 0 ||
                     s.Deduction < 0 || (s.Deduction > 0 && (!rules.AllowDeductions || string.IsNullOrWhiteSpace(s.Reason))) ||
-                    s.Reason?.Length > 500) || slots.Select(s => s.PlayerId).Distinct().Count() != slots.Length ||
+                    s.Reason?.Length > 500 || s.SubstituteName?.Trim().Length > 100) || slots.Select(s => s.PlayerId).Distinct().Count() != slots.Length ||
                     slots.Select(s => s.PlayingPlayerId).Distinct().Count() != slots.Length ||
                     slots.Select(s => (s.Court, s.Seat)).Distinct().Count() != slots.Length)
                     return Invalid("Assign six unique registered players and playing participants to each court. Deductions require a reason.");
                 var registered = slots.Select(s => s.PlayerId).ToArray();
-                var playing = slots.Select(s => s.PlayingPlayerId).ToArray();
+                var existing = await db.LadderWeekSlots.AsNoTracking().Where(slot => slot.WeekId == weekId)
+                    .ToDictionaryAsync(slot => slot.PlayerId);
                 if (await db.PlayersLeagues.Where(p => p.LeagueID == leagueId && registered.Contains(p.PlayerID))
-                    .Select(p => p.PlayerID).Distinct().CountAsync() != registered.Length ||
-                    await db.Players.CountAsync(p => playing.Contains(p.Id)) != playing.Length)
-                    return Invalid("Check that the registered players belong to the league and substitutes have existing player profiles.");
+                    .Select(p => p.PlayerID).Distinct().CountAsync() != registered.Length)
+                    return Invalid("All court positions must belong to registered players.");
+                if (slots.Any(slot => slot.PlayingPlayerId != slot.PlayerId &&
+                    (!existing.TryGetValue(slot.PlayerId, out var saved) || saved.PlayingPlayerId != slot.PlayingPlayerId)))
+                    return Invalid("Use the substitute checkbox for new substitutions.");
+                week.AttendanceReviewedUtc = input.ConfirmAttendance ? DateTimeOffset.UtcNow : null;
+                week.AttendanceReviewedBy = input.ConfirmAttendance ? actor : null;
 
-                await db.LadderGames.Where(g => g.WeekId == weekId).ExecuteDeleteAsync();
                 await db.LadderWeekSlots.Where(s => s.WeekId == weekId).ExecuteDeleteAsync();
                 db.LadderWeekSlots.AddRange(slots.Select(s => new LadderWeekSlot {
                     WeekId = weekId, PlayerId = s.PlayerId, PlayingPlayerId = s.PlayingPlayerId, Court = s.Court,
-                    Seat = s.Seat, Deduction = s.Deduction, DeductionReason = s.Reason?.Trim()
+                    Seat = s.Seat, Deduction = s.Deduction, DeductionReason = s.Reason?.Trim(),
+                    SubPlaying = s.SubPlaying, SubstituteName = s.SubPlaying && !string.IsNullOrWhiteSpace(s.SubstituteName) ? s.SubstituteName.Trim() : null
                 }));
                 return null;
             });
@@ -272,15 +285,8 @@ namespace Allport_s_League_Scrambler.Controllers
                 var rules = ReadRules(week);
                 var slots = await Slots(db, weekId);
                 if (slots.Length != rules.Courts * 6) return Invalid("Finish court assignments before generating games.");
-                if (rules.RequireAttendance)
-                {
-                    var start = week.GameDate.ToDateTime(TimeOnly.MinValue);
-                    var end = start.AddDays(1);
-                    var registered = slots.Where(s => s.PlayingPlayerId == s.PlayerId).Select(s => s.PlayerId).ToArray();
-                    var count = await db.PlayerSignIn.Where(p => registered.Contains(p.PlayerId) &&
-                        p.LeagueId == leagueId && p.DateTime >= start && p.DateTime < end).Select(p => p.PlayerId).Distinct().CountAsync();
-                    if (count != registered.Length) return Invalid("Confirm attendance for the assigned game date or assign substitutes.");
-                }
+                if (week.AttendanceReviewedUtc == null)
+                    return Invalid("Confirm attendance and substitutes before generating games.");
                 foreach (var court in slots.GroupBy(slot => slot.Court))
                     db.LadderGames.AddRange(LadderCompetition.Generate(court.Select(slot => slot.PlayerId).ToArray())
                         .Select((game, index) => new LadderGame {
@@ -524,7 +530,7 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 var saved = games.Where(game => game.Court == court.Key).OrderBy(game => game.Number).ToArray();
                 return new LadderCompetition.Court(court.Key, LadderCompetition.ScoreCourt(
-                    court.Select(slot => new LadderCompetition.Slot(slot.PlayerId, slot.PlayingPlayerId, slot.Deduction)).ToArray(),
+                    court.Select(slot => new LadderCompetition.Slot(slot.PlayerId, slot.PlayingPlayerId, slot.Deduction, slot.SubPlaying)).ToArray(),
                     saved.Select(game => new LadderCompetition.Score(game.FirstScore.Value, game.SecondScore.Value)).ToArray(),
                     rules.Target, rules.Margin,
                     saved.Select(game => JsonSerializer.Deserialize<LadderCompetition.Game>(game.TeamIds)).ToArray()));

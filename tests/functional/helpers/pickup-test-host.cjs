@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
+const {spawn, execFileSync} = require('node:child_process');
 const {existsSync} = require('node:fs');
 const https = require('node:https');
 const net = require('node:net');
@@ -94,6 +94,9 @@ async function withPickupTestHost(run, testAssembly = assembly) {
         const initialized = await Promise.race([initializer.done, delay(30000, null, {ref: false})]);
         if (initialized?.code !== 0)
             throw new Error('Disposable Pickup database initialization failed.\n' + (initialized?.error ?? initializer.output));
+
+        execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b',
+            '-i',path.resolve(__dirname,'../../../tools/pickup/011-LadderAttendanceReview.sql')]);
 
         async function startHost() {
             const host = launch(testAssembly);

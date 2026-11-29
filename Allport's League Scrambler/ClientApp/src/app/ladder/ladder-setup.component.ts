@@ -22,7 +22,6 @@ import { LadderApi, LadderRules } from './ladder-api';
             <label>Winning margin <input name="margin" type="number" min="1" max="9" required [(ngModel)]="rules.margin"></label>
             <label>Players moving each way per boundary <input name="exchanges" type="number" min="0" max="3" required [(ngModel)]="rules.exchanges"></label>
             <label class="check"><input name="subs" type="checkbox" [(ngModel)]="rules.restrictSubstitutes"> Keep substituted slots on their court</label>
-            <label class="check"><input name="attendance" type="checkbox" [(ngModel)]="rules.requireAttendance"> Require sign-in or a substitute before generating games</label>
             <label class="check"><input name="deductions" type="checkbox" [(ngModel)]="rules.allowDeductions"> Allow nightly point deductions with a reason</label>
             <label class="check"><input name="credit" type="checkbox" [(ngModel)]="rules.creditSubstitutePoints"> Credit substitute points to season totals</label>
           </fieldset>

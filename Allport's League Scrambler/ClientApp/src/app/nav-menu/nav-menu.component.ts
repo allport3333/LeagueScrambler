@@ -82,12 +82,26 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         return Number.isSafeInteger(leagueId) && leagueId > 0 ? {leagueId} : undefined;
     }
 
+    private managedLadderId = 0;
+    private refreshLadderAccess(): void {
+        this.managedLadderId = 0;
+        const id = this.selectedLeagueId;
+        if (!this.loggedIn || this.selectedEvent?.format !== LeagueFormat.IndividualLadder ||
+            !['Manager','Admin'].includes(this.userRole)) return;
+        const session = this.sessionVersion;
+        this.subscriptions.add(this.loginService.getManagementAccess(id).pipe(catchError(() => of(null)))
+            .subscribe(access => {
+                if (session === this.sessionVersion && id === this.selectedLeagueId && access?.canManage) this.managedLadderId = id;
+            }));
+    }
+
     get primaryDestinations(): NavItem[] {
         const tournament = this.leagues?.find(event => event.id === this.selectedLeagueId && event.eventTypeId === 2);
         const items = this.destinations.filter(item =>
             (supportsFixedTeams(this.selectedEvent?.format) || !['/team-scores', '/league-dashboard'].includes(String(item.route))) &&
             (supportsKingQueen(this.selectedEvent?.format) || !['/scrambler', '/standings'].includes(String(item.route))) &&
             (!tournament || (item.label !== 'Manage' && !['/sign-in', '/team-scores', '/league-dashboard', '/scrambler'].some(route => route === item.route))) &&
+            (item.label !== 'Manage' || this.selectedEvent?.format !== LeagueFormat.IndividualLadder || this.managedLadderId === this.selectedLeagueId) &&
             (!item.signedInOnly || (this.authenticationChecked && this.loggedIn)) &&
             (!item.roles || item.roles.includes(this.userRole)))
             .filter(item => !item.children || item.children.length)
@@ -98,11 +112,10 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             items.push({route: '/facilities', label: 'Find Facilities', icon: 'place'});
         }
         if (this.inPickup) return items.filter(item => item.route === '/' || item.route === '/pickup/find' || item.route === '/facilities');
-        if (this.selectedEvent?.format === LeagueFormat.IndividualLadder && this.loggedIn) {
-            items.splice(1, 0, {label: this.userRole === 'Player' ? 'Ladder League' : 'Ladder Management',
-                icon: 'format_list_numbered', route: ['/ladder', this.selectedLeagueId]});
-            if (this.userRole === 'Admin' || this.userRole === 'Manager')
-                items.splice(1, 0, {label:'Ladder Wizard', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']});
+        if (this.selectedEvent?.format === LeagueFormat.IndividualLadder && this.loggedIn && this.managedLadderId === this.selectedLeagueId) {
+            items.splice(1, 0,
+                {label:'Ladder Wizard', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']},
+                {label:'Ladder Management', icon:'format_list_numbered', route:['/ladder', this.selectedLeagueId]});
         }
         if (tournament && this.loggedIn) {
             const standings = items.findIndex(item => item.route === '/standings');
@@ -125,8 +138,8 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         const children: NavLink[] = [];
         if (this.loggedIn && this.playerId) {
             children.push(this.selectedEvent?.format === LeagueFormat.IndividualLadder ?
-                { label: 'Profile', icon: 'person', route: ['/ladder', this.selectedLeagueId],
-                    queryParams: {view:'Movement History',playerId:this.playerId} } :
+                { label: 'Profile', icon: 'person', route: ['/ladder', this.selectedLeagueId, 'play', 'history'],
+                    queryParams: {playerId:this.playerId} } :
                 { label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId],
                     queryParams: { leagueId: this.selectedLeagueId, tab: this.selectedEvent?.format === LeagueFormat.TeamPlayOnly ? 'team' : 'kq' } });
         }
@@ -372,16 +385,19 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         }));
         this.subscriptions.add(this.leagueService.authorizedLeagues$.subscribe(leagues => {
             this.leagues = leagues ?? [];
+            this.refreshLadderAccess();
         }));
         this.subscriptions.add(this.leagueService.selectedLeague$.subscribe(selected => {
             this.selectedLeagueId = selected.leagueId;
             this.selectedLeagueName = selected.leagueName;
+            this.refreshLadderAccess();
         }));
         this.subscriptions.add(this.authService.authenticationState$.subscribe(state => {
             const version = ++this.sessionVersion;
             this.authenticationChecked = state === false;
             this.loggedIn = state === true;
             this.userRole = '';
+            this.managedLadderId = 0;
             this.playerId = null;
             if (state !== true) {
                 this.selectionVersion++; this.pickupResumeRequest++; this.pickupResumeId = undefined; this.pickupSessionCount = 0;
@@ -410,6 +426,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             const explicit = segments?.[0]?.path === 'tournament' && segments[1]
                 ? Number(segments[1].path) : Number(route.queryParams.leagueId);
             this.leagueService.restoreLeagues(results[2], explicit > 0 ? explicit : undefined);
+            this.refreshLadderAccess();
             this.authenticationChecked = true;
         }, error => {
             if (version === this.sessionVersion && (!refreshing || unauthorized(error))) {

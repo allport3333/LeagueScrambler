@@ -101,6 +101,14 @@ nightlyCourts[1] = new Court(2, restricted);
 tied = PreviewMovement(nightlyCourts, tieBreaks:flatSeason);
 Require(tied.Where(move => move.PlayerId is 7 or 12).All(move => move.To == 2 && move.Reason == "Substitute restriction"),
     "Restricted highest or lowest player changed court.");
+var metadataSubstitute = nightlyCourts[1].Results.Select((result,index) => index == 0
+    ? result with { PlayingPlayerId = result.PlayerId, SubPlaying = true }
+    : result with { PlayingPlayerId = result.PlayerId }).ToArray();
+nightlyCourts[1] = new Court(2, metadataSubstitute);
+Require(PreviewMovement(nightlyCourts, tieBreaks:flatSeason).Single(move => move.PlayerId == 7)
+    is { To: 2, Reason: "Substitute restriction" }, "A checkbox substitute moved when restricted.");
+Require(PreviewMovement(nightlyCourts, restrictSubstitutes:false, tieBreaks:flatSeason).Single(move => move.PlayerId == 7).To == 1,
+    "A checkbox substitute was unable to move when unrestricted.");
 nightlyCourts[1] = new Court(2, restricted.Select((result,index) => index == 1 ? result with { PlayingPlayerId = 120 } : result).ToArray());
 Reject<InvalidOperationException>(() => PreviewMovement(nightlyCourts, tieBreaks:flatSeason));
 

@@ -16,9 +16,9 @@ export interface LadderCalendar {
     entries: {date:string;weekNumber:number | null;weekId:number | null;status:string;courts:number | null;unmatched:boolean}[];
 }
 export interface LadderPlayer { id: number; firstName: string; lastName: string; }
-export interface LadderWeek { id: number; weekNumber: number; gameDate: string; finalizedUtc: string | null; }
+export interface LadderWeek { id: number; weekNumber: number; gameDate: string; finalizedUtc: string | null; attendanceReviewedUtc?: string | null; }
 export interface LadderSlot {
-    playerId: number; playingPlayerId: number; court: number; seat: number; deduction: number;
+    playerId: number; playingPlayerId: number; subPlaying?: boolean; substituteName?: string | null; court: number; seat: number; deduction: number;
     deductionReason?: string | null; nextCourt?: number | null;
 }
 export interface LadderGame {
@@ -58,9 +58,6 @@ export class LadderApi {
     standings(id: number) { return this.http.get<LadderStanding[]>(this.url(id,'/standings')); }
     roster(id: number, date?: string) {
         return this.http.get<{players:LadderPlayer[];attended:number[]}>(this.url(id,'/roster'), {params:date ? {date} : {}});
-    }
-    substitutes(query: string) {
-        return this.http.get<LadderPlayer[]>('/api/ScrambleData/SearchPlayers', {params:{searchTerm:query}});
     }
     post<T = unknown>(id: number, path: string, body: object) { return this.http.post<T>(this.url(id,path),body); }
     put<T = unknown>(id: number, path: string, body: object) { return this.http.put<T>(this.url(id,path),body); }

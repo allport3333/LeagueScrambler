@@ -24,7 +24,7 @@
 }
 @if (player && !loading && !error && !leagueError && selectedLeagueId) {
   @if (ladderLeague) {
-    <a mat-stroked-button [routerLink]="['/ladder',selectedLeagueId]"
+    <a mat-stroked-button [routerLink]="['/ladder',selectedLeagueId,'play','history']"
       [queryParams]="{view:'Movement History',playerId:playerId}">View Ladder Movement History</a>
   } @else {
   <mat-tab-group class="profile-tabs compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true" [selectedIndex]="activeTab" (selectedIndexChange)="selectTab($event)">

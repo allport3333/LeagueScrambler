@@ -10,11 +10,11 @@ namespace Allport_s_League_Scrambler.Services
 
         public sealed record Game(int[] First, int[] Second);
         public sealed record Score(int First, int Second);
-        public sealed record Slot(int RegisteredPlayerId, int PlayingPlayerId, int Deduction = 0);
-        public sealed record Result(int PlayerId, int PlayingPlayerId, int RawPoints, int Deduction, int Wins)
+        public sealed record Slot(int RegisteredPlayerId, int PlayingPlayerId, int Deduction = 0, bool SubPlaying = false);
+        public sealed record Result(int PlayerId, int PlayingPlayerId, int RawPoints, int Deduction, int Wins, bool SubPlaying = false)
         {
             public int AdjustedPoints => RawPoints - Deduction;
-            public bool UsedSubstitute => PlayingPlayerId != PlayerId;
+            public bool UsedSubstitute => SubPlaying || PlayingPlayerId != PlayerId;
         }
         public sealed record Court(int Number, IReadOnlyList<Result> Results);
         public sealed record Move(int PlayerId, int From, int To, string Reason = null);
@@ -76,7 +76,7 @@ namespace Allport_s_League_Scrambler.Services
                     points = checked(points + own);
                     if (own > other) wins++;
                 }
-                return new Result(slot.RegisteredPlayerId, slot.PlayingPlayerId, points, slot.Deduction, wins);
+                return new Result(slot.RegisteredPlayerId, slot.PlayingPlayerId, points, slot.Deduction, wins, slot.SubPlaying);
             }).ToArray();
         }
 
