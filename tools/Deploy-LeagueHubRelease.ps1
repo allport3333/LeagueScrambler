@@ -141,6 +141,19 @@ SELECT name FROM (VALUES
    OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
 "@)
+function Get-ProductionLeagueIds([bool] $PublicOnly) {
+    $condition = if ($PublicOnly) { ' WHERE IsActive = 1' } else { '' }
+    $query = $catalogGuard + ' SELECT ID FROM dbo.LeagueType' + $condition + ' ORDER BY ID;'
+    Invoke-ProductionSql -Query $query | ForEach-Object {
+        $id = "$_".Trim()
+        if ($id -match '^\d+$') { [int]$id }
+    }
+}
+$baselineDatabaseIds = @(Get-ProductionLeagueIds $false)
+$expectedPublicIds = @(Get-ProductionLeagueIds $true)
+if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
+    throw 'The baseline league API does not match the production database.'
+}
 $pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^01[01]-|^00[789]-' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -163,7 +176,9 @@ function Get-LiveManifest {
     if ((Get-FileHash -LiteralPath $file).Hash -ne $expectedBundle) { return $false }
     Confirm-ProductionConnection
     $liveLeagueIds = @(Get-HealthyLeagueIds)
-    if (@($baselineLeagueIds | Where-Object { $_ -notin $liveLeagueIds }).Count) { throw 'An existing league is absent after deployment.' }
+    if (Compare-Object $expectedPublicIds $liveLeagueIds) { throw 'The public league list differs from the active leagues in production SQL.' }
+    if (Compare-Object $baselineDatabaseIds @(Get-ProductionLeagueIds $false)) { throw 'The set of saved leagues changed in production SQL.' }
+    Write-Host "Verified $($liveLeagueIds.Count) active public leagues and $($baselineDatabaseIds.Count) saved leagues."
     $facilities = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/facilities/count') -TimeoutSec 30
     return $facilities.StatusCode -eq 200
 }
