@@ -17,7 +17,11 @@ namespace Allport_s_League_Scrambler.Services
             public bool UsedSubstitute => PlayingPlayerId != PlayerId;
         }
         public sealed record Court(int Number, IReadOnlyList<Result> Results);
-        public sealed record Move(int PlayerId, int From, int To);
+        public sealed record Move(int PlayerId, int From, int To, string Reason = null);
+        public sealed record TieBreak(int SeasonPoints, int? PreviousNight, int Seat);
+
+        public static int SeasonCredit(Result result, bool creditSubstitutePoints) =>
+            result.UsedSubstitute && !creditSubstitutePoints ? 0 : result.AdjustedPoints;
 
         public static Game[] Generate(IReadOnlyList<int> playerIds)
         {
@@ -77,7 +81,8 @@ namespace Allport_s_League_Scrambler.Services
         }
 
         public static Move[] PreviewMovement(IReadOnlyList<Court> courts, int exchanges = 2, bool restrictSubstitutes = true,
-            IReadOnlyList<int> adjustedExchanges = null, IReadOnlyDictionary<int, int> manualRanks = null)
+            IReadOnlyList<int> adjustedExchanges = null, IReadOnlyDictionary<int, int> manualRanks = null,
+            IReadOnlyDictionary<int, TieBreak> tieBreaks = null)
         {
             var ordered = courts.OrderBy(court => court.Number).ToArray();
             if (exchanges is < 0 or > 3 || ordered.Length == 0 ||
@@ -95,30 +100,51 @@ namespace Allport_s_League_Scrambler.Services
             {
                 int up = court.Number > 1 ? counts[court.Number - 2] : 0;
                 int down = court.Number < ordered.Length ? counts[court.Number - 1] : 0;
+                var savedOrder = court.Results.Select((result, seat) => (result.PlayerId, seat)).ToDictionary(entry => entry.PlayerId, entry => entry.seat);
+                TieBreak Ranking(Result result) => tieBreaks?.GetValueOrDefault(result.PlayerId) ??
+                    new TieBreak(0, null, savedOrder[result.PlayerId]);
                 var eligible = court.Results.Where(r => !restrictSubstitutes || !r.UsedSubstitute)
                     .OrderByDescending(r => r.AdjustedPoints)
                     .ThenBy(r => manualRanks?.GetValueOrDefault(r.PlayerId, int.MaxValue) ?? int.MaxValue)
+                    .ThenByDescending(r => Ranking(r).SeasonPoints)
+                    .ThenByDescending(r => Ranking(r).PreviousNight)
+                    .ThenBy(r => Ranking(r).Seat)
                     .ToArray();
                 if (eligible.Length < up + down)
-                    throw new InvalidOperationException($"Court {court.Number} needs {up + down} eligible players, but has {eligible.Length}.");
-                CheckTie(eligible, up, manualRanks, court.Number);
-                if (down > 0) CheckTie(eligible, eligible.Length - down, manualRanks, court.Number);
+                    throw new InvalidOperationException($"Court {court.Number} needs {up + down} eligible players for the configured exchange, but has {eligible.Length}. Players represented by substitutes cannot move under this week's rules.");
+                var promotionTie = BoundaryTie(eligible, up, Ranking, manualRanks);
+                var relegationTie = down > 0 ? BoundaryTie(eligible, eligible.Length - down, Ranking, manualRanks) : null;
 
                 var promote = eligible.Take(up).Select(r => r.PlayerId).ToHashSet();
                 var relegate = eligible.TakeLast(down).Select(r => r.PlayerId).ToHashSet();
-                movement.AddRange(court.Results.Select(r => new Move(r.PlayerId, court.Number,
-                    court.Number + (promote.Contains(r.PlayerId) ? -1 : relegate.Contains(r.PlayerId) ? 1 : 0))));
+                foreach (var result in court.Results.OrderByDescending(r => r.AdjustedPoints).ThenBy(r => Ranking(r).Seat))
+                {
+                    var direction = promote.Contains(result.PlayerId) ? -1 : relegate.Contains(result.PlayerId) ? 1 : 0;
+                    var tie = direction < 0 ? promotionTie : direction > 0 ? relegationTie : null;
+                    var reason = restrictSubstitutes && result.UsedSubstitute ? "Substitute restriction" :
+                        tie?.Points == result.AdjustedPoints ? tie.Reason : null;
+                    movement.Add(new Move(result.PlayerId, court.Number, court.Number + direction, reason));
+                }
             }
             return movement.ToArray();
         }
 
-        private static void CheckTie(Result[] rows, int boundary, IReadOnlyDictionary<int, int> manualRanks, int court)
+        private sealed record TiedBoundary(int Points, string Reason);
+
+        private static TiedBoundary BoundaryTie(Result[] rows, int boundary, Func<Result, TieBreak> ranking,
+            IReadOnlyDictionary<int, int> manualRanks)
         {
-            if (boundary <= 0 || boundary >= rows.Length || rows[boundary - 1].AdjustedPoints != rows[boundary].AdjustedPoints) return;
-            var tied = rows.Where(r => r.AdjustedPoints == rows[boundary].AdjustedPoints).ToArray();
-            if (manualRanks == null || tied.Any(r => !manualRanks.ContainsKey(r.PlayerId)) ||
-                tied.Select(r => manualRanks[r.PlayerId]).Distinct().Count() != tied.Length)
-                throw new InvalidOperationException($"Court {court} has an unresolved tie at a movement boundary.");
+            if (boundary <= 0 || boundary >= rows.Length) return null;
+            var above = rows[boundary - 1];
+            var below = rows[boundary];
+            if (above.AdjustedPoints != below.AdjustedPoints) return null;
+            if (manualRanks?.GetValueOrDefault(above.PlayerId, int.MaxValue) !=
+                manualRanks?.GetValueOrDefault(below.PlayerId, int.MaxValue)) return null;
+            var first = ranking(above);
+            var second = ranking(below);
+            var criterion = first.SeasonPoints != second.SeasonPoints ? "Season Total" :
+                first.PreviousNight != second.PreviousNight ? "Previous finalized Night Total" : "Saved court placement order";
+            return new(above.AdjustedPoints, $"Night Total tied at {above.AdjustedPoints}. {criterion} used as tiebreaker.");
         }
     }
 }

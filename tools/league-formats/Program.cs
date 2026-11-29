@@ -70,13 +70,39 @@ for (int week = 1; week <= 8; week++)
 {
     var courts = assignments.Select((ids, index) => new Court(index + 1, ScoreCourt(ids.Select((id, slot) =>
         new Slot(id, slot == 0 ? 100 + index : id)).ToArray(), scores))).ToArray();
-    Reject<InvalidOperationException>(() => PreviewMovement(courts));
-    var moves = PreviewMovement(courts, manualRanks: Enumerable.Range(1, 24).ToDictionary(id => id));
+    var moves = PreviewMovement(courts);
     Require(moves.Where(m => assignments[m.From - 1].First() == m.PlayerId).All(m => m.To == m.From), "Substituted slot moved.");
     assignments = moves.GroupBy(m => m.To).OrderBy(g => g.Key)
         .Select(g => g.Select(m => m.PlayerId).ToArray()).ToArray();
     Require(assignments.Length == 4 && assignments.All(court => court.Length == 6), "Weekly capacity mismatch.");
 }
+
+// The primary metric wins even if season standings rank these players in reverse.
+var nightlyCourts = Enumerable.Range(1, 4).Select(court => new Court(court,
+    Enumerable.Range(1, 6).Select(seat => new Result((court - 1) * 6 + seat, (court - 1) * 6 + seat,
+        150 - seat * 10, 0, 0)).ToArray())).ToArray();
+var season = Enumerable.Range(1, 24).ToDictionary(id => id, id => new TieBreak(id * 100, null, (id - 1) % 6 + 1));
+Require(PreviewMovement(nightlyCourts, tieBreaks:season).Where(move => move.From == 2).Select(move => move.To)
+    .SequenceEqual([1,1,2,2,3,3]), "Season points overrode Night Total.");
+var flatSeason = season.ToDictionary(entry => entry.Key, entry => entry.Value with { SeasonPoints = 100 });
+Require(PreviewMovement(nightlyCourts, tieBreaks:flatSeason).All(move => move.Reason == null), "Distinct nightly results reported a tie.");
+var nightTie = new[] { 140,130,130,110,110,90 };
+nightlyCourts[1] = new Court(2, nightlyCourts[1].Results.Select((result,index) => result with { RawPoints = nightTie[index] }).ToArray());
+flatSeason[9] = flatSeason[9] with { PreviousNight = 120 };
+flatSeason[8] = flatSeason[8] with { PreviousNight = 100 };
+var tied = PreviewMovement(nightlyCourts, tieBreaks:flatSeason);
+Require(tied.Single(move => move.PlayerId == 9) is { To: 1, Reason: "Night Total tied at 130. Previous finalized Night Total used as tiebreaker." },
+    "Previous finalized night did not break a promotion tie.");
+Require(tied.Single(move => move.PlayerId == 11) is { To: 3, Reason: "Night Total tied at 110. Saved court placement order used as tiebreaker." },
+    "Saved placement order did not resolve a relegation tie.");
+var restricted = nightlyCourts[1].Results.Select((result,index) => index == 0 || index == 5 ?
+    result with { PlayingPlayerId = 100 + index } : result).ToArray();
+nightlyCourts[1] = new Court(2, restricted);
+tied = PreviewMovement(nightlyCourts, tieBreaks:flatSeason);
+Require(tied.Where(move => move.PlayerId is 7 or 12).All(move => move.To == 2 && move.Reason == "Substitute restriction"),
+    "Restricted highest or lowest player changed court.");
+nightlyCourts[1] = new Court(2, restricted.Select((result,index) => index == 1 ? result with { PlayingPlayerId = 120 } : result).ToArray());
+Reject<InvalidOperationException>(() => PreviewMovement(nightlyCourts, tieBreaks:flatSeason));
 
 var par = Enumerable.Repeat(3, 18).ToArray();
 var golf = CasualCompetition.Rank(CasualCompetition.Scoring.DiscGolf, [

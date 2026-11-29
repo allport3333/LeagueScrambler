@@ -422,7 +422,7 @@
                 @for (game of games(court); track game.number) {
                   @let editing = editable && (!guided || step === 6);
                   <li>
-                    <form class="matchup" (ngSubmit)="saveScore(game)">
+                    <form class="matchup" (focusin)="keepScoreVisible($any($event.target))" (ngSubmit)="saveScore(game)">
                       <strong class="game-number">Game {{ game.number }}</strong>
                       <div class="matchup-team team-a">
                         <span><strong>Team A</strong> {{ names(game.teams.first) }}</span>
@@ -458,12 +458,23 @@
             </section>
           }
         }
+        @if (!guided && editable && current.games.length) {
+          <div class="toolbar no-print"><ng-container *ngTemplateOutlet="scoreNextAction"></ng-container></div>
+        }
+</ng-template>
+
+<ng-template #scoreNextAction>
+  @if (nextUnfinished || scoreDrafts.length || scoresComplete) {
+    <button type="button" (click)="focusUnfinished()" [disabled]="busy">
+      {{ nextUnfinished || scoreDrafts.length ? 'Continue to Next Unscored Game' : 'Review Weekly Results' }}
+    </button>
+  }
 </ng-template>
 
 <ng-template #resultWorkspace let-current>
         @if (!guided) { <h2>Weekly Results</h2> }
         @if (current.results) { <p class="results-context">Week {{ current.week.weekNumber }} · {{ current.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }} ·
-          {{ current.week.finalizedUtc ? 'Finalized' : 'Provisional' }}. Season totals include finalized weeks through this date.</p> }
+          {{ current.week.finalizedUtc ? 'Finalized' : 'Provisional' }}. {{ current.week.finalizedUtc ? 'Current Season Total includes finalized results through this week.' : 'Pending Season Total includes eligible points for this week.' }}</p> }
         @if (current.results) { <div class="toolbar no-print"><ng-container *ngTemplateOutlet="courtFilter"></ng-container></div> }
         @if (!current.results) {
           <p>{{ current.games.length - scored }} games still need scores. Nightly totals and movement are available after all scores are saved.</p>
@@ -472,9 +483,11 @@
         @for (court of current.results ?? []; track court.number) {
           @if (!viewCourt || viewCourt === court.number) {
           <section class="court-table"><h3>Ladder Court {{ court.number }}</h3>
-            <div class="table-scroll" role="region" tabindex="0" [attr.aria-label]="'Results for court '+court.number"><table>
+            <div class="table-scroll desktop-results" role="region" tabindex="0" [attr.aria-label]="'Results for court '+court.number"><table>
               <thead><tr><th scope="col">Player</th><th scope="col">Attendance</th>@for (game of games(court.number); track game.number) { <th scope="col">G{{ game.number }}</th> }
-                <th scope="col">Deduction</th><th scope="col">Night Total</th><th scope="col">Season Total</th><th scope="col">Sub %</th><th scope="col">Movement</th></tr></thead>
+                <th scope="col">Deduction</th><th scope="col">Night Total</th><th scope="col" class="season-column">Current Season Total</th>
+                @if (!current.week.finalizedUtc) { <th scope="col" class="season-column">Pending Season Total</th> }
+                <th scope="col">Sub %</th><th scope="col">Movement</th></tr></thead>
               <tbody>
                 @for (row of court.results; track row.playerId) {
                   @let slot = assignedSlot(row.playerId);
@@ -485,11 +498,35 @@
                     <td>{{ row.usedSubstitute ? 'Sub '+name(row.playingPlayerId) : 'Played' }}</td>
                     @for (game of games(court.number); track game.number) { <td>{{ gamePoint(row,game) ?? '—' }}</td> }
                     <td>{{ row.deduction }}</td><td><strong>{{ row.adjustedPoints }}</strong></td><td><strong>{{ seasonTotal(row.playerId) }}</strong></td>
+                    @if (!current.week.finalizedUtc) { <td><strong>{{ pendingSeasonTotal(row) }}</strong></td> }
                     <td>{{ (subPercentAt(row.playerId) | number:'1.0-1') ?? '—' }}</td>
                     <td>{{ movementLabel(court.number,slot?.nextCourt) }}</td></tr>
                 }
               </tbody>
             </table></div>
+            <div class="mobile-results">
+              @for (row of court.results; track row.playerId) {
+                @let move = movementLabel(court.number,assignedSlot(row.playerId)?.nextCourt);
+                <details [class.move-up]="move === 'Up'" [class.move-down]="move === 'Down'">
+                  <summary>
+                    <strong>{{ name(row.playerId) }}</strong>
+                    <span>{{ row.usedSubstitute ? 'Sub '+name(row.playingPlayerId) : 'Played' }} · {{ move }}</span>
+                    <span>Night Total <strong>{{ row.adjustedPoints }}</strong></span>
+                    <span>Current Season Total <strong>{{ seasonTotal(row.playerId) }}</strong></span>
+                  </summary>
+                  <div class="mobile-result-detail">
+                    @if (!current.week.finalizedUtc) { <p>Pending Season Total <strong>{{ pendingSeasonTotal(row) }}</strong></p> }
+                    <dl class="game-breakdown">
+                      @for (game of games(court.number); track game.number) {
+                        <div><dt>G{{ game.number }}</dt><dd>{{ gamePoint(row,game) ?? '—' }}</dd></div>
+                      }
+                    </dl>
+                    <p>@if (row.deduction) { <span>Deduction {{ row.deduction }} · </span> }Sub % {{ (subPercentAt(row.playerId) | number:'1.0-1') ?? '—' }}</p>
+                    <a [routerLink]="['/player-stats-tabs',row.playerId]" [queryParams]="{leagueId}">Player profile</a>
+                  </div>
+                </details>
+              }
+            </div>
           </section>
           }
         }
@@ -505,36 +542,42 @@
 </ng-template>
 
 <ng-template #movementWorkspace let-current>
-          <section class="ladder-panel no-print" aria-label="Ladder movement">
-            <h3>Review Movement</h3>
-            <p>Rank tied players when a tie affects an exchange. Use 1 for the highest preference among those tied. Reduce an exchange if too few eligible players can move. Manual overrides must keep all courts full.</p>
-            <details><summary>Resolve ties or adjust exchanges</summary>
-              <div class="ladder-fields">
-                @for (exchange of exchanges; track $index; let index = $index) {
-                  <label>Exchange Courts {{ index+1 }} and {{ index+2 }}
-                    <input type="number" min="0" [max]="current.rules.exchanges" [(ngModel)]="exchanges[index]" (ngModelChange)="movement = undefined" [disabled]="busy">
-                  </label>
-                }
-                @for (slot of current.slots; track slot.playerId) {
-                  <label>Tie rank · {{ name(slot.playerId) }} <input type="number" min="1" [(ngModel)]="tieRanks[slot.playerId]" (ngModelChange)="movement = undefined" [disabled]="busy"></label>
-                  <label>Next court override · {{ name(slot.playerId) }}
-                    <select [attr.aria-label]="'Next court override · '+name(slot.playerId)" [(ngModel)]="overrides[slot.playerId]" (ngModelChange)="movement = undefined" [disabled]="busy">
-                      <option [ngValue]="null">Use calculated court</option>
-                      @for (court of courts; track court) {
-                        @if (court >= slot.court - 1 && court <= slot.court + 1) { <option [ngValue]="court">Court {{ court }}</option> }
-                      }
-                    </select>
-                  </label>
-                }
-                <label>Reason for adjustment <input maxlength="500" [(ngModel)]="movementReason" (ngModelChange)="movement = undefined" [disabled]="busy"></label>
-              </div>
-            </details>
-            <button type="button" (click)="preview()" [disabled]="busy">Preview Movement</button>
-            @if (movement; as moves) {
-              <ng-container *ngTemplateOutlet="movementCards; context: {$implicit:moves,label:'Proposed Court'}"></ng-container>
-              @if (!guided) { <button type="button" (click)="finalize()" [disabled]="busy">Finalize Week</button> }
-            }
+  <section class="ladder-panel no-print" aria-label="Ladder movement">
+    <h3>Review Movement</h3>
+    <p>Adjusted Night Total determines movement. Season points through this week break exact ties at an exchange boundary.</p>
+    <div class="toolbar">
+      <span>{{ scored }} / {{ current.games.length }} games scored</span>
+      <span>{{ movement ? 'Ready for finalization' : 'Movement not yet previewed' }}</span>
+      @if (movement) { <strong>{{ movementCount(-1) }} Up · {{ movementCount(1) }} Down · {{ movementCount(0) }} Stay</strong> }
+      <button type="button" (click)="preview()" [disabled]="busy || !!scoreDrafts.length">Preview Movement</button>
+    </div>
+    @if (scoreDrafts.length) { <p>Save pending scores before previewing movement.</p> }
+    @if (movement; as moves) {
+      <div class="movement-tables">
+        @for (court of courts; track court) {
+          <section class="court-table">
+            <h3>Court {{ court }}</h3>
+            <div class="table-scroll" role="region" [attr.aria-label]="'Movement for Court '+court" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">Player</th><th scope="col">Night Total</th><th scope="col">Current Court</th><th scope="col">Movement</th><th scope="col">Next Court</th><th scope="col">Reason</th></tr></thead>
+                <tbody>
+                  @for (move of moves; track move.playerId) {
+                    @if (move.from === court) {
+                      <tr [class.move-up]="move.to < court" [class.move-down]="move.to > court">
+                        <th scope="row">{{ name(move.playerId) }}</th><td>{{ movementResult(move.playerId)?.points }}</td>
+                        <td>{{ court }}</td><td>{{ movementLabel(court,move.to) }}</td><td>{{ move.to }}</td><td>{{ move.reason }}</td>
+                      </tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </div>
           </section>
+        }
+      </div>
+      @if (!guided) { <button type="button" class="primary-action" (click)="finalize()" [disabled]="busy">Finalize Week</button> }
+    }
+  </section>
 </ng-template>
 
 <ng-template #movementCards let-moves let-label="label">
@@ -718,7 +761,8 @@
           @if (wizardHint) { <p>{{ wizardHint }}</p> }
           <div>
             @if (step > 1) { <button type="button" (click)="goToStep(step-1)" [disabled]="busy || stepSaving">Back</button> }
-            @if (initialSetup || step < 9) {
+            @if (!initialSetup && step === 6) { <ng-container *ngTemplateOutlet="scoreNextAction"></ng-container> }
+            @if (initialSetup || step < 9 && step !== 6 || step === 6 && scoreDrafts.length) {
               <button type="button" class="primary-action" (click)="advanceWizard()" [disabled]="!canContinue">{{ continueLabel }}</button>
             } @else if (step === 9 && details?.week?.finalizedUtc) {
               <button type="button" class="primary-action" (click)="goToStep(10)" [disabled]="busy">Continue</button>

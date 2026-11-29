@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -29,7 +30,8 @@ namespace Allport_s_League_Scrambler.Controllers
         public sealed record GameScoreInput(int Court, int Game, int? First, int? Second);
         public sealed record ScoreBatchInput(Guid Version, GameScoreInput[] Scores);
         public sealed record MovementInput(Guid Version, int[] Exchanges, System.Collections.Generic.Dictionary<int, int> TieRanks,
-            string Reason, bool Confirmed = false, System.Collections.Generic.Dictionary<int, int> Overrides = null);
+            string Reason, bool Confirmed = false, Dictionary<int, int> Overrides = null, LadderCompetition.Move[] ReviewedMoves = null,
+            Dictionary<int, string> AutomaticReasons = null);
         public sealed record NextWeek(Guid Version, DateOnly Date);
         public sealed record CorrectionInput(Guid Version, int First, int Second, string Reason, bool Confirmed = false);
         internal const string RulesSetting = "ladderRules";
@@ -137,23 +139,19 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!await CanView(db, leagueId)) return NotFound();
             var weeks = await db.LadderWeeks.Where(w => w.LeagueId == leagueId && w.FinalizedUtc != null)
                 .OrderBy(w => w.WeekNumber).ToArrayAsync();
-            var weekIds = weeks.Select(w => w.Id).ToArray();
-            var slots = (await db.LadderWeekSlots.Where(s => weekIds.Contains(s.WeekId)).ToArrayAsync()).ToLookup(s => s.WeekId);
-            var games = (await db.LadderGames.Where(g => weekIds.Contains(g.WeekId)).OrderBy(g => g.Number).ToArrayAsync())
-                .ToLookup(g => g.WeekId);
-            var history = weeks.SelectMany(week => {
-                var rules = ReadRules(week);
+            var saved = await SavedResults(db, weeks);
+            var history = saved.SelectMany(entry => {
+                var (week, rules, slots, courts) = entry;
                 var decision = week.MovementDecision == null ? null : JsonSerializer.Deserialize<MovementInput>(week.MovementDecision);
-                return Results(slots[week.Id].ToArray(), games[week.Id].ToArray(), rules)
-                .SelectMany(court => court.Results.Select(result => new {
+                return courts.SelectMany(court => court.Results.Select(result => new {
                     week.WeekNumber, week.GameDate, Court = court.Number,
-                    NextCourt = slots[week.Id].Single(s => s.PlayerId == result.PlayerId).NextCourt,
+                    NextCourt = slots.Single(s => s.PlayerId == result.PlayerId).NextCourt,
                     result.PlayerId, result.PlayingPlayerId, result.RawPoints, result.Deduction, result.AdjustedPoints,
                     result.UsedSubstitute,
-                    SeasonPoints = result.UsedSubstitute && rules.CreditSubstitutePoints == false ? 0 : result.AdjustedPoints,
+                    SeasonPoints = LadderCompetition.SeasonCredit(result, rules.CreditSubstitutePoints != false),
                     MovementReason = result.UsedSubstitute && rules.RestrictSubstitutes ? "Substitute restriction" :
                         decision?.Overrides?.ContainsKey(result.PlayerId) == true || decision?.TieRanks?.ContainsKey(result.PlayerId) == true ||
-                        decision?.Exchanges?.Any(exchange => exchange != rules.Exchanges) == true ? decision.Reason : "Weekly court results"
+                        decision?.Exchanges?.Any(exchange => exchange != rules.Exchanges) == true ? decision.Reason : decision?.AutomaticReasons?.GetValueOrDefault(result.PlayerId) ?? "Weekly court results"
                 })); }).ToArray();
             var ids = history.Select(row => row.PlayerId).Distinct().ToArray();
             var names = await db.Players.Where(p => ids.Contains(p.Id))
@@ -321,9 +319,12 @@ namespace Allport_s_League_Scrambler.Controllers
             await using var db = new DataContext();
             if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
             if (!await IsLadder(db, leagueId)) return NotFound();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            await Lock(db, leagueId);
             var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.Id == weekId && w.LeagueId == leagueId);
             if (week == null) return NotFound();
             if (week.Version != input.Version) return Stale();
+            if (week.FinalizedUtc != null) return Conflict(new { message = "This week already has finalized movement." });
             var plan = await Movement(db, week, input);
             return plan.Error == null ? Ok(new { plan.Moves, plan.Results }) : Invalid(plan.Error);
         }
@@ -408,12 +409,18 @@ namespace Allport_s_League_Scrambler.Controllers
                 if (!input.Confirmed) return Invalid("Confirm the reviewed movement plan.");
                 var plan = await Movement(db, week, input);
                 if (plan.Error != null) return Invalid(plan.Error);
+                if (input.ReviewedMoves != null && !plan.Moves.OrderBy(move => move.PlayerId)
+                    .SequenceEqual(input.ReviewedMoves.OrderBy(move => move?.PlayerId)))
+                    return Conflict(new { message = "The reviewed movement changed. Preview it again before finalizing." });
                 var next = plan.Moves.ToDictionary(move => move.PlayerId, move => move.To);
                 var slots = await Slots(db, weekId);
                 foreach (var slot in slots) slot.NextCourt = next[slot.PlayerId];
                 week.FinalizedUtc = DateTimeOffset.UtcNow;
                 week.FinalizedBy = user;
-                week.MovementDecision = JsonSerializer.Serialize(input);
+                week.MovementDecision = JsonSerializer.Serialize(input with {
+                    ReviewedMoves = null,
+                    AutomaticReasons = plan.Moves.Where(move => move.Reason != null).ToDictionary(move => move.PlayerId, move => move.Reason)
+                });
                 return null;
             });
 
@@ -485,6 +492,22 @@ namespace Allport_s_League_Scrambler.Controllers
                     saved.Select(game => JsonSerializer.Deserialize<LadderCompetition.Game>(game.TeamIds)).ToArray()));
             }).ToArray();
 
+        private sealed record SavedWeekResults(LadderWeek Week, Rules Rules, LadderWeekSlot[] Slots, LadderCompetition.Court[] Courts);
+
+        private static async Task<SavedWeekResults[]> SavedResults(DataContext db, LadderWeek[] weeks)
+        {
+            if (weeks.Length == 0) return [];
+            var ids = weeks.Select(week => week.Id).ToArray();
+            var slots = (await db.LadderWeekSlots.Where(slot => ids.Contains(slot.WeekId)).ToArrayAsync()).ToLookup(slot => slot.WeekId);
+            var games = (await db.LadderGames.Where(game => ids.Contains(game.WeekId)).ToArrayAsync()).ToLookup(game => game.WeekId);
+            return weeks.Select(week =>
+            {
+                var roster = slots[week.Id].ToArray();
+                var rules = ReadRules(week);
+                return new SavedWeekResults(week, rules, roster, Results(roster, games[week.Id].ToArray(), rules));
+            }).ToArray();
+        }
+
         private sealed record MovementPlan(string Error, LadderCompetition.Move[] Moves = null, LadderCompetition.Court[] Results = null);
         private static async Task<MovementPlan> Movement(DataContext db, LadderWeek week, MovementInput input)
         {
@@ -497,15 +520,30 @@ namespace Allport_s_League_Scrambler.Controllers
                 return new("Record a reason when resolving ties or adjusting movement.");
             try
             {
-                var results = Results(await Slots(db, week.Id), games, rules);
+                var slots = await Slots(db, week.Id);
+                var results = Results(slots, games, rules);
+                var priorWeeks = await db.LadderWeeks.Where(prior => prior.LeagueId == week.LeagueId &&
+                    prior.WeekNumber < week.WeekNumber && prior.FinalizedUtc != null).OrderBy(prior => prior.WeekNumber).ToArrayAsync();
+                var priorResults = await SavedResults(db, priorWeeks);
+                var history = priorResults.SelectMany(prior => prior.Courts.SelectMany(court => court.Results
+                    .Select(result => (Result: result, Credit: LadderCompetition.SeasonCredit(result, prior.Rules.CreditSubstitutePoints != false)))))
+                    .ToLookup(entry => entry.Result.PlayerId);
+                var seats = slots.ToDictionary(slot => slot.PlayerId, slot => slot.Seat);
+                var tieBreaks = results.SelectMany(court => court.Results).ToDictionary(result => result.PlayerId, result =>
+                {
+                    var playerHistory = history[result.PlayerId];
+                    return new LadderCompetition.TieBreak(
+                        playerHistory.Sum(entry => entry.Credit) + LadderCompetition.SeasonCredit(result, rules.CreditSubstitutePoints != false),
+                        playerHistory.Select(entry => (int?)entry.Result.AdjustedPoints).LastOrDefault(), seats[result.PlayerId]);
+                });
                 var moves = LadderCompetition.PreviewMovement(results, rules.Exchanges, rules.RestrictSubstitutes,
-                    input.Exchanges, input.TieRanks);
+                    input.Exchanges, input.TieRanks, tieBreaks);
                 if (input.Overrides != null)
                 {
                     var known = moves.Select(move => move.PlayerId).ToHashSet();
                     if (input.Overrides.Keys.Any(id => !known.Contains(id))) return new("Choose registered players from this week.");
                     moves = moves.Select(move => input.Overrides.TryGetValue(move.PlayerId, out var court) ?
-                        move with { To = court } : move).ToArray();
+                        move with { To = court, Reason = null } : move).ToArray();
                     var restricted = results.SelectMany(court => court.Results).Where(row => row.UsedSubstitute)
                         .Select(row => row.PlayerId).ToHashSet();
                     if (moves.Any(move => move.To < 1 || move.To > rules.Courts || Math.Abs(move.To - move.From) > 1 ||

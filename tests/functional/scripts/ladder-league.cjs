@@ -42,12 +42,20 @@ withPickupTestHost(async (origin, restart) => {
         assert.equal((await visitor.post(root,{data:create})).status(),401);
         let {id,version} = await json(await admin.post(root,{data:create}));
         let savedDraw;
+        // Court 4 fixture follows the reported player order: Crissey, Amanda, Aurel, Allie, Alexis, Ellen.
+        const court4 = ids.slice(18);
+        const rawCourt4 = [150,126,126,126,126,126];
+        const court4Nights = [[109,126,120,110,100,99],[150,109,109,107,97,97]];
         for (let week = 0; week < 8; week++) {
             const url = root+'/'+id;
             const before = await json(await admin.get(url));
-            let slots = week === 0 ? ids.map((player,index)=>({
+            let slots = week < 2 ? ids.map((player,index)=>({
                 playerId:player, playingPlayerId:player, court:Math.floor(index/6)+1, seat:index%6+1
             })) : before.slots;
+            if (week < 2) slots = slots.map(slot => {
+                const index = court4.indexOf(slot.playerId);
+                return index < 0 ? slot : {...slot,deduction:rawCourt4[index]-court4Nights[week][index],reason:'Court 4 regression fixture'};
+            });
             const stay = slots.find(s=>s.court===2);
             slots = slots.map(s=>s.playerId===stay.playerId ? {
                 ...s,playingPlayerId:substitute,deduction:1,reason:'Fixture adjustment'
@@ -70,12 +78,24 @@ withPickupTestHost(async (origin, restart) => {
                 version = (await json(await admin.put(url+'/games/'+game.court+'/'+game.number,
                     {data:{version,first:15,second:11}}))).version;
             }
-            assert.equal((await admin.post(url+'/movement',{data:{version}})).status(),400);
-            const movement = {version,tieRanks:Object.fromEntries(ids.map((player,index)=>[player,index+1])),
-                reason:'Fixture reviewed ties',confirmed:true};
-            const preview = await json(await admin.post(url+'/movement',{data:movement}));
+            const preview = await json(await admin.post(url+'/movement',{data:{version}}));
+            const movement = {version,reviewedMoves:preview.moves,confirmed:true};
             assert.equal(preview.moves.find(move=>move.playerId===stay.playerId).to,2);
             assert.deepEqual([1,2,3,4].map(court=>preview.moves.filter(move=>move.to===court).length),[6,6,6,6]);
+            if (week === 1) {
+                const nightly = preview.results.find(court=>court.number===4).results;
+                assert.deepEqual(court4.map(player=>nightly.find(row=>row.playerId===player).adjustedPoints),court4Nights[1]);
+                const prior = await json(await admin.get(root+'/standings'));
+                assert.deepEqual(court4.slice(0,3).map(player=>prior.find(row=>row.playerId===player).total),[109,126,120]);
+                const moves = court4.map(player=>preview.moves.find(move=>move.playerId===player));
+                assert.deepEqual(moves.map(move=>move.to),[3,3,4,4,4,4]);
+                assert.equal(moves[1].reason,'Night Total tied at 109. Season Total used as tiebreaker.');
+                assert.ok(moves.filter((_,index)=>index!==1).every(move=>move.reason===null));
+                const changed = preview.moves.map(move=>move.playerId===court4[1] ? {...move,to:4} : move);
+                assert.equal((await admin.post(url+'/finalize',{data:{...movement,reviewedMoves:changed}})).status(),409);
+                const invalidOverride = {version,overrides:{[stay.playerId]:1},reason:'Test protected substitute'};
+                assert.equal((await admin.post(url+'/movement',{data:invalidOverride})).status(),400);
+            }
             const finals = await Promise.all([admin.post(url+'/finalize',{data:movement}),admin.post(url+'/finalize',{data:movement})]);
             assert.deepEqual(finals.map(r=>r.status()).sort(),[200,409]);
             version = (await finals.find(r=>r.ok()).json()).version;
@@ -86,6 +106,13 @@ withPickupTestHost(async (origin, restart) => {
                 const next = await json(await admin.get(root+'/'+id));
                 version = next.week.version;
                 assert.ok(next.slots.every(s=>s.playingPlayerId===s.playerId));
+                assert.ok(preview.moves.every(move=>next.slots.find(slot=>slot.playerId===move.playerId).court===move.to));
+                if (week===1) {
+                    const historical = await json(await admin.get(root+'/standings'));
+                    const find = player => historical.find(row=>row.playerId===player);
+                    assert.equal(find(court4[0]).total,259);
+                    assert.equal(find(court4[1]).history[1].movementReason,'Night Total tied at 109. Season Total used as tiebreaker.');
+                }
             }
         }
         const weeks = await json(await admin.get(root));

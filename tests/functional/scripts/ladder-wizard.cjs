@@ -140,8 +140,21 @@ withPickupTestHost(async (origin,restart) => {
                 await page.getByLabel('Show court').selectOption({label:'Court '+court+' · 0 of 10 scored'});
                 for (let game=1; game<=10; game++) {
                     const key = 'Court '+court+' game '+game;
-                    await page.getByLabel(key+' team A score',{exact:true}).fill('15');
-                    await page.getByLabel(key+' team B score',{exact:true}).fill('11');
+                    const teamA = page.getByLabel(key+' team A score',{exact:true});
+                    const teamB = page.getByLabel(key+' team B score',{exact:true});
+                    await teamA.fill('15');
+                    if (week===1 && court===1 && game===9) {
+                        await teamA.press('Tab');
+                        await expect(teamB).toBeFocused();
+                        const footer = await page.locator('.wizard-actions').boundingBox();
+                        const input = await teamB.boundingBox();
+                        assert.ok(input.y>=0 && input.y+input.height<=footer.y);
+                    }
+                    await teamB.fill('11');
+                    if (week===1 && court===1 && game===9) {
+                        await teamB.press('Tab');
+                        await expect(button('Save court 1 game 9')).toBeFocused();
+                    }
                     const viaContinue = (week===1 && court===1 && game===1) || (court===4 && game===10);
                     const save = page.waitForResponse(r=>r.request().method()==='PUT' &&
                         r.url().endsWith(viaContinue ? '/scores' : '/games/'+court+'/'+game));
@@ -166,19 +179,20 @@ withPickupTestHost(async (origin,restart) => {
                         await expect(page.getByLabel('Court 1 game 1 team A score',{exact:true})).toHaveValue('15');
                     }
                 }
+                if (court<4) {
+                    await button('Continue to Next Unscored Game').click();
+                    await expect(page.getByLabel('Court '+(court+1)+' game 1 team A score',{exact:true})).toBeFocused();
+                }
             }
             await stage('Review Weekly Results');
+            await expect(page.getByRole('table')).toHaveCount(1);
+            await page.getByLabel('Show court').selectOption({label:'All courts'});
             await expect(page.getByRole('table')).toHaveCount(4);
             await button('Continue').click();
             await stage('Preview Movement');
             await stageButton('Preview Movement').click();
-            await expect(page.getByRole('alert')).toContainText('unresolved tie');
-            await page.getByText('Resolve ties or adjust exchanges',{exact:true}).click();
-            const ranks = page.getByRole('spinbutton',{name:/Tie rank/});
-            for (let index=0; index<24; index++) await ranks.nth(index).fill(String(index+1));
-            await page.getByLabel('Reason for adjustment').fill('Reviewed tournament-style fixture tiebreak');
-            await stageButton('Preview Movement').click();
-            await expect(page.getByRole('heading',{name:'Proposed Court 4'})).toBeVisible();
+            await expect(page.getByRole('region',{name:'Movement for Court 4'})).toBeVisible();
+            await expect(page.getByRole('spinbutton',{name:/Tie rank/})).toHaveCount(0);
             await expect(stageButton('Finalize Week')).toHaveCount(0);
             await button('Continue').click();
             await stage('Finalize Week');

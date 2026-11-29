@@ -268,6 +268,13 @@ withPickupTestHost(async (origin, restart) => {
             if (week===1) {
                 await page.setViewportSize({width:390,height:850});
                 await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+                await choose('Show court','Court 2');
+                const mobileRow = page.locator('.mobile-results summary').first();
+                await expect(mobileRow).toContainText('Current Season Total');
+                await mobileRow.focus();
+                await mobileRow.press('Enter');
+                await expect(page.locator('.game-breakdown dd:visible')).toHaveCount(10);
+                await expect(page.locator('.mobile-result-detail:visible')).toContainText('Pending Season Total');
                 await page.emulateMedia({media:'print'});
                 await expect(button('Print Results')).toBeHidden();
                 await expect(page.getByRole('table').first()).toBeVisible();
@@ -275,20 +282,9 @@ withPickupTestHost(async (origin, restart) => {
                 await page.setViewportSize({width:1366,height:900});
             }
             await button('Preview Movement').click();
-            await expect(page.getByRole('alert')).toContainText('unresolved tie');
-            await page.getByText('Resolve ties or adjust exchanges',{exact:true}).click();
-            const ranks = page.getByRole('spinbutton',{name:/Tie rank/});
-            for (let index=0; index<24; index++) await ranks.nth(index).fill(String(index+1));
-            await page.getByLabel('Reason for adjustment').fill('Reviewed fixture tiebreak');
-            if (week===1) {
-                const override = page.getByLabel('Next court override · Ladder Player 06 '+token);
-                await override.selectOption({label:'Court 1'});
-                await button('Preview Movement').click();
-                await expect(page.getByRole('alert')).toContainText('respect substitute restrictions');
-                await override.selectOption({label:'Use calculated court'});
-            }
-            await button('Preview Movement').click();
-            await expect(page.getByRole('heading',{name:'Proposed Court 4'})).toBeVisible();
+            await expect(page.getByRole('region',{name:'Movement for Court 4'})).toBeVisible();
+            await expect(page.getByText(/used as tiebreaker/).first()).toBeVisible();
+            await expect(page.getByRole('spinbutton',{name:/Tie rank/})).toHaveCount(0);
             await button('Finalize Week').click();
             await expect(page.getByText('Week finalized.')).toBeVisible();
             if (week===1) await page.screenshot({path:path.join(screenshots,'finalized-week-desktop.png')});

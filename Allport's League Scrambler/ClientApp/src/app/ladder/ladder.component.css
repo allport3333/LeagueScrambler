@@ -1,5 +1,5 @@
 :host { display: block; min-width: 0; color: var(--hub-text, inherit); }
-.ladder-shell { max-width: 84rem; margin: clamp(.65rem, 2vw, 1.75rem) auto; padding-inline: clamp(.5rem, 2vw, 1.2rem); }
+.ladder-shell { width: min(100%, 94vw); max-width: 118rem; margin: clamp(.65rem, 2vw, 1.75rem) auto; padding-inline: clamp(.5rem, 2vw, 1.2rem); }
 .ladder-panel, .ladder-card { border: 1px solid var(--hub-border, #ccd6e0); border-radius: .55rem; padding: 1rem; margin-block: .65rem; background: var(--hub-surface, #f8fafc); }
 .ladder-fields, .courts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; border: 0; padding: 0; }
 .ladder-fields label, .slot label { display: grid; gap: .2rem; min-width: 0; }
@@ -64,6 +64,7 @@ td, th { padding: .4rem; border-bottom: 1px solid var(--hub-border, #d0d9e2); te
 .slot-actions button { padding: .2rem .38rem; font-size: .85rem; min-height: 2rem; }
 .slot-edit { display: grid; gap: .4rem; padding: .5rem; flex-basis: 100%; background: var(--hub-section, #e8eff7); }
 .open-positions { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-top: .45rem; }
+@media (max-width: 850px) { .ladder-shell { width: 100%; } }
 @media (max-width: 720px) { .dashboard-grid { grid-template-columns: minmax(0, 1fr); gap: 0; } }
 @media (min-width: 1550px) { .court-overview { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); } }
 @media print {

@@ -37,7 +37,7 @@ export interface LadderStanding {
     playerId: number; name: string; total: number; weeksPlayed: number; currentCourt: number;
     lastScore: number; promotions: number; relegations: number; substitutePercent: number | null; history: LadderHistory[];
 }
-export interface LadderMove { playerId: number; from: number; to: number; }
+export interface LadderMove { playerId: number; from: number; to: number; reason?: string | null; }
 
 @Injectable({providedIn:'root'})
 export class LadderApi {
