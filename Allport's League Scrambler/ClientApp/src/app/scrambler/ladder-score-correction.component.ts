@@ -22,6 +22,8 @@ interface CorrectionImpact {
         newScoreRank: number;
         publishedNextCourt: number;
     }[];
+    calculatedMovement?: {playerId:number; from:number; to:number}[];
+    movementException?: string;
     subsequentWeeks: Pick<Week, 'weekNumber' | 'gameDate' | 'finalizedUtc'>[];
 }
 
@@ -42,6 +44,7 @@ interface CorrectionImpact {
 })
 export class LadderScoreCorrectionComponent implements OnInit {
     @Input({ required: true }) leagueId!: number;
+    @Input() initialWeekId?: number;
     @Output() corrected = new EventEmitter<void>();
     weeks: Week[] = [];
     selectedWeek: number | null = null;
@@ -63,7 +66,13 @@ export class LadderScoreCorrectionComponent implements OnInit {
     ngOnInit(): void {
         this.begin();
         this.http.get<Week[]>(this.api).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.end()))
-            .subscribe({ next: weeks => this.weeks = weeks.filter(week => week.finalizedUtc), error: err => this.fail(err) });
+            .subscribe({ next: weeks => {
+                this.weeks = weeks.filter(week => week.finalizedUtc && (!this.initialWeekId || week.id === this.initialWeekId));
+                if (this.initialWeekId && this.weeks.some(week => week.id === this.initialWeekId)) {
+                    this.selectedWeek = this.initialWeekId;
+                    this.loadWeek();
+                }
+            }, error: err => this.fail(err) });
     }
 
     loadWeek(): void {
@@ -89,6 +98,10 @@ export class LadderScoreCorrectionComponent implements OnInit {
     playerName(id: number): string {
         const player = this.details?.players.find(row => row.id === id);
         return player ? player.firstName + ' ' + player.lastName : 'Player ' + id;
+    }
+
+    calculatedCourt(review: CorrectionImpact, playerId: number): number | undefined {
+        return review.calculatedMovement?.find(move=>move.playerId===playerId)?.to;
     }
 
     submit(confirmed: boolean): void {

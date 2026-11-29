@@ -17,7 +17,7 @@ namespace Allport_s_League_Scrambler.Controllers
     [ApiController]
     [Authorize]
     [Route("api/leagues/{leagueId:int}/ladder")]
-    public sealed class LadderLeagueController : ControllerBase
+    public sealed partial class LadderLeagueController : ControllerBase
     {
         public sealed record Rules(int Courts, int Target = 15, int Margin = 1, int Exchanges = 2,
             bool RestrictSubstitutes = true, bool RequireAttendance = false, bool AllowDeductions = false,
@@ -31,7 +31,7 @@ namespace Allport_s_League_Scrambler.Controllers
         public sealed record ScoreBatchInput(Guid Version, GameScoreInput[] Scores);
         public sealed record MovementInput(Guid Version, int[] Exchanges, System.Collections.Generic.Dictionary<int, int> TieRanks,
             string Reason, bool Confirmed = false, Dictionary<int, int> Overrides = null, LadderCompetition.Move[] ReviewedMoves = null,
-            Dictionary<int, string> AutomaticReasons = null);
+            Dictionary<int, string> AutomaticReasons = null, Dictionary<int,int> StandingOverrides = null);
         public sealed record NextWeek(Guid Version, DateOnly Date, bool Reassign = false, Rules ReviewedRules = null);
         public sealed record CorrectionInput(Guid Version, int First, int Second, string Reason, bool Confirmed = false);
         internal const string RulesSetting = "ladderRules";
@@ -175,7 +175,8 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!await CanView(db, leagueId)) return NotFound();
             return Ok(await db.LadderWeeks.Where(w => w.LeagueId == leagueId)
                 .OrderByDescending(w => w.WeekNumber)
-                .Select(w => new { w.Id, w.WeekNumber, w.GameDate, w.FinalizedUtc }).ToListAsync());
+                .Select(w => new { w.Id, w.WeekNumber, w.GameDate, w.FinalizedUtc,
+                    Status = w.FinalizedUtc != null ? "Finalized" : db.LadderGames.Any(g => g.WeekId == w.Id) ? "In Progress" : "Prepared" }).ToListAsync());
         }
 
         [HttpGet("{weekId:int}")]
@@ -197,6 +198,7 @@ namespace Allport_s_League_Scrambler.Controllers
             var nextRules = canManage ? WithDefaults(await SetupRules(db, leagueId) ?? rules) : null;
             return Ok(new {
                 nextRules,
+                standingOverrides = week.MovementDecision != null ? JsonSerializer.Deserialize<MovementInput>(week.MovementDecision)?.StandingOverrides : null,
                 week = new { week.Id, week.WeekNumber, week.GameDate, week.FinalizedUtc,
                     Version = canManage ? (Guid?)week.Version : null,
                     AttendanceReviewedUtc = canManage ? week.AttendanceReviewedUtc : null },
@@ -524,6 +526,7 @@ namespace Allport_s_League_Scrambler.Controllers
             row.FirstScore = corrected.First;
             row.SecondScore = corrected.Second;
             var after = Results(slots, games, rules).Single(c => c.Number == court).Results;
+            var recalculated = await Movement(db, week, new MovementInput(week.Version,null,null,null));
             row.FirstScore = original.First;
             row.SecondScore = original.Second;
             var subsequentWeeks = await db.LadderWeeks.Where(w => w.LeagueId == week.LeagueId && w.WeekNumber > week.WeekNumber)
@@ -537,7 +540,8 @@ namespace Allport_s_League_Scrambler.Controllers
                     NewScoreRank = 1 + after.Count(p => p.AdjustedPoints > current.AdjustedPoints),
                     PublishedNextCourt = slot.NextCourt };
             }).ToArray();
-            return (null, new { Original = original, Corrected = corrected, Players = players, SubsequentWeeks = subsequentWeeks }, row);
+            return (null, new { Original = original, Corrected = corrected, Players = players, SubsequentWeeks = subsequentWeeks,
+                CalculatedMovement = recalculated.Moves, MovementException = recalculated.Error }, row);
         }
 
         [HttpPost("{weekId:int}/finalize")]
@@ -558,6 +562,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 week.FinalizedBy = user;
                 week.MovementDecision = JsonSerializer.Serialize(input with {
                     ReviewedMoves = null,
+                    StandingOverrides = null,
                     AutomaticReasons = plan.Moves.Where(move => move.Reason != null).ToDictionary(move => move.PlayerId, move => move.Reason)
                 });
                 return null;
@@ -658,6 +663,25 @@ namespace Allport_s_League_Scrambler.Controllers
             }).ToArray();
         }
 
+        private static async Task<Dictionary<int,LadderCompetition.TieBreak>> WeekTieBreaks(
+            DataContext db, LadderWeek week, LadderWeekSlot[] slots, LadderCompetition.Court[] results, Rules rules)
+        {
+            var priorWeeks = await db.LadderWeeks.Where(prior => prior.LeagueId == week.LeagueId &&
+                prior.WeekNumber < week.WeekNumber && prior.FinalizedUtc != null).OrderBy(prior => prior.WeekNumber).ToArrayAsync();
+            var priorResults = await SavedResults(db, priorWeeks);
+            var history = priorResults.SelectMany(prior => prior.Courts.SelectMany(court => court.Results
+                .Select(result => (Result: result, Credit: LadderCompetition.SeasonCredit(result, prior.Rules.CreditSubstitutePoints != false)))))
+                .ToLookup(entry => entry.Result.PlayerId);
+            var seats = slots.ToDictionary(slot => slot.PlayerId, slot => slot.Seat);
+            return results.SelectMany(court => court.Results).ToDictionary(result => result.PlayerId, result =>
+            {
+                var playerHistory = history[result.PlayerId];
+                return new LadderCompetition.TieBreak(
+                    playerHistory.Sum(entry => entry.Credit) + LadderCompetition.SeasonCredit(result, rules.CreditSubstitutePoints != false),
+                    playerHistory.Select(entry => (int?)entry.Result.AdjustedPoints).LastOrDefault(), seats[result.PlayerId]);
+            });
+        }
+
         private sealed record MovementPlan(string Error, LadderCompetition.Move[] Moves = null, LadderCompetition.Court[] Results = null);
         private static async Task<MovementPlan> Movement(DataContext db, LadderWeek week, MovementInput input)
         {
@@ -672,20 +696,7 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 var slots = await Slots(db, week.Id);
                 var results = Results(slots, games, rules);
-                var priorWeeks = await db.LadderWeeks.Where(prior => prior.LeagueId == week.LeagueId &&
-                    prior.WeekNumber < week.WeekNumber && prior.FinalizedUtc != null).OrderBy(prior => prior.WeekNumber).ToArrayAsync();
-                var priorResults = await SavedResults(db, priorWeeks);
-                var history = priorResults.SelectMany(prior => prior.Courts.SelectMany(court => court.Results
-                    .Select(result => (Result: result, Credit: LadderCompetition.SeasonCredit(result, prior.Rules.CreditSubstitutePoints != false)))))
-                    .ToLookup(entry => entry.Result.PlayerId);
-                var seats = slots.ToDictionary(slot => slot.PlayerId, slot => slot.Seat);
-                var tieBreaks = results.SelectMany(court => court.Results).ToDictionary(result => result.PlayerId, result =>
-                {
-                    var playerHistory = history[result.PlayerId];
-                    return new LadderCompetition.TieBreak(
-                        playerHistory.Sum(entry => entry.Credit) + LadderCompetition.SeasonCredit(result, rules.CreditSubstitutePoints != false),
-                        playerHistory.Select(entry => (int?)entry.Result.AdjustedPoints).LastOrDefault(), seats[result.PlayerId]);
-                });
+                var tieBreaks = await WeekTieBreaks(db, week, slots, results, rules);
                 var moves = LadderCompetition.PreviewMovement(results, rules.Exchanges, rules.RestrictSubstitutes,
                     input.Exchanges, input.TieRanks, tieBreaks);
                 if (input.Overrides != null)

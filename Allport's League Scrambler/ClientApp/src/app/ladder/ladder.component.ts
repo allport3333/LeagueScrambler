@@ -16,12 +16,14 @@ import { WizardStep, WizardStepsComponent } from '../wizard-steps.component';
 import { injectConfirmation } from '../confirmation-dialog';
 import { protectPendingWork } from '../pwa/pending-work.service';
 
-type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule' | 'Attendance and Substitutes';
+import { LadderWeekReviewComponent } from './ladder-week-review.component';
+
+type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Movement History' | 'Season Schedule' | 'Attendance and Substitutes' | 'Correction History' | 'Weekly Standings';
 
 @Component({
     selector: 'app-ladder',
     imports: [FormsModule, DatePipe, DecimalPipe, NgTemplateOutlet, RouterLink, LadderScoreCorrectionComponent,
-        EventFacilityComponent, WizardStepsComponent],
+        EventFacilityComponent, WizardStepsComponent, LadderWeekReviewComponent],
     changeDetection: ChangeDetectionStrategy.Eager,
     templateUrl: './ladder.component.html',
     styleUrls: ['./ladder.component.css','./ladder-wizard.css','./ladder-results.css']
@@ -29,6 +31,8 @@ type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Moveme
 export class LadderComponent implements OnInit {
     @Input() leagueId = 0;
     @Input() home = false;
+    @Input() embeddedManagement = false;
+    @ViewChild(LadderWeekReviewComponent) weekReview?: LadderWeekReviewComponent;
     @Output() claimPlayer = new EventEmitter<void>();
     @ViewChild('facilityEditor') facilityEditor?: EventFacilityComponent;
     guided = false;
@@ -96,7 +100,7 @@ export class LadderComponent implements OnInit {
     ngOnInit(): void {
         this.leagueId ||= Number(this.route.snapshot.paramMap.get('leagueId'));
         this.guided = !this.home && !!this.route.snapshot.data['guided'];
-        if (!this.home) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
+        if (!this.home && !this.embeddedManagement) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
         this.playerView = !!this.route.snapshot.data['playerView'];
         const requested = this.home ? null : this.route.snapshot.data['playerView'] ?? this.route.snapshot.queryParamMap.get('view');
         if (this.views.includes(requested as View)) this.view = requested as View;
@@ -111,7 +115,7 @@ export class LadderComponent implements OnInit {
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
             this.calendar = await firstValueFrom(this.api.calendar(this.leagueId));
             if (this.weeks.length) {
-                const requested = Number(this.route.snapshot.queryParamMap.get('week'));
+                const requested = Number(this.route.snapshot.queryParamMap.get('week')) || (this.embeddedManagement ? this.readCursor('review-week') : 0);
                 const available = this.playerView && this.view === 'Results' ? this.weeks.filter(w => !!w.finalizedUtc) : this.weeks;
                 const selected = available.find(w => w.id === requested) ?? available.find(w => w.weekNumber === requested) ??
                     (this.playerView && this.view === 'Weekly Games'
@@ -145,8 +149,9 @@ export class LadderComponent implements OnInit {
             this.currentRoster = roster;
             break;
         }
-        if (this.selectedWeek !== id) { this.resultsCourt = null; this.resultGamePage = 0; }
+        if (this.selectedWeek !== id) { this.resultsCourt = null; this.resultGamePage = 0; this.showCorrections = false; }
         this.selectedWeek = id;
+        if (this.embeddedManagement) { try { sessionStorage.setItem(this.cursorKey('review-week'),String(id)); } catch {} }
         this.details = details;
         this.canManage = details.canManage && !this.home && !this.playerView;
         this.assignments = details.slots.length ? details.slots.map(row => ({...row})) :
@@ -163,7 +168,6 @@ export class LadderComponent implements OnInit {
         this.targetSeat = null;
         this.editingSlot = undefined;
         this.movement = undefined;
-        this.showCorrections = false;
         if (this.canManage) await this.readRoster();
         const next = this.canManage ? this.nextWeek : undefined;
         this.publishedWeek = next ? this.currentRoster?.week.id === next.id ? this.currentRoster :
@@ -314,6 +318,7 @@ export class LadderComponent implements OnInit {
         if (this.loaded) requestAnimationFrame(() => document.getElementById('ladder-step-heading')?.focus());
     }
     async canLeaveWizard(): Promise<boolean> {
+        if (this.weekReview?.dirty) return this.confirm({title:'Discard correction draft?',message:'The reviewed correction has not been saved.',action:'Discard Draft',tone:'danger'});
         if (!this.guided && !this.scoreDrafts.length && !this.assignmentsDirty) return true;
         if (this.busy || this.stepSaving || this.facilityEditor?.busy) return false;
         return !(this.guided ? this.wizardDirty : this.scoreDrafts.length || this.assignmentsDirty) || this.confirm({title:'Leave with unsaved changes?',
@@ -618,6 +623,7 @@ export class LadderComponent implements OnInit {
             !this.assignments.some(slot => slot.playingPlayerId === id && slot.playerId !== id);
     }
     openView(view: View, court?: number | null): void {
+        if (this.weekReview?.dirty && view !== this.view) { this.error = 'Apply or discard the correction draft before changing sections.'; return; }
         if (this.substituteDrafts.length && view !== 'Courts' && view !== 'Attendance and Substitutes') {
             this.error = 'Save substitute changes before leaving the court roster.';
             return;
@@ -634,6 +640,7 @@ export class LadderComponent implements OnInit {
         if (results) this.resultsCourt = court;
     }
     async selectWeek(id: number): Promise<void> {
+        if (this.weekReview?.dirty) { this.error = 'Apply or discard the correction draft before changing weeks.'; return; }
         if (this.guided) {
             if (!await this.canLeaveWizard()) return;
             await this.run(async () => {
@@ -926,8 +933,10 @@ export class LadderComponent implements OnInit {
     }
     async reloadAfterCorrection(): Promise<void> {
         await this.run(async () => {
+            const court = this.viewCourt;
             this.standings = await firstValueFrom(this.api.standings(this.leagueId));
-            this.details = await firstValueFrom(this.api.week(this.leagueId,this.selectedWeek));
+            await this.readWeek(this.selectedWeek);
+            this.viewCourt = court;
         });
     }
     private async change(request: Observable<unknown>, message: string): Promise<void> {

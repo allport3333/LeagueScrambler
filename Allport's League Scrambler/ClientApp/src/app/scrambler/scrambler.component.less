@@ -955,3 +955,18 @@ button[disabled].apply-top-button {
 
 .watch-scramble-option { text-align: center; }
 .watch-scramble-option p { margin: 0; }
+
+.league-management-page.consolidated-management.ladder-management-layout {
+  width: min(94%, 104rem);
+  margin-inline: auto;
+  .management-workspace, .management-form-card, .management-setup-grid.ladder-setup-grid { width:100%; max-width:none; }
+  .setup-card { text-align:start; }
+  .setup-form { max-width:none; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); }
+  .setup-form > button { justify-self:start; align-self:start; }
+}
+@media (max-width:700px) {
+  .league-management-page.consolidated-management.ladder-management-layout { width:100%; }
+}
+
+.ladder-management-layout .setup-advanced { padding:.65rem .85rem; border:1px solid var(--hub-border,#d5dfec); border-radius:.4rem; }
+.ladder-management-layout .setup-advanced summary { cursor:pointer; }

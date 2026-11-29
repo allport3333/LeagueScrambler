@@ -380,6 +380,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         const view = this.router.parseUrl(this.router.url).queryParams['view'];
         if (view === 'schedule' && this.selectedLeagueDto && (this.supportsFixedTeams || this.isLadderFormat)) this.managementTabIndex = 2;
         if (view === 'players') this.managementTabIndex = 1;
+        if (view === 'weeks' && this.isLadderFormat) this.managementTabIndex = 5;
         if (view === 'settings' && this.selectedLeagueDto) this.managementTabIndex = this.supportsFixedTeams || this.isLadderFormat ? 3 : 2;
         if (view === 'setup' && this.selectedLeagueDto) this.managementTabIndex = this.supportsFixedTeams || this.isLadderFormat ? 4 : 3;
     }

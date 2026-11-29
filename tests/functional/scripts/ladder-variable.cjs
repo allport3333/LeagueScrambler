@@ -106,6 +106,36 @@ withPickupTestHost(async origin => {
         const smallFirst=await json(post(small.root,{date:date(1)}));
         const smallUrl=small.root+'/'+smallFirst.id;
         await assign(smallUrl,roster(small.players,4),false);
+        await page.goto(origin+'/league-management?leagueId='+small.id+'&view=weeks');
+        await page.getByRole('tab',{name:'Ladder Weeks',exact:true}).click();
+        for(const width of [1920,1440,768,390]) {
+            await page.setViewportSize({width,height:900});
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            await expect(btn('Correction History')).toBeVisible();
+        }
+        await page.setViewportSize({width:1440,height:900});
+        await btn('Correction History').click();
+        await page.getByLabel('Correction',{exact:true}).selectOption('placement');
+        const playerSelect=page.getByLabel('Correction player',{exact:true});
+        await playerSelect.selectOption({index:1});
+        await page.getByLabel('Exchange with',{exact:true}).selectOption({index:4});
+        await page.getByLabel('Correction reason').fill('Exchange positions before play');
+        const reviewed=page.waitForResponse(r=>r.url().endsWith('/review-preview'));
+        await btn('Preview Correction').click();
+        const response=await reviewed;
+        assert.equal(response.status(),200,(await response.text()).slice(0,500));
+        await expect(page.getByRole('region',{name:'Correction preview'})).toContainText('Court 1 / 1 → 2 / 1');
+        await btn('Apply Reviewed Correction').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Apply Correction',exact:true}).click();
+        await expect(page.getByRole('region',{name:'Correction history'})).toContainText('Swapped court positions');
+        const swapped=await json(get(smallUrl));
+        assert.equal(swapped.slots.find(slot=>slot.playerId===small.players[0]).court,2);
+        const audits=await json(get(smallUrl+'/review-history'));
+        const reversalInput={version:swapped.week.version,kind:'reverse',reason:'Restore the original placement',reverseId:audits.entries[0].id};
+        const reversal=await json(post(smallUrl+'/review-preview',reversalInput));
+        assert.equal((await put(smallUrl+'/review',{...reversalInput,confirmed:true,previewToken:'reversalInput'})).status(),409);
+        await json(put(smallUrl+'/review',{...reversalInput,confirmed:true,previewToken:reversal.previewToken}));
+        assert.equal((await json(get(smallUrl))).slots.find(slot=>slot.playerId===small.players[0]).court,1);
         await page.goto(origin+'/ladder/'+small.id+'/wizard?week='+smallFirst.id+'&step=3');
         await expect(page.getByRole('checkbox',{name:/Sub playing tonight for/})).toHaveCount(8);
         await btn('Confirm Attendance and Continue').click();
@@ -114,11 +144,40 @@ withPickupTestHost(async origin => {
         const smallDraw=await json(get(smallUrl));
         assert.equal(smallDraw.games.length,6);
         assert.ok(smallDraw.games.every(game=>game.teams.first.length===2 && game.teams.second.length===2));
+        const redrawInput={version:smallDraw.week.version,kind:'placement',reason:'Move players before scoring',
+            playerId:small.players[0],otherPlayerId:small.players[4]};
+        const redraw=await json(post(smallUrl+'/review-preview',redrawInput));
+        assert.deepEqual(redraw.regeneratedCourts,[1,2]);
+        const redrawn=await json(put(smallUrl+'/review',{...redrawInput,confirmed:true,previewToken:redraw.previewToken}));
+        const beforeUndo=await json(get(smallUrl));
+        assert.notDeepEqual(beforeUndo.games,smallDraw.games);
+        const lastAudit=(await json(get(smallUrl+'/review-history'))).entries[0];
+        const restoreDraw={version:redrawn.version,kind:'reverse',reason:'Restore the original printed draw',reverseId:lastAudit.id};
+        const drawUndo=await json(post(smallUrl+'/review-preview',restoreDraw));
+        await json(put(smallUrl+'/review',{...restoreDraw,confirmed:true,previewToken:drawUndo.previewToken}));
+        assert.deepEqual((await json(get(smallUrl))).games,smallDraw.games);
+        await page.goto(origin+'/ladder/'+small.id+'/wizard?week='+smallFirst.id+'&step=5');
         await enterFirstScore(15,14);
+        const scoredSmall=await json(get(smallUrl));
+        assert.equal((await post(smallUrl+'/review-preview',{...redrawInput,version:scoredSmall.week.version})).status(),409);
         await scoreAndFinalize(smallUrl);
         const smallSecond=await next(smallUrl,2);
         const smallSecondUrl=small.root+'/'+smallSecond.id;
         const originalNext=await json(get(smallSecondUrl));
+        const official=await json(get(smallUrl));
+        const officials=official.slots.filter(slot=>slot.court===1).slice(0,2);
+        const rankInput={version:official.week.version,kind:'standing',reason:'Reviewed placement ruling',
+            playerId:officials[0].playerId,otherPlayerId:officials[1].playerId};
+        const rankPreview=await json(post(smallUrl+'/review-preview',rankInput));
+        assert.equal(rankPreview.downstream[0].weekNumber,2);
+        await json(put(smallUrl+'/review',{...rankInput,confirmed:true,previewToken:rankPreview.previewToken}));
+        assert.equal(Object.keys((await json(get(smallUrl))).standingOverrides).length,2);
+        assert.deepEqual((await json(get(smallSecondUrl))).slots,originalNext.slots);
+        assert.equal((await put(smallUrl+'/review',{...rankInput,confirmed:true,previewToken:rankPreview.previewToken})).status(),409);
+        const clearRank={...rankInput,kind:'restore-standing',version:(await json(get(smallUrl))).week.version};
+        const clearRankPreview=await json(post(smallUrl+'/review-preview',clearRank));
+        await json(put(smallUrl+'/review',{...clearRank,confirmed:true,previewToken:clearRankPreview.previewToken}));
+        assert.deepEqual((await json(get(smallUrl))).standingOverrides,{});
         const moreCourts={...originalNext.rules,courts:3};
         const courtImpact=await saveRules(small.root,moreCourts,true);
         assert.equal(courtImpact.slotsToReplace,8);
@@ -219,7 +278,58 @@ withPickupTestHost(async origin => {
         assert.equal(inherited.rules.gamesPerCourt,12);
         await assign(shortUrl,inherited.slots);
         await generate(shortUrl);
-        await scoreAndFinalize(shortUrl);
+        const preservedFuture=await scoreAndFinalize(shortUrl);
+        const selected=await json(get(url));
+        const slot=selected.slots[0];
+        const participation={version:selected.week.version,kind:'participation',reason:'Correction after reviewing the score sheet',
+            playerId:slot.playerId,deduction:3,subPlaying:true,substituteName:'Jamie'};
+        const participationPreview=await json(post(url+'/review-preview',participation));
+        assert.equal(participationPreview.downstream[0].finalizedUtc!=null,true);
+        assert.equal(participationPreview.differences[0].beforeNight-participationPreview.differences[0].afterNight,3);
+        await json(put(url+'/review',{...participation,confirmed:true,previewToken:participationPreview.previewToken}));
+        const corrected=await json(get(url));
+        assert.equal(corrected.week.finalizedUtc,selected.week.finalizedUtc);
+        assert.deepEqual(corrected.games,selected.games);
+        const pair=corrected.slots.find(other=>other.nextCourt!==slot.nextCourt);
+        assert.ok(pair);
+        const movementInput={version:corrected.week.version,kind:'movement',reason:'Approved movement exchange',
+            playerId:slot.playerId,otherPlayerId:pair.playerId};
+        const movementPreview=await json(post(url+'/review-preview',movementInput));
+        const concurrent=await Promise.all([1,2].map(()=>put(url+'/review',{...movementInput,confirmed:true,previewToken:movementPreview.previewToken})));
+        assert.deepEqual(concurrent.map(response=>response.status()).sort(),[200,409]);
+        const future=await json(get(shortUrl));
+        assert.deepEqual(future.slots,preservedFuture.slots);
+        assert.deepEqual(future.games,preservedFuture.games);
+        assert.deepEqual(future.results,preservedFuture.results);
+        await page.goto(origin+'/league-management?leagueId='+mixed.id+'&view=weeks&week='+week4.id);
+        await page.getByRole('tab',{name:'Ladder Weeks',exact:true}).click();
+        await btn('Weekly Standings & Movement').click();
+        await expect(page.getByRole('region',{name:'Weekly standings and movement'}).getByText('Administrative override',{exact:false})).toHaveCount(2);
+        const latestOfficial=await json(get(url));
+        const recalculate={version:latestOfficial.week.version,kind:'restore-movement',reason:'Use the calculated outcomes'};
+        const recalculation=await json(post(url+'/review-preview',recalculate));
+        await json(put(url+'/review',{...recalculate,confirmed:true,previewToken:recalculation.previewToken}));
+        const visitor=await browser.newContext({ignoreHTTPSErrors:true});
+        assert.equal((await visitor.request.get(origin+url+'/review-history')).status(),401);
+        await visitor.close();
+        const scoped=await browser.newContext({ignoreHTTPSErrors:true});
+        const scopeEmail='ladder-review-manager-'+token+'@example.invalid';
+        const credentials={email:scopeEmail,password,firstName:'Audit',lastName:'Manager'};
+        const options={headers:{Origin:origin},data:credentials};
+        await json(scoped.request.post(origin+'/api/login/register',options));
+        assert.equal((await scoped.request.get(origin+smallUrl+'/review-history')).status(),403);
+        execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b','-Q',
+            "IF DB_NAME() <> 'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1; "+
+            "UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='"+scopeEmail+"'; "+
+            "INSERT dbo.UserLeague(UserId,LeagueTypeId) SELECT UserId,"+small.id+" FROM dbo.[User] WHERE Email='"+scopeEmail+"';"]);
+        await json(scoped.request.post(origin+'/api/login/login',options));
+        assert.equal((await scoped.request.get(origin+smallUrl+'/review-history')).status(),200);
+        assert.equal((await scoped.request.get(origin+url+'/review-history')).status(),403);
+        assert.equal((await scoped.request.post(origin+url+'/review-preview',{
+            headers:{Origin:origin},data:recalculate
+        })).status(),403);
+        await scoped.close();
+        assert.deepEqual((await json(get(shortUrl))).slots,preservedFuture.slots);
         console.log('Variable Ladder Chrome passed four-player competition, three historical six-player weeks, eight-player transition, reviewed regeneration, 35-game paging and printing.');
     } finally { await browser.close(); }
 }).catch(error=>{console.error(error);process.exitCode=1});

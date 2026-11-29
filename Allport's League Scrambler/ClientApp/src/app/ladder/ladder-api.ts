@@ -18,7 +18,7 @@ export interface LadderCalendar {
     entries: {date:string;weekNumber:number | null;weekId:number | null;status:string;courts:number | null;unmatched:boolean}[];
 }
 export interface LadderPlayer { id: number; firstName: string; lastName: string; }
-export interface LadderWeek { id: number; weekNumber: number; gameDate: string; finalizedUtc: string | null; attendanceReviewedUtc?: string | null; }
+export interface LadderWeek { status?: string; id: number; weekNumber: number; gameDate: string; finalizedUtc: string | null; attendanceReviewedUtc?: string | null; }
 export interface LadderSlot {
     playerId: number; playingPlayerId: number; subPlaying?: boolean; substituteName?: string | null; court: number; seat: number; deduction: number;
     deductionReason?: string | null; nextCourt?: number | null;
@@ -35,6 +35,7 @@ export interface LadderDetails {
     week: LadderWeek & { version: string };
     rules: LadderRules; slots: LadderSlot[]; players: LadderPlayer[]; games: LadderGame[];
     nextRules?: LadderRules;
+    standingOverrides?: Record<number,number>;
     nextScheduledDate?: string | null;
     results: { number: number; results: LadderResult[] }[] | null; canManage: boolean;
 }
@@ -55,6 +56,8 @@ export interface LadderMove { playerId: number; from: number; to: number; reason
 export class LadderApi {
     constructor(private http: HttpClient) {}
     private url(id: number, path: string): string { return '/api/leagues/' + id + '/ladder' + path; }
+    reviewStandings<T>(id:number, path:string) { return this.http.get<T>(this.url(id,path+'/review-standings')); }
+    reviewHistory<T>(id:number, path:string) { return this.http.get<T>(this.url(id,path+'/review-history')); }
     calendar(id: number) { return this.http.get<LadderCalendar>(this.url(id,'/calendar')); }
     setup(id: number) {
         return this.http.get<{rules:LadderRules;preparedWeek?:number|null;configured:boolean;firstDate:string|null}>(this.url(id,'/setup'));

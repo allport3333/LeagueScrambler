@@ -54,7 +54,7 @@ import { LadderApi, LadderRuleImpact, LadderRules } from './ladder-api';
               <label>Players moving each way per boundary
                 <input name="exchanges" type="number" min="0" [max]="maximumExchange" step="1" required [(ngModel)]="settings.exchanges" [disabled]="busy">
               </label>
-              <p>Adjusted Night Total determines movement. A tie at a movement boundary uses season points through that week, then the previous finalized Night Total, then saved court placement order.</p>
+              <p>Movement between adjacent courts starts with adjusted Night Total. At a tied exchange boundary, compare season points through this week, then the previous finalized Night Total, then saved placement order.</p>
             </section>
             <section>
               <h4>Substitute Rules</h4>

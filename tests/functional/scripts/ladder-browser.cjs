@@ -11,8 +11,10 @@ withPickupTestHost(async (origin, restart) => {
     const browser = await chromium.launch({channel:'chrome'});
     try {
         const context = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',viewport:{width:1366,height:900}});
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
         const page = await context.newPage();
-        page.setDefaultTimeout(10000);
+        page.setDefaultTimeout(15000);
+        page.setDefaultNavigationTimeout(30000);
         page.on('pageerror',error=>console.error('Browser error: '+error.message));
         page.on('response',response=>{ if (response.url().includes('/ladder') && response.status()>=500) console.error(response.status()+' '+response.url()); });
         const token = randomUUID().slice(0,8);

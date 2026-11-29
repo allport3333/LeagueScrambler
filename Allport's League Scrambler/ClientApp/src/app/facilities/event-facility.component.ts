@@ -25,7 +25,7 @@ export class LeagueFacilityDraft {
     styleUrls: ['./facility-checkbox.css', './facility-form.css'],
     template: `
       @if (manage && eventId) {
-        <section class="event-venue" aria-label="Facility and Public Listing">
+        <section class="event-venue" [class.wide]="wide" aria-label="Facility and Public Listing">
           @if (leagueName) {
             <h3>League Details</h3>
             <p class="league-name">{{ leagueName }}</p>
@@ -91,6 +91,7 @@ export class LeagueFacilityDraft {
     styles: `
       .event-venue { max-width: 62.5rem; margin: 0 auto; padding: clamp(.75rem, 2vw, 1.25rem);
         background: var(--hub-surface, #fff); border: 1px solid var(--hub-border, #b8c6d4); border-radius: .5rem; }
+      .event-venue.wide { max-width: none; }
       h3, h4 { color: var(--hub-heading, #263849); margin: 0 0 .45rem; overflow-wrap: anywhere; }
       h3 { font-size: 1.2rem; }
       h4 { font-size: 1rem; }
@@ -113,6 +114,7 @@ export class EventFacilityComponent implements OnChanges {
     @Input() manage = false;
     @Input() leagueName?: string;
     @Input() compact = false;
+    @Input() wide = false;
     @Output() facilitySelected = new EventEmitter<boolean>();
     private readonly leagues = inject(LeagueService);
     private readonly http = inject(HttpClient);

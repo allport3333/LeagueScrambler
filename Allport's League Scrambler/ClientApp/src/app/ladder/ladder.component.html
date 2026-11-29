@@ -1,5 +1,5 @@
-<section class="ladder-shell" [class.player-facing]="home || playerView">
-  <header class="ladder-hero" [class.wizard-hero]="guided || view !== 'Courts'" [class.home-header]="isPlayerLanding">
+<section class="ladder-shell" [class.embedded-management]="embeddedManagement" [class.player-facing]="home || playerView">
+  <header class="ladder-hero" [hidden]="embeddedManagement" [class.wizard-hero]="guided || view !== 'Courts'" [class.home-header]="isPlayerLanding">
     <div>
       @if (!isPlayerLanding) { <p class="eyebrow">{{ guided ? (initialSetup ? 'Ladder Setup Wizard' : 'Weekly Ladder Wizard') : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</p> }
       <h1>{{ leagueName || 'Individual Ladder League' }}</h1>
@@ -19,6 +19,7 @@
     @if (loaded && !home && !playerView) {
       <div class="hero-actions no-print">
         <span class="status-pill">{{ weekStatus }}</span>
+        @if (canManage && !guided) { <a [routerLink]="['/league-management']" [queryParams]="{leagueId,view:'weeks'}">Manage Ladder Weeks</a> }
         @if (guided) { <a [routerLink]="['/ladder',leagueId]" [queryParams]="{week:selectedWeek || null}">Return to Ladder Management</a> }
         @else if (canManage && !home) {
           <a class="wizard-entry" [class.primary-action]="!details" [routerLink]="['/ladder',leagueId,'wizard']" [queryParams]="{week:selectedWeek || null}">{{ wizardEntryLabel }}</a>
@@ -194,14 +195,14 @@
       @if (nextWeek; as next) { <p class="muted">Next week published for {{ next.gameDate }}.</p> }
     <div class="toolbar week-picker no-print">
       <label>League week
-        <select aria-label="League week" [ngModel]="selectedWeek" (ngModelChange)="selectWeek($event)" [disabled]="busy">
+        <select aria-label="League week" [ngModel]="selectedWeek" (ngModelChange)="selectWeek($event)" [disabled]="busy || weekReview?.dirty">
           @for (week of weeks; track week.id) {
-            <option [ngValue]="week.id">Week {{ week.weekNumber }} · {{ week.gameDate }}{{ week.finalizedUtc ? ' · Finalized' : '' }}</option>
+            <option [ngValue]="week.id">Week {{ week.weekNumber }} · {{ week.gameDate }}{{ embeddedManagement && week.status ? ' · '+week.status : week.finalizedUtc ? ' · Finalized' : '' }}</option>
           }
         </select>
       </label>
-      <button type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy">Reload Week</button>
-      @if (nextWeek; as next) { <button type="button" (click)="selectWeek(next.id); view = 'Courts'" [disabled]="busy">View Next Week</button> }
+      <button type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy || weekReview?.dirty">Reload Week</button>
+      @if (nextWeek; as next) { <button type="button" (click)="selectWeek(next.id); view = 'Courts'" [disabled]="busy || weekReview?.dirty">View Next Week</button> }
       @if (canManage) { <a routerLink="/league-management" [queryParams]="{leagueId}">League Setup and Players</a> }
     </div>
     </section>
@@ -214,9 +215,12 @@
       </section>
     }
     <nav class="toolbar no-print" aria-label="Ladder sections">
+      @if (embeddedManagement && weeks[0]?.id !== selectedWeek) { <button type="button" (click)="selectWeek(weeks[0].id)" [disabled]="busy || weekReview?.dirty">Open Current Week</button> }
       @for (section of views; track section) {
         <button type="button" [attr.aria-pressed]="view === section" (click)="openView(section)">{{ section }}</button>
       }
+      @if (canManage && embeddedManagement) { <button type="button" [attr.aria-pressed]="view === 'Weekly Standings'" (click)="openView('Weekly Standings')">Weekly Standings &amp; Movement</button> }
+      @if (canManage) { <button type="button" [attr.aria-pressed]="view === 'Correction History'" (click)="openView('Correction History')">Correction History</button> }
     </nav>
     @switch (view) {
       @case ('Courts') {
@@ -230,6 +234,21 @@
       }
       @case ('Results') {
         <ng-container *ngTemplateOutlet="resultWorkspace; context: {$implicit: current}"></ng-container>
+      }
+      @case ('Weekly Standings') {
+        @if (canManage) {
+          @for (weekId of [current.week.id]; track weekId) {
+            <app-ladder-week-review [leagueId]="leagueId" [details]="current" [standingsOnly]="true" />
+          }
+        }
+      }
+      @case ('Correction History') {
+        @if (canManage) {
+          @for (weekId of [current.week.id]; track weekId) {
+            <app-ladder-week-review [leagueId]="leagueId" [details]="current" (saved)="reloadAfterCorrection()" />
+          }
+          @if (current.week.finalizedUtc) { <app-ladder-score-correction [leagueId]="leagueId" [initialWeekId]="current.week.id" (corrected)="reloadAfterCorrection(); weekReview?.loadHistory()" /> }
+        }
       }
       @case ('Ladder Standings') { <ng-container *ngTemplateOutlet="standingWorkspace"></ng-container> }
       @case ('Movement History') { <ng-container *ngTemplateOutlet="historyWorkspace"></ng-container> }
@@ -515,7 +534,7 @@
                     <td>{{ row.deduction }}</td><td><strong>{{ row.adjustedPoints }}</strong></td><td><strong>{{ seasonTotal(row.playerId) }}</strong></td>
                     @if (!current.week.finalizedUtc) { <td><strong>{{ pendingSeasonTotal(row) }}</strong></td> }
                     <td>{{ (subPercentAt(row.playerId) | number:'1.0-1') ?? '—' }}</td>
-                    <td>{{ movementLabel(court.number,slot?.nextCourt) }}</td></tr>
+                    <td>{{ movementLabel(court.number,slot?.nextCourt) }} @if (current.standingOverrides?.[row.playerId]; as rank) { <small>· Administrative rank {{ rank }}</small> }</td></tr>
                 }
               </tbody>
             </table></div>

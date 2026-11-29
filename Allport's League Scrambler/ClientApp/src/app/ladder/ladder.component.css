@@ -127,3 +127,6 @@ td, th { padding: .4rem; border-bottom: 1px solid var(--hub-border, #d0d9e2); te
   .player-facing .current-standing-table tbody td { text-align:left; white-space:normal; }
   .player-facing .current-standing-table tbody td::before { display:block; content:attr(data-label); font-size:.72rem; }
 }
+
+.ladder-shell.embedded-management { width:100%; margin-block:.5rem; padding-inline:.25rem; }
+.ladder-hero[hidden] { display:none; }

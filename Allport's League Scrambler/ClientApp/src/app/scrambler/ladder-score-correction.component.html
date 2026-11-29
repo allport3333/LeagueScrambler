@@ -40,11 +40,14 @@
                 <tbody>
                     @for (player of review.players; track player.playerId) {
                         <tr><td>{{ playerName(player.playerId) }}</td><td>{{ player.oldNightTotal }} → {{ player.newNightTotal }}</td>
-                            <td>{{ player.seasonTotalChange }}</td><td>{{ player.oldScoreRank }} → {{ player.newScoreRank }}</td><td>{{ player.publishedNextCourt }}</td></tr>
+                            <td>{{ player.seasonTotalChange }}</td><td>{{ player.oldScoreRank }} → {{ player.newScoreRank }}</td><td>{{ player.publishedNextCourt }}
+                              @if (calculatedCourt(review, player.playerId); as court) { <small> · Recalculated Court {{ court }}</small> }
+                            </td></tr>
                     }
                 </tbody>
             </table>
         </div>
+        @if (review.movementException) { <p>{{ review.movementException }}</p> }
         @if (review.subsequentWeeks.length) {
             <p>Review these later weeks before confirming.</p>
             <ul>

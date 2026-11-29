@@ -21,3 +21,11 @@
 .season-schedule h3, .season-schedule p { margin:0; }
 @media (min-width:1100px) { .rule-groups { grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,1.15fr); } }
 @media (max-width:640px) { .rule-groups { grid-template-columns:minmax(0,1fr); } }
+
+.rule-groups select { width:100%; min-width:0; }
+.rule-groups input[type=number], .rule-groups select { min-height:2.65rem; }
+@media (min-width:1100px) {
+  .rule-groups { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .rule-groups section { grid-column:span 2; }
+  .rule-groups section:nth-child(n+4) { grid-column:span 3; }
+}

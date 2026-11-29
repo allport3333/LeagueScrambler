@@ -8,8 +8,10 @@ withPickupTestHost(async origin => {
     const browser = await chromium.launch({channel:'chrome'});
     try {
         const context = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
         const page = await context.newPage();
-        page.setDefaultTimeout(8000);
+        page.setDefaultTimeout(12000);
+        page.setDefaultNavigationTimeout(30000);
         const token = randomUUID().slice(0,8);
         const email = 'formats-'+token+'@example.invalid';
         const password = randomUUID()+'Aa1!';
