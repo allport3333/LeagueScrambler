@@ -1121,7 +1121,7 @@ Apply Top Players (Male Standings)
       </div>
     </mat-card>
   </div>
-</mat-tab>}<mat-tab label="League Setup"><div class="management-setup-grid">
+</mat-tab>}<mat-tab label="League Setup"><div class="management-setup-grid" [class.ladder-setup-grid]="isLadderFormat">
     @if (!isActionAllowed) { <p class="text-center">Select a league to configure it, or choose Create League from the event selector.</p> }
   @if (isActionAllowed) {
     <p class="setup-facility"><strong>League Format</strong> &middot; {{ currentLeagueFormat }}</p>
@@ -1135,9 +1135,11 @@ Apply Top Players (Male Standings)
     }
     @if (isLadderFormat) {
       @for (eventId of [leagueId]; track eventId) {
-        <app-ladder-setup class="setup-facility" [leagueId]="eventId" />
-        <button mat-stroked-button type="button" (click)="managementTabIndex=2">Manage Ladder Schedule</button>
-        <app-ladder-score-correction class="setup-facility" [leagueId]="eventId" />
+        <app-ladder-setup class="setup-facility" [leagueId]="eventId" (manageSchedule)="managementTabIndex=2" />
+        <details class="setup-facility">
+          <summary>Advanced · Correct a Finalized Ladder Score</summary>
+          <app-ladder-score-correction [leagueId]="eventId" />
+        </details>
       }
     }
     <app-event-facility class="setup-facility" [eventId]="leagueId" [manage]="true" [leagueName]="selectedLeague" />

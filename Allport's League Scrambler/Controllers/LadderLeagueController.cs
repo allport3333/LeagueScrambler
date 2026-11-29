@@ -275,6 +275,35 @@ namespace Allport_s_League_Scrambler.Controllers
                 return null;
             });
 
+        public sealed record SubstituteInput(int PlayerId, bool SubPlaying, string SubstituteName);
+        public sealed record SubstituteChanges(Guid Version, SubstituteInput[] Slots, bool ConfirmAttendance = false);
+
+        [HttpPut("{weekId:int}/substitutes")]
+        [SameOrigin]
+        public Task<IActionResult> UpdateSubstitutes(int leagueId, int weekId, SubstituteChanges input) =>
+            Change(leagueId, weekId, input.Version, async (db, week, actor) =>
+            {
+                if (await db.LadderGames.AnyAsync(game => game.WeekId == weekId && (game.FirstScore.HasValue || game.SecondScore.HasValue)))
+                    return Conflict(new { message = "Substitute changes are locked once a game has been scored." });
+                var slots = await Slots(db, weekId);
+                var changes = input.Slots ?? [];
+                if (slots.Length != ReadRules(week).Courts * 6 ||
+                    changes.Select(change => change.PlayerId).Distinct().Count() != changes.Length ||
+                    changes.Any(change => change.SubstituteName?.Trim().Length > 100 ||
+                        !slots.Any(slot => slot.PlayerId == change.PlayerId && slot.PlayingPlayerId == slot.PlayerId)))
+                    return Invalid("Substitute changes require saved court positions and names of up to 100 characters.");
+                foreach (var change in changes)
+                {
+                    var slot = slots.Single(slot => slot.PlayerId == change.PlayerId);
+                    slot.SubPlaying = change.SubPlaying;
+                    slot.SubstituteName = change.SubPlaying && !string.IsNullOrWhiteSpace(change.SubstituteName)
+                        ? change.SubstituteName.Trim() : null;
+                }
+                week.AttendanceReviewedUtc = input.ConfirmAttendance ? DateTimeOffset.UtcNow : null;
+                week.AttendanceReviewedBy = input.ConfirmAttendance ? actor : null;
+                return null;
+            });
+
         [HttpPost("{weekId:int}/games")]
         [SameOrigin]
         public Task<IActionResult> Generate(int leagueId, int weekId, VersionInput input) =>

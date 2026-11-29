@@ -92,7 +92,7 @@ export class LadderComponent implements OnInit {
 
     constructor(private route: ActivatedRoute, private api: LadderApi, private login: LoginService, private leagues: LeagueService,
         private dialog: MatDialog, private players: PlayerService, private location: Location) {
-        protectPendingWork(() => this.guided ? this.wizardDirty : !!this.scoreDrafts.length);
+        protectPendingWork(() => this.guided ? this.wizardDirty : !!this.scoreDrafts.length || this.assignmentsDirty);
     }
 
     ngOnInit(): void {
@@ -260,7 +260,7 @@ export class LadderComponent implements OnInit {
                 case 6: return 'Begin Week 1';
             }
         }
-        if (!this.initialSetup && this.step === 3 && !this.gamesSaved) return 'Confirm Attendance and Continue';
+        if (!this.initialSetup && this.step === 3 && this.canEditSubstitutes) return 'Confirm Attendance and Continue';
         if (!this.initialSetup && (this.step === 2 && this.assignmentsDirty || this.step === 6 && this.scoreDrafts.length)) return 'Save & Continue';
         return 'Continue';
     }
@@ -311,16 +311,15 @@ export class LadderComponent implements OnInit {
     }
     private enterStep(step: number): void {
         this.step = step;
-        this.editingCourts = (!this.initialSetup && step === 3) ||
-            (!this.assignmentsSaved && (this.initialSetup ? step === 5 : step === 2));
+        this.editingCourts = !this.assignmentsSaved && (this.initialSetup ? step === 5 : step === 2);
         this.viewCourt = this.initialSetup ? null : step === 5 ? 1 : step === 7 ? this.resultsCourt : step === 6 ? this.nextUnfinished?.court ?? 1 : null;
         this.rememberStep();
         if (this.loaded) requestAnimationFrame(() => document.getElementById('ladder-step-heading')?.focus());
     }
     async canLeaveWizard(): Promise<boolean> {
-        if (!this.guided && !this.scoreDrafts.length) return true;
+        if (!this.guided && !this.scoreDrafts.length && !this.assignmentsDirty) return true;
         if (this.busy || this.stepSaving || this.facilityEditor?.busy || this.seasonRules?.busy) return false;
-        return !(this.guided ? this.wizardDirty : this.scoreDrafts.length) || this.confirm({title:'Leave with unsaved changes?',
+        return !(this.guided ? this.wizardDirty : this.scoreDrafts.length || this.assignmentsDirty) || this.confirm({title:'Leave with unsaved changes?',
             message:'Saved court assignments and scores stay in place. Unsaved fields on this step will be discarded.',
             action:'Discard Changes',tone:'danger'});
     }
@@ -373,7 +372,10 @@ export class LadderComponent implements OnInit {
             if (!this.initialSetup && this.step === 6 && this.scoreDrafts.length) {
                 if (!await this.saveScores() || !this.scoresComplete) return;
             }
-            if (!this.initialSetup && this.step === 3 && !this.gamesSaved && !await this.saveAssignments(true)) return;
+            if (!this.initialSetup && this.step === 3 && this.canEditSubstitutes) {
+                const saved = this.gamesSaved ? await this.saveSubstitutes(true) : await this.saveAssignments(true);
+                if (!saved) return;
+            }
             const next = this.step+1;
             this.discardForStep(next);
             this.enterStep(next);
@@ -438,6 +440,31 @@ export class LadderComponent implements OnInit {
     get leagueName(): string { return this.leagues.leaguesAvailable.find(league => league.id === this.leagueId)?.leagueName ?? ''; }
     get scored(): number { return this.details?.games.filter(g => g.firstScore != null && g.secondScore != null).length ?? 0; }
     get editable(): boolean { return this.canManage && !!this.details && !this.details.week.finalizedUtc; }
+    get canEditSubstitutes(): boolean { return this.editable && this.assignmentsSaved && !this.scored && !this.scoreDrafts.length; }
+    get substituteDrafts(): LadderSlot[] {
+        if (!this.canEditSubstitutes) return [];
+        return this.assignments.filter(slot => {
+            const saved = this.details?.slots.find(row => row.playerId === slot.playerId);
+            return saved && saved.playingPlayerId === saved.playerId &&
+                (saved.subPlaying !== slot.subPlaying || (saved.substituteName ?? '') !== (slot.substituteName ?? ''));
+        });
+    }
+    async saveSubstitutes(confirmAttendance = false): Promise<boolean> {
+        if (!this.canEditSubstitutes || this.scoreDrafts.length || this.busy || !confirmAttendance && !this.substituteDrafts.length) return false;
+        if (this.assignments.some(slot => {
+            const saved = this.details?.slots.find(row => row.playerId === slot.playerId);
+            return !saved || saved.court !== slot.court || saved.seat !== slot.seat ||
+                saved.deduction !== slot.deduction || saved.deductionReason !== slot.deductionReason;
+        })) {
+            this.error = 'Save court assignments and deductions before saving substitute changes.';
+            return false;
+        }
+        const slots = this.substituteDrafts.map(({playerId,subPlaying,substituteName}) => ({playerId,subPlaying,substituteName}));
+        await this.change(this.api.put(this.leagueId,this.weekPath+'/substitutes',{
+            version:this.details?.week.version,slots,confirmAttendance
+        }),confirmAttendance ? 'Attendance review confirmed.' : 'Substitute changes saved.');
+        return !this.error;
+    }
     get canEditCourts(): boolean { return this.editable && !this.gamesSaved; }
     get availableSeat(): LadderSlot | undefined {
         const slots = this.slots(this.targetCourt);
@@ -470,7 +497,7 @@ export class LadderComponent implements OnInit {
         return Array.from({length:this.currentRoster?.rules.courts ?? 0}, (_,index) => index+1);
     }
     get finalizedWeeks(): LadderWeek[] { return this.weeks.filter(week => !!week.finalizedUtc); }
-    latestMovementCount(move: string): number { return this.latestMovement.filter(row => row.move === move).length; }
+    get isPlayerLanding(): boolean { return this.home || this.playerView && this.view === 'Ladder Standings'; }
     courtPlayerNames(court: number): string {
         return this.currentSlots(court,true).map(slot => this.name(slot.playerId)).join(', ');
     }
@@ -480,8 +507,12 @@ export class LadderComponent implements OnInit {
     get myCourt(): LadderSlot | undefined { return this.currentRoster?.slots.find(slot => slot.playerId === this.ownPlayer); }
     get latestMovement() {
         const week = this.latestFinalized?.weekNumber;
-        return this.standings.flatMap(player => player.history.filter(entry => entry.weekNumber === week)
-            .map(entry => ({...entry, name:player.name, move:this.movementLabel(entry.court,entry.nextCourt)})));
+        const entries = this.standings.flatMap(player => player.history.filter(entry => entry.weekNumber === week));
+        return {
+            promoted: entries.filter(entry => entry.nextCourt < entry.court),
+            relegated: entries.filter(entry => entry.nextCourt > entry.court),
+            stayed: entries.filter(entry => entry.nextCourt === entry.court).length
+        };
     }
     get latestFinalized(): LadderWeek | undefined { return this.weeks.find(week => !!week.finalizedUtc); }
     currentSlots(court: number, includeFiltered = false): LadderSlot[] {
@@ -574,10 +605,7 @@ export class LadderComponent implements OnInit {
     }
     setSubstitute(slot: LadderSlot, checked: boolean): void {
         slot.subPlaying = checked;
-        if (!checked) {
-            slot.playingPlayerId = slot.playerId;
-            slot.substituteName = null;
-        }
+        if (!checked) slot.substituteName = null;
     }
     canPlace(id: number): boolean {
         const target = this.availableSeat;
@@ -585,6 +613,10 @@ export class LadderComponent implements OnInit {
             !this.assignments.some(slot => slot.playingPlayerId === id && slot.playerId !== id);
     }
     openView(view: View, court?: number | null): void {
+        if (this.substituteDrafts.length && view !== 'Courts' && view !== 'Attendance and Substitutes') {
+            this.error = 'Save substitute changes before leaving the court roster.';
+            return;
+        }
         this.view = view;
         this.viewCourt = court === undefined ? this.defaultCourt(view) : court;
     }

@@ -1,0 +1,23 @@
+
+.season-rules { margin-block:.55rem; padding:clamp(.75rem,1.65vw,1.15rem); border:1px solid var(--hub-border); border-radius:.55rem; background:var(--hub-surface); }
+.season-rules h3 { font-size:1.22rem; margin:0 0 .55rem; }
+.season-rules h4 { font-size:1rem; margin:0 0 .4rem; }
+.rule-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+.rule-groups section { min-width:0; padding:.7rem; border:1px solid var(--hub-border); border-radius:.4rem; }
+.rule-groups p, .rule-notice { margin:.45rem 0; font-size:.9rem; }
+.rule-groups p:last-child { margin-bottom:0; }
+.rule-numbers { display:flex; gap:.55rem .85rem; flex-wrap:wrap; }
+.rule-groups label { display:grid; gap:.2rem; font-size:.9rem; }
+.rule-groups input[type=number] { width:6rem; }
+.rule-groups label.rule-toggle { display:flex; justify-content:space-between; align-items:center; gap:.6rem; cursor:pointer; padding:.45rem .15rem; }
+.rule-toggle + .rule-toggle { border-top:1px solid var(--hub-border); }
+.rule-toggle input { flex:none; width:1rem; height:1rem; accent-color:var(--hub-primary-action); }
+.season-rules dl { margin:0; }
+.season-rules dl div { display:flex; gap:.5rem; justify-content:space-between; padding:.25rem 0; }
+.season-rules dl dd { margin:0; text-align:end; }
+.rule-actions, .season-schedule { display:flex; gap:.5rem .85rem; flex-wrap:wrap; align-items:center; }
+.rule-actions { margin-top:.65rem; }
+.season-schedule { justify-content:space-between; }
+.season-schedule h3, .season-schedule p { margin:0; }
+@media (min-width:1100px) { .rule-groups { grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,1.15fr); } }
+@media (max-width:640px) { .rule-groups { grid-template-columns:minmax(0,1fr); } }

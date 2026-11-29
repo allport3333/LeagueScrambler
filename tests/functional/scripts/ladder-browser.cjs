@@ -54,6 +54,13 @@ withPickupTestHost(async (origin, restart) => {
         await page.screenshot({path:path.join(screenshots,'setup-empty-desktop.png')});
         await page.getByRole('link',{name:'Configure Ladder Rules',exact:true}).click();
         await page.getByLabel('Rally scoring target').fill('15');
+        for (const [theme,width] of [['classic',1366],['soft-light',1920],['navy',2560],['charcoal',390]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            await page.screenshot({path:path.join(screenshots,'season-rules-'+theme+'.png')});
+        }
+        await page.setViewportSize({width:1366,height:900});
         await page.getByLabel(/Allow nightly point deductions/).check();
         await page.getByLabel(/Credit substitute points to season totals/).uncheck();
         await button('Save Ladder Rules').click();
@@ -154,14 +161,38 @@ withPickupTestHost(async (origin, restart) => {
             if (week===1) {
                 await page.getByRole('checkbox',{name:'Sub playing tonight for Ladder Player 06 '+token}).check();
                 await button('Save Substitute Changes').click();
+                await expect(page.getByText('Substitute changes saved.',{exact:true})).toBeVisible();
                 await page.reload();
                 await button('Review Attendance and Substitutes').click();
                 await expect(page.getByRole('checkbox',{name:'Sub playing tonight for Ladder Player 06 '+token})).toBeChecked();
-                await page.getByLabel('Substitute name (optional) for Ladder Player 06 '+token,{exact:true}).fill('Jamie');
+
             }
             await button('Confirm Attendance and Continue').click();
             await button('Generate Games').click();
             await expect(page.getByRole('button',{name:/^Save court /})).toHaveCount(10);
+            if (week===1) {
+                const url=origin+root+'/'+assignedWeek.id;
+                const generated=await (await context.request.get(url)).json();
+                await button('Courts').click();
+                await expect(page.getByRole('checkbox',{name:/Sub playing tonight for/})).toHaveCount(24);
+                const name=page.getByLabel('Substitute name (optional) for Ladder Player 06 '+token,{exact:true});
+                await name.fill('Jamie');
+                await button('Save Substitute Changes').click();
+                await expect(page.getByText('Substitute changes saved.',{exact:true})).toBeVisible();
+                const changed=await (await context.request.get(url)).json();
+                assert.deepEqual(changed.games,generated.games);
+                assert.equal(changed.slots.find(slot=>slot.subPlaying).substituteName,'Jamie');
+                await page.reload();
+                await expect(name).toHaveValue('Jamie');
+                await button('Weekly Games').click();
+                await choose('Print courts','Court 2');
+                const popup = page.waitForEvent('popup');
+                await button('Print Score Sheets').click();
+                const printed = await popup;
+                await expect(printed.locator('.sheet')).toHaveCount(1);
+                await expect(printed.locator('tbody tr').filter({hasText:'Ladder Player 06 '+token+' (Sub: Jamie)'})).toHaveCount(10);
+                await printed.close();
+            }
             await choose('Show court','All courts');
             const previouslySaved = new Set();
             if (week === 1) {
@@ -281,6 +312,7 @@ withPickupTestHost(async (origin, restart) => {
                     await page.screenshot({path:path.join(screenshots,'partial-scores-desktop.png')});
                     await button('Courts').click();
                     await expect(button('Edit Court Assignments')).toHaveCount(0);
+                    await expect(page.getByRole('checkbox',{name:/Sub playing tonight for/})).toHaveCount(0);
                     await page.getByRole('region',{name:'Court 1',exact:true}).getByRole('button',{name:'Enter Scores',exact:true}).click();
                     await expect(page.getByRole('button',{name:/^Save court /})).toHaveCount(10);
                     await choose('Show court','All courts');
@@ -399,6 +431,23 @@ withPickupTestHost(async (origin, restart) => {
         await expect(panel.getByText(/Week 2 ·/).filter({visible:true}).last()).toBeVisible();
         await panel.getByRole('button',{name:'Confirm score correction'}).click();
         await expect(panel.getByRole('status')).toHaveText('Correction saved.');
+        const lockedSetup = await context.newPage();
+        await lockedSetup.goto(origin+'/league-management?leagueId='+id);
+        await lockedSetup.getByRole('tab',{name:'League Setup',exact:true}).click();
+        const rules = lockedSetup.getByRole('region',{name:'Ladder season rules'});
+        await expect(rules.getByText('These rules are locked to protect existing competition results.')).toBeVisible();
+        await expect(rules.getByRole('spinbutton')).toHaveCount(0);
+        await expect(rules.getByText('Points to win',{exact:true})).toBeVisible();
+        const savedRules=(await (await context.request.get(origin+root+'/setup')).json()).rules;
+        assert.equal((await context.request.put(origin+root+'/setup',{headers:{Origin:origin},data:savedRules})).status(),409);
+        await lockedSetup.setViewportSize({width:768,height:900});
+        await expect.poll(()=>lockedSetup.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
+        await lockedSetup.screenshot({path:path.join(screenshots,'season-rules-locked-tablet.png')});
+        await lockedSetup.getByText('Advanced · Correct a Finalized Ladder Score',{exact:true}).click();
+        await expect(lockedSetup.getByRole('region',{name:'Finalized ladder score corrections'})).toBeVisible();
+        await lockedSetup.getByRole('button',{name:'Manage Ladder Schedule',exact:true}).click();
+        await expect(lockedSetup.getByRole('tab',{name:'Schedule',exact:false})).toHaveAttribute('aria-selected','true');
+        await lockedSetup.close();
         const member = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
         const memberEmail = 'ladder-member-'+token+'@example.invalid';
         assert.equal((await member.request.post(origin+'/api/login/register',{headers:{Origin:origin},data:{
@@ -471,6 +520,9 @@ withPickupTestHost(async (origin, restart) => {
         await expect(home.locator('.wizard-layout')).toHaveCount(0);
         assert.equal((await member.request.put(origin+root+'/'+assignedWeek.id+'/scores',{headers:{Origin:origin},data:{
             version:'00000000-0000-0000-0000-000000000000',scores:[{court:1,game:1,first:15,second:11}]
+        }})).status(),403);
+        assert.equal((await member.request.put(origin+root+'/'+assignedWeek.id+'/substitutes',{headers:{Origin:origin},data:{
+            version:'00000000-0000-0000-0000-000000000000',slots:[]
         }})).status(),403);
         assert.equal((await member.request.put(origin+root+'/setup',{headers:{Origin:origin},data:{courts:4}})).status(),403);
         assert.equal((await context.request.put(origin+'/api/ScrambleData/UpdateLeagueFormat/'+id,

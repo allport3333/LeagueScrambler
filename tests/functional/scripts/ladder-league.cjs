@@ -110,6 +110,7 @@ withPickupTestHost(async (origin, restart) => {
                 version = (await json(await admin.put(url+'/games/'+game.court+'/'+game.number,
                     {data:{version,first:15,second:11}}))).version;
             }
+            assert.equal((await admin.put(url+'/substitutes',{data:{version,slots:[]}})).status(),409);
             const preview = await json(await admin.post(url+'/movement',{data:{version}}));
             const movement = {version,reviewedMoves:preview.moves,confirmed:true};
             assert.equal(preview.moves.find(move=>move.playerId===stay.playerId).to,2);
@@ -184,6 +185,7 @@ withPickupTestHost(async (origin, restart) => {
             await page.getByRole('tab',{name:'League Setup'}).click();
             const panel = page.getByRole('region',{name:'Finalized ladder score corrections'});
             await expect(page.locator('p.setup-facility').filter({hasText:'Individual Ladder League'})).toBeVisible();
+            await page.getByText('Advanced · Correct a Finalized Ladder Score',{exact:true}).click();
             await expect(panel).toBeVisible();
             await expect(panel).toContainText('Week 1', {timeout:5000});
             await panel.locator('select').first().selectOption({label:'Week 1 · '+date(0)});

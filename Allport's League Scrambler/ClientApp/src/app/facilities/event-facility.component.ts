@@ -85,7 +85,7 @@ export class LeagueFacilityDraft {
         </section>
       } @else if (current) {
         @if (current.isActive === false) { <small>Inactive</small> }
-        @if (current.venueId) { <p>Facility @if (current.directoryVisible) { <a [routerLink]="['/facilities', current.venueId]">{{ current.name }}</a> } @else { {{ current.name }} }</p> }
+        @if (current.venueId) { <p [class.mb-0]="compact">Facility @if (current.directoryVisible) { <a [routerLink]="['/facilities', current.venueId]">{{ current.name }}</a> } @else { {{ current.name }} }</p> }
       }
     `,
     styles: `
@@ -112,6 +112,7 @@ export class EventFacilityComponent implements OnChanges {
     @Input() eventId?: number;
     @Input() manage = false;
     @Input() leagueName?: string;
+    @Input() compact = false;
     @Output() facilitySelected = new EventEmitter<boolean>();
     private readonly leagues = inject(LeagueService);
     private readonly http = inject(HttpClient);
