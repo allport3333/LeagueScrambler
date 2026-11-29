@@ -455,7 +455,7 @@ withPickupTestHost(async (origin, restart) => {
         await managerPage.goto(origin+'/ladder/'+id+'/wizard');
         await expect(managerPage).toHaveURL(origin+'/ladder/'+id+'/play');
         assert.equal((await manager.request.put(origin+root+'/setup',{headers:{Origin:origin},data:{courts:4}})).status(),403);
-        sql("INSERT INTO dbo.UserLeagues (UserId,LeagueTypeId) SELECT UserId,"+id+
+        sql("INSERT INTO dbo.UserLeague (UserId,LeagueTypeId) SELECT UserId,"+id+
             " FROM dbo.[User] WHERE Email='"+managerEmail+"';");
         await managerPage.goto(origin+'/?leagueId='+id);
         await expect(managerPage.locator('.current-standing-table')).toHaveCount(4);

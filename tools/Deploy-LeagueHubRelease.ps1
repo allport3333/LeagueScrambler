@@ -45,7 +45,51 @@ $localBundle = Join-Path $source ("ClientApp\dist\browser\" + $bundle)
 $expectedBundle = (Get-FileHash -LiteralPath $localBundle).Hash
 if (!(Test-Path -LiteralPath (Join-Path $destination 'web.config'))) { throw 'The live IIS configuration file is missing.' }
 
-$configuration = Join-Path $destination 'web.config';
+$configuration = Join-Path $destination 'web.config'
+function Confirm-ProductionConnection {
+    try {
+        [xml]$xml = Get-Content -LiteralPath $configuration -Raw
+        $setting = @($xml.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
+        if ($setting.Count -gt 1) { throw 'Duplicate setting' }
+        $value = if ($setting.Count -eq 1) { $setting[0].GetAttribute('value') }
+        else {
+            $name = 'LEAGUESCRAMBLER_DB_CONNECTION'
+            $effective = Get-WebConfigurationProperty -PSPath ('IIS:\Sites\'+$site.Name) -Name 'value' -Filter (
+                "system.webServer/aspNetCore/environmentVariables/environmentVariable[@name='$name']") -ErrorAction SilentlyContinue
+            if ($effective.Value) { $effective.Value } else {
+                $poolSetting = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Name 'value' -Filter (
+                    "system.applicationHost/applicationPools/add[@name='$pool']/environmentVariables/add[@name='$name']") -ErrorAction SilentlyContinue
+                if ($poolSetting.Value) { $poolSetting.Value } else { [Environment]::GetEnvironmentVariable($name,'Machine') }
+            }
+        }
+        $connection = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
+        if ($connection.DataSource -ne 'localhost' -or $connection.InitialCatalog -ne 'LeagueScrambler' -or
+            $connection.IntegratedSecurity -or !$connection.UserID -or !$connection.Password) { throw 'Unexpected database target or authentication' }
+        $client = [System.Data.SqlClient.SqlConnection]::new($connection.ConnectionString)
+        try {
+            $client.Open()
+            $probe = $client.CreateCommand()
+            $probe.CommandText = 'SELECT DB_NAME()'
+            if ($probe.ExecuteScalar() -ne 'LeagueScrambler') { throw 'Wrong connected database' }
+        } finally { $client.Dispose() }
+    } catch { throw 'Production IIS does not supply a working localhost LeagueScrambler SQL-authenticated connection for the new release.' }
+}
+Confirm-ProductionConnection
+function Get-HealthyLeagueIds {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/ScrambleData/GetLeagues') -TimeoutSec 30
+    if ($response.StatusCode -ne 200 -or $response.Content.TrimStart()[0] -ne '[') { throw 'GetLeagues did not return a JSON collection.' }
+    $collection = ConvertFrom-Json -InputObject $response.Content
+    if (!$collection -or @($collection | Where-Object { !$_.id -or !$_.leagueName }).Count) { throw 'The league collection is empty or invalid.' }
+    $auth = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/Login/isauthenticated') -TimeoutSec 30
+    if ($auth.StatusCode -ne 200 -or $auth.Content.Trim() -ne 'false') { throw 'The anonymous authentication health check failed.' }
+    $collection | ForEach-Object id
+}
+$baselineLeagueIds = @(Get-HealthyLeagueIds)
+$baselinePage = Invoke-WebRequest -UseBasicParsing -Uri $siteUrl -TimeoutSec 30
+$baselineBundle = [regex]::Match($baselinePage.Content,'main-[\w-]+\.js').Value
+if (!$baselineBundle) { throw 'The current live Angular bundle could not be identified.' }
+Write-Host "Baseline healthy ($($baselineLeagueIds.Count) leagues and anonymous authentication verified). Bundle $baselineBundle"
+
 $configurationHash = (Get-FileHash -LiteralPath $configuration).Hash
 
 function Invoke-ProductionSql([string] $Query, [string] $InputPath) {
@@ -83,6 +127,7 @@ if (Test-Path -LiteralPath $backup) { throw 'A backup with this timestamp alread
 
 function Copy-Application([string] $From, [string] $To, [bool] $PreserveConfig) {
     $options = @('/E','/XJ','/R:2','/W:2','/NP','/NFL','/NDL')
+    if (!$PreserveConfig) { $options += '/COPY:DATS' }
     if ($PreserveConfig) { $options += @('/XF','web.config','appsettings*.json','.env','app_offline.htm') }
     & robocopy.exe $From $To @options
     if ($LASTEXITCODE -ge 8) { throw "Application file copy failed ($LASTEXITCODE)." }
@@ -94,11 +139,16 @@ function Get-LiveManifest {
     $file = Join-Path $backup 'live-bundle.js'
     Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + $bundle) -OutFile $file -TimeoutSec 30
     if ((Get-FileHash -LiteralPath $file).Hash -ne $expectedBundle) { return $false }
-    return (Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/facilities/count') -TimeoutSec 30).StatusCode -eq 200
+    Confirm-ProductionConnection
+    $liveLeagueIds = @(Get-HealthyLeagueIds)
+    if (@($baselineLeagueIds | Where-Object { $_ -notin $liveLeagueIds }).Count) { throw 'An existing league is absent after deployment.' }
+    $facilities = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/facilities/count') -TimeoutSec 30
+    return $facilities.StatusCode -eq 200
 }
 
 $siteTouched = $false
 $filesBackedUp = $false
+$copyStarted = $false
 try {
     $siteTouched = $true
     Stop-WebAppPool -Name $pool
@@ -106,6 +156,12 @@ try {
     if ((Get-WebAppPoolState -Name $pool).Value -ne 'Stopped') { throw 'IIS application pool did not stop.' }
     $oldAssembly = Get-Item -LiteralPath (Join-Path $destination $assembly)
     Copy-Application $destination (Join-Path $backup 'app') $false
+    $backupConfig = Join-Path $backup 'app\web.config'
+    $backupAssembly = Join-Path (Join-Path $backup 'app') $assembly
+    if ((Get-FileHash -LiteralPath $backupConfig).Hash -ne $configurationHash -or
+        (Get-FileHash -LiteralPath $backupAssembly).Hash -ne (Get-FileHash -LiteralPath $oldAssembly.FullName).Hash) {
+        throw 'The application backup failed validation.'
+    }
     $filesBackedUp = $true
     @{ previousProductVersion=$oldAssembly.VersionInfo.ProductVersion; previousAssemblySha256=(Get-FileHash $oldAssembly.FullName).Hash;
        replacementCommit=$commit; pendingMigrations=$pending; site=$site.Name; pool=$pool } |
@@ -133,6 +189,7 @@ SELECT @file AS VerifiedBackup;
         Invoke-ProductionSql -InputPath $driver | Out-Host
     }
 
+    $copyStarted = $true
     Copy-Application $source $destination $true
     if ((Get-FileHash -LiteralPath $configuration).Hash -ne $configurationHash) { throw 'The live web.config changed during copy.' }
     Start-WebAppPool -Name $pool
@@ -151,13 +208,27 @@ SELECT @file AS VerifiedBackup;
     $failure = $_
     if ($siteTouched) {
         try {
-            if ($filesBackedUp) {
+            if ($filesBackedUp -and $copyStarted) {
                 if ((Get-WebAppPoolState -Name $pool).Value -ne 'Stopped') { Stop-WebAppPool -Name $pool }
-                Copy-Application (Join-Path $backup 'app') $destination $true
+                Copy-Application (Join-Path $backup 'app') $destination $false
             }
         } finally {
             if ((Get-WebAppPoolState -Name $pool).Value -ne 'Started') { Start-WebAppPool -Name $pool }
         }
     }
-    throw "Release failed. The pool was restarted and backed-up application files were restored where available. Additive SQL changes are retained. Backup: $backup. $failure"
+    if ($siteTouched) {
+        $recovered = $false
+        for ($i=0; $i -lt 8 -and !$recovered; $i++) {
+            try {
+                $restored = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + '?recovery=' + $stamp) -TimeoutSec 20
+                $restoredIds = @(Get-HealthyLeagueIds)
+                $recovered = $restored.Content -match [regex]::Escape($baselineBundle) -and
+                    !@($baselineLeagueIds | Where-Object { $_ -notin $restoredIds }).Count
+            } catch { $recovered = $false }
+            if (!$recovered) { Start-Sleep -Seconds 3 }
+        }
+        if (!$recovered) { throw "Release failed and baseline health could not be verified. Inspect IIS immediately. Backup: $backup." }
+        Write-Host 'The previous application and league collection passed recovery checks.'
+    }
+    throw "Release failed. Existing database data and additive migrations are retained. Backup: $backup. $failure"
 }
