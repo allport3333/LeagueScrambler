@@ -75,6 +75,11 @@ export class LadderScoreCorrectionComponent implements OnInit {
             }, error: err => this.fail(err) });
     }
 
+    get dirty(): boolean {
+        return !!this.selectedGame && (this.first !== this.selectedGame.firstScore ||
+            this.second !== this.selectedGame.secondScore || !!this.reason);
+    }
+
     loadWeek(): void {
         this.details = undefined;
         this.selectGame(null);

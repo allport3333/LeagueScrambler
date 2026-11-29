@@ -30,6 +30,9 @@
             <label>Team B <input type="number" min="0" max="10000" [(ngModel)]="second" (ngModelChange)="impact = undefined" [disabled]="busy"></label>
             <label>Reason <input type="text" maxlength="500" [(ngModel)]="reason" (ngModelChange)="impact = undefined" [disabled]="busy"></label>
             <button mat-stroked-button type="button" (click)="submit(false)" [disabled]="busy || first === null || second === null || !reason.trim()">Preview changes</button>
+            @if (initialWeekId && dirty) {
+                <button mat-stroked-button type="button" (click)="selectGame(selectedGame)" [disabled]="busy">Discard Score Correction Draft</button>
+            }
         </div>
     }
     @if (impact; as review) {

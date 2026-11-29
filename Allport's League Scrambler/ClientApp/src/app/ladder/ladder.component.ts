@@ -1,5 +1,5 @@
 import { openLadderScoreSheets } from './ladder-score-sheet';
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, HostListener, Input, OnInit, Output, ViewChild } from '@angular/core';
 import { DatePipe, DecimalPipe, formatDate, Location, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -35,6 +35,7 @@ export class LadderComponent implements OnInit {
     @ViewChild(LadderWeekReviewComponent) weekReview?: LadderWeekReviewComponent;
     @Output() claimPlayer = new EventEmitter<void>();
     @ViewChild('facilityEditor') facilityEditor?: EventFacilityComponent;
+    @ViewChild('finalizedCorrection') finalizedCorrection?: LadderScoreCorrectionComponent;
     guided = false;
     playerView = false;
     initialSetup = false;
@@ -46,9 +47,25 @@ export class LadderComponent implements OnInit {
     private readonly setupTitles = ['League Details','Ladder Season Rules','Register Players','Choose First Date','Initial Court Placement','Review Setup'];
     private readonly weekTitles = ['Select or Prepare Week','Review Court Assignments','Attendance and Substitutes','Generate Games',
         'Review and Print Matchups','Enter Scores','Review Weekly Results','Preview Movement','Finalize Week','Publish Next Week'];
-    readonly views: View[] = ['Courts','Attendance and Substitutes','Weekly Games','Results','Ladder Standings','Movement History','Season Schedule'];
-    readonly operationViews: View[] = ['Courts','Attendance and Substitutes','Weekly Games','Season Schedule'];
-    readonly reportingViews: View[] = ['Results','Ladder Standings','Movement History'];
+    readonly sections: ReadonlyArray<{ key: string; label: string; view: View }> = [
+        { key: 'courts', label: 'Courts', view: 'Courts' },
+        { key: 'attendance', label: 'Attendance', view: 'Attendance and Substitutes' },
+        { key: 'games', label: 'Games', view: 'Weekly Games' },
+        { key: 'schedule', label: 'Schedule', view: 'Season Schedule' },
+        { key: 'results', label: 'Results', view: 'Results' },
+        { key: 'standings', label: 'Standings', view: 'Ladder Standings' },
+        { key: 'movement', label: 'Movement', view: 'Movement History' },
+        { key: 'corrections', label: 'Corrections', view: 'Corrections' }
+    ];
+    focusedSection?: string;
+    private sectionStrip?: HTMLElement;
+    @ViewChild('sectionTabs') set sectionTabs(ref: ElementRef<HTMLElement> | undefined) {
+        this.sectionStrip = ref?.nativeElement;
+        this.revealSelectedSection();
+    }
+    get activeSection(): string {
+        return this.sections.find(section => section.view === this.view)?.key ?? 'courts';
+    }
     view: View = 'Courts';
     weeks: LadderWeek[] = [];
     details?: LadderDetails;
@@ -105,9 +122,10 @@ export class LadderComponent implements OnInit {
         if (!this.home) this.leagues.selectNavigationLeague(this.leagueId).subscribe();
         this.playerView = !!this.route.snapshot.data['playerView'];
         const requested = this.home ? null : this.route.snapshot.data['playerView'] ?? this.route.snapshot.queryParamMap.get('view');
-        if (this.views.includes(requested as View)) this.view = requested as View;
+        const section = this.sections.find(item => item.view === requested || item.key === requested);
+        if (section && section.view !== 'Corrections') this.view = section.view;
         if (!this.playerView && !this.guided && !this.home) {
-            if (requested === 'Corrections' || requested === 'Correction History') this.view = 'Corrections';
+            if (section?.view === 'Corrections' || requested === 'Correction History') this.view = 'Corrections';
             if (requested === 'Weekly Standings') { this.view = 'Ladder Standings'; this.weeklyStanding = true; }
         }
         this.historyPlayer = Number(this.route.snapshot.queryParamMap.get('playerId')) || 0;
@@ -323,8 +341,12 @@ export class LadderComponent implements OnInit {
         this.rememberStep();
         if (this.loaded) requestAnimationFrame(() => document.getElementById('ladder-step-heading')?.focus());
     }
+    get correctionDraftPending(): boolean {
+        return !!(this.weekReview?.dirty || this.finalizedCorrection?.dirty);
+    }
     async canLeaveWizard(): Promise<boolean> {
-        if (this.weekReview?.dirty) return this.confirm({title:'Discard correction draft?',message:'The reviewed correction has not been saved.',action:'Discard Draft',tone:'danger'});
+        if (this.finalizedCorrection?.busy) return false;
+        if (this.correctionDraftPending) return this.confirm({title:'Discard correction draft?',message:'The reviewed correction has not been saved.',action:'Discard Draft',tone:'danger'});
         if (!this.guided && !this.scoreDrafts.length && !this.assignmentsDirty) return true;
         if (this.busy || this.stepSaving || this.facilityEditor?.busy) return false;
         return !(this.guided ? this.wizardDirty : this.scoreDrafts.length || this.assignmentsDirty) || this.confirm({title:'Leave with unsaved changes?',
@@ -629,13 +651,64 @@ export class LadderComponent implements OnInit {
             !this.assignments.some(slot => slot.playingPlayerId === id && slot.playerId !== id);
     }
     openView(view: View, court?: number | null): void {
-        if (this.weekReview?.dirty && view !== this.view) { this.error = 'Apply or discard the correction draft before changing sections.'; return; }
+        if ((this.correctionDraftPending || this.finalizedCorrection?.busy) && view !== this.view) { this.error = 'Apply or discard the correction draft before changing sections.'; return; }
         if (this.substituteDrafts.length && view !== 'Courts' && view !== 'Attendance and Substitutes') {
             this.error = 'Save substitute changes before leaving the court roster.';
             return;
         }
+        const changed = view !== this.view;
         this.view = view;
         this.viewCourt = court === undefined ? this.defaultCourt(view) : court;
+        if (changed) {
+            this.focusedSection = undefined;
+            this.saveSectionInUrl();
+            this.revealSelectedSection();
+        }
+    }
+    setWeeklyStanding(weekly: boolean): void {
+        this.weeklyStanding = weekly;
+        this.saveSectionInUrl();
+    }
+    private saveSectionInUrl(): void {
+        if (this.guided || this.home || this.playerView) return;
+        const [path, search] = this.location.path().split('?');
+        const query = new URLSearchParams(search);
+        query.set('view', this.view === 'Ladder Standings' && this.weeklyStanding ? 'Weekly Standings' : this.activeSection);
+        this.location.replaceState(path, query.toString());
+    }
+    onSectionKeydown(event: KeyboardEvent): void {
+        const strip = this.sectionStrip;
+        if (!strip || !(event.target instanceof HTMLButtonElement)) return;
+        const tabs = Array.from(strip.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+        const index = tabs.indexOf(event.target);
+        if (index < 0) return;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+            event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length :
+            event.key === 'ArrowRight' ? (index + 1) % tabs.length : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        const tab = tabs[next];
+        this.focusedSection = tab.dataset['section'];
+        tab.focus({preventScroll: true});
+        this.revealSection(strip, tab);
+    }
+    onSectionFocusout(event: FocusEvent): void {
+        if (!this.sectionStrip?.contains(event.relatedTarget as Node | null)) this.focusedSection = undefined;
+    }
+    @HostListener('window:resize')
+    revealSelectedSection(): void {
+        const strip = this.sectionStrip;
+        if (!strip) return;
+        requestAnimationFrame(() => {
+            const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]');
+            if (tab) this.revealSection(strip, tab);
+        });
+    }
+    private revealSection(strip: HTMLElement, tab: HTMLElement): void {
+        const viewport = strip.getBoundingClientRect();
+        const item = tab.getBoundingClientRect();
+        if (item.left < viewport.left) strip.scrollLeft += item.left - viewport.left;
+        else if (item.right > viewport.right) strip.scrollLeft += item.right - viewport.right;
     }
     private defaultCourt(view: View): number | null {
         if (view === 'Weekly Games') return this.nextUnfinished?.court ?? 1;
@@ -646,7 +719,7 @@ export class LadderComponent implements OnInit {
         if (results) this.resultsCourt = court;
     }
     async selectWeek(id: number): Promise<void> {
-        if (this.weekReview?.dirty) { this.error = 'Apply or discard the correction draft before changing weeks.'; return; }
+        if (this.correctionDraftPending || this.finalizedCorrection?.busy) { this.error = 'Apply or discard the correction draft before changing weeks.'; return; }
         if (this.guided) {
             if (!await this.canLeaveWizard()) return;
             await this.run(async () => {

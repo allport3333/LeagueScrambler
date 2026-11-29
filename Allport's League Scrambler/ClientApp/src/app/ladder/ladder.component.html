@@ -124,7 +124,7 @@
       }
     </div>
   }
-  @if (view === 'Season Schedule') {
+  @if (!details && view === 'Season Schedule') {
     <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container>
   }
   @if (loaded && !weeks.length && view !== 'Season Schedule') {
@@ -173,18 +173,18 @@
         </div>
         <div class="week-controls no-print">
           <label>League week
-            <select aria-label="League week" [ngModel]="selectedWeek" (ngModelChange)="selectWeek($event)" [disabled]="busy || weekReview?.dirty">
+            <select aria-label="League week" [ngModel]="selectedWeek" (ngModelChange)="selectWeek($event)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">
               @for (week of weeks; track week.id) {
                 <option [ngValue]="week.id">Week {{ week.weekNumber }} · {{ week.gameDate }} · {{ week.status ?? (week.finalizedUtc ? 'Finalized' : 'Prepared') }}</option>
               }
             </select>
           </label>
-          <button type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy || weekReview?.dirty">Reload Week</button>
+          <button type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">Reload Week</button>
           @if (weeks[0]?.id !== selectedWeek) {
-            <button type="button" (click)="selectWeek(weeks[0].id)" [disabled]="busy || weekReview?.dirty">Open Current Week</button>
+            <button type="button" (click)="selectWeek(weeks[0].id)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">Open Current Week</button>
           }
           @if (nextWeek; as next) {
-            <button type="button" (click)="openPublishedWeek(next.id)" [disabled]="busy || weekReview?.dirty">View Next Week</button>
+            <button type="button" (click)="openPublishedWeek(next.id)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">View Next Week</button>
           }
         </div>
         @if (view === 'Courts' && canEditCourts && attendanceReady && !current.games.length) {
@@ -206,28 +206,29 @@
         }
       </dl> }
     </section>
-    @if (view === 'Courts' && awaitingRegistration) {
-      <section class="ladder-panel court-empty">
-        <h3>Register players to fill the courts</h3>
-        <p>Week {{ current.week.weekNumber }} has {{ requiredPlayers }} playing positions. Players must be registered in the league before you can place them. Sign-in is separate.</p>
-        <a class="primary-action" routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a>
-      </section>
-    }
-    <nav class="week-navigation no-print" aria-label="Ladder sections">
-      <div aria-label="Weekly operations">
-        @for (section of operationViews; track section) {
-          <button type="button" [attr.aria-pressed]="view === section" (click)="openView(section)">{{ section }}</button>
+    <div #sectionTabs class="week-navigation no-print" role="tablist" aria-label="Ladder Management sections"
+         (keydown)="onSectionKeydown($event)" (focusout)="onSectionFocusout($event)">
+      @for (section of sections; track section.key) {
+        @if (section.view !== 'Corrections' || canManage) {
+          <button type="button" role="tab" [id]="'ladder-tab-' + section.key" [attr.data-section]="section.key"
+                  [attr.aria-selected]="view === section.view"
+                  [attr.aria-controls]="view === section.view ? 'ladder-section-panel' : null"
+                  [attr.tabindex]="(focusedSection ?? activeSection) === section.key ? 0 : -1"
+                  (click)="view !== section.view && openView(section.view)">{{ section.label }}</button>
         }
-      </div>
-      <div aria-label="Results and administration">
-        @for (section of reportingViews; track section) {
-          <button type="button" [attr.aria-pressed]="view === section" (click)="openView(section)">{{ section }}</button>
-        }
-        @if (canManage) { <button type="button" class="corrections-tab" [attr.aria-pressed]="view === 'Corrections'" (click)="openView('Corrections')">Corrections</button> }
-      </div>
-    </nav>
+      }
+    </div>
+    <section id="ladder-section-panel" role="tabpanel" [attr.aria-labelledby]="'ladder-tab-' + activeSection" tabindex="0">
     @switch (view) {
+      @case ('Season Schedule') { <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container> }
       @case ('Courts') {
+        @if (awaitingRegistration) {
+          <section class="ladder-panel court-empty">
+            <h3>Register players to fill the courts</h3>
+            <p>Week {{ current.week.weekNumber }} has {{ requiredPlayers }} playing positions. Players must be registered in the league before you can place them. Sign-in is separate.</p>
+            <a class="primary-action" routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a>
+          </section>
+        }
         <ng-container *ngTemplateOutlet="courtWorkspace; context: {$implicit: current}"></ng-container>
       }
       @case ('Attendance and Substitutes') {
@@ -247,7 +248,7 @@
           @if (current.week.finalizedUtc) {
             <section class="ladder-panel correction-score-panel">
               @for (weekId of [current.week.id]; track weekId) {
-                <app-ladder-score-correction [leagueId]="leagueId" [initialWeekId]="weekId" (corrected)="reloadAfterCorrection(); weekReview?.loadHistory()" />
+                <app-ladder-score-correction #finalizedCorrection [leagueId]="leagueId" [initialWeekId]="weekId" (corrected)="reloadAfterCorrection(); weekReview?.loadHistory()" />
               }
             </section>
           }
@@ -255,8 +256,8 @@
       }
       @case ('Ladder Standings') {
         <div class="toolbar standings-switch">
-          <button type="button" [attr.aria-pressed]="!weeklyStanding" (click)="weeklyStanding=false">Season Standings</button>
-          <button type="button" [attr.aria-pressed]="weeklyStanding" (click)="weeklyStanding=true">Weekly Standings &amp; Movement</button>
+          <button type="button" [attr.aria-pressed]="!weeklyStanding" (click)="setWeeklyStanding(false)">Season Standings</button>
+          <button type="button" [attr.aria-pressed]="weeklyStanding" (click)="setWeeklyStanding(true)">Weekly Standings &amp; Movement</button>
         </div>
         @if (weeklyStanding) {
           @for (weekId of [current.week.id]; track weekId) {
@@ -266,6 +267,7 @@
       }
       @case ('Movement History') { <ng-container *ngTemplateOutlet="historyWorkspace"></ng-container> }
     }
+    </section>
   }
   }
 </section>

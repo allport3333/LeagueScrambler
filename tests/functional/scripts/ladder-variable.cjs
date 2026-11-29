@@ -112,7 +112,12 @@ withPickupTestHost(async origin => {
         await expect(page.getByRole('tab',{name:'League Setup',exact:true})).toBeVisible();
         await expect(page.getByRole('tab',{name:'Ladder Weeks',exact:true})).toHaveCount(0);
         await page.goto(origin+'/ladder/'+small.id+'?week='+smallFirst.id+'&view=Corrections');
-        await expect(btn('Corrections')).toHaveAttribute('aria-pressed','true');
+        const strip=page.getByRole('tablist',{name:'Ladder Management sections'});
+        const tabs=strip.getByRole('tab');
+        const tab=name=>strip.getByRole('tab',{name,exact:true});
+        const expectSelectedTab=name=>expect(tab(name)).toHaveAttribute('aria-selected','true');
+        await expectSelectedTab('Corrections');
+        expect(await tabs.allTextContents()).toEqual(['Courts','Attendance','Games','Schedule','Results','Standings','Movement','Corrections']);
         const screenshots=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'leaguehub-ladder-layout-'));
         console.log('Ladder layout screenshots '+screenshots);
         for(const width of [2560,1920,1440,1024,768,390]) {
@@ -124,6 +129,14 @@ withPickupTestHost(async origin => {
                     .filter(el=>el.right>innerWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)));
                 throw error;
             }
+            await expect.poll(()=>strip.evaluate(element=>{
+                const viewport=element.getBoundingClientRect();
+                const items=[...element.querySelectorAll('[role="tab"]')];
+                const active=element.querySelector('[aria-selected="true"]').getBoundingClientRect();
+                return items.every(item=>item.getBoundingClientRect().top===items[0].getBoundingClientRect().top) &&
+                    active.left>=viewport.left-1 && active.right<=viewport.right+1 &&
+                    (innerWidth!==390 || element.scrollWidth>element.clientWidth);
+            })).toBe(true);
             await expect(page.locator('.correction-editor')).toBeVisible();
             if(width >= 1440) {
                 const bounds=await page.locator('.correction-editor').boundingBox();
@@ -131,12 +144,50 @@ withPickupTestHost(async origin => {
             }
             await page.screenshot({path:require('path').join(screenshots,'corrections-'+width+'.png'),fullPage:true});
         }
+        const touch=await context.newCDPSession(page);
+        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+        await strip.scrollIntoViewIfNeeded();
+        const bounds=await strip.boundingBox();
+        const startScroll=await strip.evaluate(element=>element.scrollLeft);
+        const swipeX=Math.round(bounds.x+40), swipeY=Math.round(bounds.y+bounds.height/2);
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:swipeX,y:swipeY}]});
+        for(const distance of [25,55,90,130,160]) {
+            await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:swipeX+distance,y:swipeY}]});
+        }
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await expect.poll(()=>strip.evaluate(element=>element.scrollLeft)).toBeLessThan(startScroll);
+        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+        await touch.detach();
+        await expectSelectedTab('Corrections');
+        await tab('Corrections').focus();
+        await page.keyboard.press('Home');
+        await expect(tab('Courts')).toBeFocused();
+        await expectSelectedTab('Corrections');
+        await page.keyboard.press('ArrowRight');
+        await expect(tab('Attendance')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expectSelectedTab('Attendance');
+        await expect(page.getByRole('tabpanel').getByRole('heading',{name:'Attendance and Substitutes'})).toBeVisible();
+        await page.reload();
+        await expectSelectedTab('Attendance');
+        await tab('Schedule').click();
+        await expect(page.getByRole('tabpanel').getByRole('heading',{name:'Season Schedule'})).toBeVisible();
+        await tab('Movement').click();
+        await expect(page.getByRole('tabpanel').getByRole('heading',{name:'Movement History'})).toBeVisible();
+        await tab('Movement').focus();
+        await page.keyboard.press('End');
+        await expect(tab('Corrections')).toBeFocused();
+        await page.keyboard.press('Space');
+        await expectSelectedTab('Corrections');
         await page.setViewportSize({width:1440,height:900});
         await page.getByLabel('Correction',{exact:true}).selectOption('placement');
         const playerSelect=page.getByLabel('Correction player',{exact:true});
         await playerSelect.selectOption({index:1});
         await page.getByLabel('Exchange with',{exact:true}).selectOption({index:4});
         await page.getByLabel('Correction reason').fill('Exchange positions before play');
+        await tab('Courts').click();
+        await expectSelectedTab('Corrections');
+        await expect(page.getByLabel('Correction reason')).toHaveValue('Exchange positions before play');
         const reviewed=page.waitForResponse(r=>r.url().endsWith('/review-preview'));
         await btn('Preview Correction').click();
         const response=await reviewed;
@@ -331,13 +382,15 @@ withPickupTestHost(async origin => {
         await selectedWeek(4);
         await btn('Open Current Week').click();
         await selectedWeek(5);
+        await expectSelectedTab('Standings');
         await page.reload();
         await selectedWeek(5);
+        await expectSelectedTab('Standings');
         await weekSelector.selectOption({index:1});
         await selectedWeek(4);
         await page.goto(origin+'/ladder/'+mixed.id);
         await selectedWeek(4);
-        await btn('Ladder Standings').click();
+        await tab('Standings').click();
         await btn('Weekly Standings & Movement').click();
         await expect(page.getByRole('region',{name:'Weekly standings and movement'}).getByText('Administrative override',{exact:false})).toHaveCount(2);
         const latestOfficial=await json(get(url));
