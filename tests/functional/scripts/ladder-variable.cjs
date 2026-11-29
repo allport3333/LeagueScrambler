@@ -97,6 +97,8 @@ withPickupTestHost(async origin => {
         const small=await league(8,'four');
         await page.goto(origin+'/league-management?leagueId='+small.id+'&view=settings');
         await page.getByLabel('Number of courts',{exact:true}).fill('2');
+        const rulesPanel=page.getByRole('region',{name:'Ladder Rules',exact:true});
+        await expect.poll(async()=>Math.round((await rulesPanel.boundingBox())?.width ?? 0)).toBeGreaterThan(1100);
         await page.getByLabel('Players per court',{exact:true}).selectOption({label:'4 · Two versus two'});
         await page.getByLabel('Players moving each way per boundary').fill('1');
         await btn('Review Rule Changes').click();
@@ -110,7 +112,13 @@ withPickupTestHost(async origin => {
         await page.getByRole('tab',{name:'Ladder Weeks',exact:true}).click();
         for(const width of [1920,1440,768,390]) {
             await page.setViewportSize({width,height:900});
-            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            try { await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
+            catch(error) {
+                console.error('Overflow at '+width,await page.evaluate(() => [...document.querySelectorAll('body *')]
+                    .map(el=>({tag:el.tagName,className:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right)}))
+                    .filter(el=>el.right>innerWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)));
+                throw error;
+            }
             await expect(btn('Correction History')).toBeVisible();
         }
         await page.setViewportSize({width:1440,height:900});

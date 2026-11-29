@@ -1049,7 +1049,7 @@ Apply Top Players (Male Standings)
 <mat-tab label="League Settings">
   @if (isLadderFormat) {
     @for (eventId of [leagueId]; track eventId) {
-      <div class="management-setup-grid ladder-setup-grid"><app-ladder-setup [leagueId]="eventId" /></div>
+      <div class="management-setup-grid ladder-setup-grid"><app-ladder-setup class="setup-facility" [leagueId]="eventId" /></div>
     }
   }
   <div class="container-fluid">

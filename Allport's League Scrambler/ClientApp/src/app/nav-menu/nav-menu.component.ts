@@ -172,6 +172,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         this.queueLayout();
         this.widthObserver = new ResizeObserver(() => this.queueLayout());
         this.widthObserver.observe(this.navigationBar.nativeElement);
+        this.widthObserver.observe(document.documentElement);
         this.widthObserver.observe(this.widthProbe.nativeElement);
     }
     ngDoCheck() {
@@ -190,10 +191,11 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         const style = getComputedStyle(bar);
         const leading = bar.querySelector('.event-controls, .session-status');
         const reserved = (leading?.getBoundingClientRect().width || 0) + 2 * parseFloat(style.columnGap);
-        const available = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - reserved;
+        const width = Math.min(bar.clientWidth, document.documentElement.clientWidth);
+        const available = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - reserved;
         // Keep a compact phone header even when the signed-out links happen to fit.
         const phoneHeaderWidth = 30 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-        this.compact = bar.clientWidth < phoneHeaderWidth ||
+        this.compact = width < phoneHeaderWidth ||
             this.widthProbe.nativeElement.getBoundingClientRect().width + 4 > available;
         if (!this.compact) this.collapse();
     }
