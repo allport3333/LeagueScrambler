@@ -38,6 +38,30 @@ for (var trial = 0; trial < 100; trial++)
         }
     }
 }
+foreach (var size in new[] {4, 6, 8})
+{
+    var roster = Enumerable.Range(1,size).ToArray();
+    var full = Generate(roster);
+    Require(full.Length == UniqueGames(size), "Wrong complete rotation length.");
+    for (var count = 1; count <= full.Length; count++)
+    {
+        var draw = Generate(roster,count);
+        Require(draw.Length == count && draw.All(game => game.First.Length == size/2 &&
+            game.Second.Length == size/2 && game.First.Concat(game.Second).Order().SequenceEqual(roster)), "Invalid or incomplete court partition.");
+        Require(draw.Select(game => string.Join(",",game.First)).Distinct().Count() == count, "Repeated court partition.");
+        Require(draw.Select(game => string.Join(",",game.First)).SequenceEqual(Generate(roster.Reverse().ToArray(),count)
+            .Select(game => string.Join(",",game.First))), "Short rotation changed with roster input order.");
+        int[] Exposure(Game[] games) => roster.SelectMany((id,i) => roster.Skip(i+1).Select(other =>
+            games.Count(game => game.First.Contains(id) == game.First.Contains(other)))).ToArray();
+        int Variance(int[] exposure) => exposure.Sum(value => value*value);
+        Require(Variance(Exposure(draw)) <= Variance(Exposure(full.Take(count).ToArray())), "Rotation is less balanced than naive enumeration.");
+        if (count == full.Length) Require(Exposure(draw).Distinct().Count() == 1, "Complete rotation has unequal pairs.");
+        var results = ScoreCourt(roster.Select(id => new Slot(id,id)).ToArray(),
+            Enumerable.Repeat(new Score(15,11),count).ToArray(), savedGames:draw, gameCount:count);
+        Require(results.Sum(row => row.RawPoints) == count*(size/2)*(15+11), "Nonstandard scoring lost points.");
+    }
+    Reject<ArgumentException>(() => Generate(roster,full.Length+1));
+}
 Reject<ArgumentException>(() => Generate([1, 2, 3, 4, 5, 5]));
 Require(IsFinalScore(new Score(15, 0), 15, 1) && IsFinalScore(new Score(18, 16), 15, 2)
     && !IsFinalScore(new Score(15, 14), 15, 2) && !IsFinalScore(new Score(25, 0), 15, 1), "Scoring boundaries failed.");

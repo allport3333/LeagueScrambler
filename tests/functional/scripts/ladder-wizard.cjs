@@ -75,8 +75,14 @@ withPickupTestHost(async (origin,restart) => {
         await stage('League Details');
         await button('Continue').click();
         await stage('Ladder Season Rules');
+        await page.getByRole('link',{name:'Open Ladder Rules in League Settings'}).click();
         await expect(page.getByLabel('Number of courts')).toHaveValue('4');
-        await button('Save & Continue').click();
+        await button('Review Rule Changes').click();
+        await button('Save Ladder Rules').click();
+        await expect(page.getByText('Ladder rules saved.',{exact:true})).toBeVisible();
+        await page.goto(origin+'/ladder/'+id+'/wizard?step=2&setup=1');
+        await stage('Ladder Season Rules');
+        await button('Continue').click();
         await stage('Register Players');
         await expect(button('Continue')).toBeDisabled();
         await expect(page.getByText('0 registered · 24 playing positions.',{exact:false})).toBeVisible();

@@ -95,8 +95,10 @@ async function withPickupTestHost(run, testAssembly = assembly) {
         if (initialized?.code !== 0)
             throw new Error('Disposable Pickup database initialization failed.\n' + (initialized?.error ?? initializer.output));
 
-        execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b',
-            '-i',path.resolve(__dirname,'../../../tools/pickup/011-LadderAttendanceReview.sql')]);
+        for (const migration of ['011-LadderAttendanceReview.sql','012-LadderRuleChanges.sql'])
+            execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b',
+                '-i',path.resolve(__dirname,'../../../tools/pickup',migration)]);
+
 
         async function startHost() {
             const host = launch(testAssembly);

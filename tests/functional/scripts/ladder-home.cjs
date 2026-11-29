@@ -22,7 +22,7 @@ function details(week) {
     const slots = Array.from({length:4},(_,index)=>index+1).flatMap(number =>
         players.filter((_,index)=>(week.id===upcoming.id ? nextCourt(index) : court(index))===number)
             .map((p,index)=>({court:number,seat:index+1,playerId:p.id,playingPlayerId:p.id,deduction:0})));
-    return {week,slots,players,rules:{courts:4},games:[],results:null,canManage:false};
+    return {week,slots,players,rules:{courts:4,playersPerCourt:6,gamesPerCourt:10},games:[],results:null,canManage:false};
 }
 
 (async()=>{

@@ -135,7 +135,7 @@
           <p class="muted">Save the rules and schedule the first Ladder night. Register players at any time, then use the court editor to assign them to the prepared week.</p>
           <ul class="checklist">
             <li><div><strong>Ladder rules</strong><small>{{ rulesConfigured ? 'Saved' : 'Not configured' }}</small></div>
-              <a routerLink="/league-management" [queryParams]="{leagueId,view:'setup'}">Configure Ladder Rules</a></li>
+              <a routerLink="/league-management" [queryParams]="{leagueId,view:'settings'}">Configure Ladder Rules</a></li>
             <li><div><strong>Player registration</strong><small>{{ roster.length }} registered · {{ requiredPlayers }} playing positions</small></div>
               <a routerLink="/league-management" [queryParams]="{leagueId,view:'players'}">Add Players</a></li>
             <li><div><strong>Initial courts</strong><small>Available after Week 1 has a date.</small></div></li>
@@ -152,8 +152,8 @@
           @if (rulesConfigured && rules; as configured) {
             <dl class="metrics">
               <div><dt>Courts</dt><dd>{{ configured.courts }}</dd></div>
-              <div><dt>Players per court</dt><dd>6</dd></div>
-              <div><dt>Games per court</dt><dd>10</dd></div>
+              <div><dt>Players per court</dt><dd>{{ configured.playersPerCourt }}</dd></div>
+              <div><dt>Games per court</dt><dd>{{ configured.gamesPerCourt }}</dd></div>
               <div><dt>Target score</dt><dd>{{ configured.target }}</dd></div>
               <div><dt>Players moving each way</dt><dd>{{ configured.exchanges }}</dd></div>
             </dl>
@@ -323,7 +323,7 @@
           @for (court of courts; track court) {
             <section class="ladder-card" [attr.aria-label]="'Court '+court">
               <div class="week-heading"><h3>Court {{ court }}</h3>
-                <span class="muted">{{ placedOnCourt(court) }} / 6 placed</span>
+                <span class="muted">{{ placedOnCourt(court) }} / {{ playersPerCourt }} placed</span>
               </div>
               @if (games(court).length && !guided) {
                 <progress [attr.aria-label]="'Scores saved for Court '+court" [value]="scoredOnCourt(court)" [max]="games(court).length"></progress>
@@ -377,8 +377,8 @@
                   }
                 </div>
               }
-              @if (placedOnCourt(court) < 6) {
-                <div class="open-positions"><span>{{ 6 - placedOnCourt(court) }} open</span>
+              @if (placedOnCourt(court) < playersPerCourt) {
+                <div class="open-positions"><span>{{ playersPerCourt - placedOnCourt(court) }} open</span>
                   @if (canEditCourts && showPlacementTools) { <button class="no-print" type="button" [attr.aria-label]="'Add player to Court '+court" (click)="focusPlacement(court)">Add Player</button> }
                 </div>
               }
@@ -478,6 +478,15 @@
 </ng-template>
 
 <ng-template #resultWorkspace let-current>
+        @if (current.results && resultGamePages.length > 1) {
+          <div class="toolbar no-print"><label>Game columns
+            <select aria-label="Game columns" [(ngModel)]="resultGamePage">
+              @for (page of resultGamePages; track page) {
+                <option [ngValue]="page">Games {{ page * 12 + 1 }}–{{ resultGameEnd(page) }}</option>
+              }
+            </select>
+          </label></div>
+        }
         @if (!guided) { <h2>Weekly Results</h2> }
         @if (current.results) { <p class="results-context">Week {{ current.week.weekNumber }} · {{ current.week.gameDate + 'T12:00:00Z' | date:'longDate':'UTC' }} ·
           {{ current.week.finalizedUtc ? 'Finalized' : 'Provisional' }}. {{ current.week.finalizedUtc ? 'Current Season Total includes finalized results through this week.' : 'Pending Season Total includes eligible points for this week.' }}</p> }
@@ -490,7 +499,7 @@
           @if (!viewCourt || viewCourt === court.number) {
           <section class="court-table"><h3>Ladder Court {{ court.number }}</h3>
             <div class="table-scroll desktop-results" role="region" tabindex="0" [attr.aria-label]="'Results for court '+court.number"><table>
-              <thead><tr><th scope="col">Player</th><th scope="col">Attendance</th>@for (game of games(court.number); track game.number) { <th scope="col">G{{ game.number }}</th> }
+              <thead><tr><th scope="col">Player</th><th scope="col">Attendance</th>@for (game of resultGames(court.number); track game.number) { <th scope="col">G{{ game.number }}</th> }
                 <th scope="col">Deduction</th><th scope="col">Night Total</th><th scope="col" class="season-column">Current Season Total</th>
                 @if (!current.week.finalizedUtc) { <th scope="col" class="season-column">Pending Season Total</th> }
                 <th scope="col">Sub %</th><th scope="col">Movement</th></tr></thead>
@@ -502,7 +511,7 @@
                       <a class="history-link no-print" [attr.aria-label]="'Movement history for '+name(row.playerId)" [routerLink]="['/ladder',leagueId,'play','history']" [queryParams]="{playerId:row.playerId}"
                         (click)="guided ? null : showPlayerHistory(row.playerId,$event)">History</a></th>
                     <td>{{ substituteLabel(assignedSlot(row.playerId)) || 'Played' }}</td>
-                    @for (game of games(court.number); track game.number) { <td>{{ gamePoint(row,game) ?? '—' }}</td> }
+                    @for (game of resultGames(court.number); track game.number) { <td>{{ gamePoint(row,game) ?? '—' }}</td> }
                     <td>{{ row.deduction }}</td><td><strong>{{ row.adjustedPoints }}</strong></td><td><strong>{{ seasonTotal(row.playerId) }}</strong></td>
                     @if (!current.week.finalizedUtc) { <td><strong>{{ pendingSeasonTotal(row) }}</strong></td> }
                     <td>{{ (subPercentAt(row.playerId) | number:'1.0-1') ?? '—' }}</td>
@@ -652,10 +661,11 @@
 <ng-template #publishWorkspace let-current>
   <section class="ladder-panel" [class.no-print]="!guided" aria-label="Next Ladder week">
     @if (nextWeek; as next) {
-      <h3>Week {{ next.weekNumber }} published</h3>
+      <h3>Week {{ next.weekNumber }} {{ publishedWeek?.slots?.length ? 'published' : 'prepared' }}</h3>
       <p>{{ next.gameDate + 'T12:00:00Z' | date:'fullDate':'UTC' }}</p>
+      @if (!publishedWeek?.slots?.length) { <p>Open the prepared week to save placements for the new court structure.</p> }
       <div class="courts movement-cards">
-        @for (court of courts; track court) {
+        @for (court of publishedCourts; track court) {
           <section class="ladder-card"><h4>Court {{ court }}</h4><ul>
             @for (slot of publishedSlots(court); track slot.playerId) { <li>{{ name(slot.playerId) }}</li> }
           </ul></section>
@@ -673,10 +683,14 @@
         <p>No upcoming league date is configured. This week’s results are finalized. If the season has ended, you’re done.</p>
         <a class="no-print" routerLink="/league-management" [queryParams]="{leagueId,view:'schedule'}">Manage League Schedule</a>
       }
-      <ng-container *ngTemplateOutlet="movementCards; context: {$implicit:savedMovement,label:'Next Court'}"></ng-container>
+      @if (nextStructureChanged) {
+        <p>The next week uses {{ current.nextRules.courts }} courts of {{ current.nextRules.playersPerCourt }} players. Save new placements after preparing it. This week’s movement remains in the historical results.</p>
+      } @else {
+        <ng-container *ngTemplateOutlet="movementCards; context: {$implicit:savedMovement,label:'Next Court'}"></ng-container>
+      }
       <div class="toolbar no-print">
         @if (current.nextScheduledDate) {
-          <button class="primary-action" type="button" (click)="publish()" [disabled]="busy">Publish Next Week</button>
+          <button class="primary-action" type="button" (click)="publish()" [disabled]="busy">{{ nextStructureChanged ? 'Prepare Week for Placement' : 'Publish Next Week' }}</button>
         }
         <button type="button" (click)="reloadPublication()" [disabled]="busy">Refresh Schedule</button>
       </div>
@@ -708,7 +722,13 @@
             @case (1) {
               <app-event-facility #facilityEditor [eventId]="leagueId" [manage]="true" [leagueName]="leagueName" />
             }
-            @case (2) { <app-ladder-setup [leagueId]="leagueId" [guided]="true" /> }
+            @case (2) {
+              <p>Configure Ladder Rules in League Settings before placing players.</p>
+              <div class="toolbar">
+                <a routerLink="/league-management" [queryParams]="{leagueId,view:'settings'}">Open Ladder Rules in League Settings</a>
+                <button type="button" (click)="refreshInitialSchedule()" [disabled]="busy">Refresh Ladder Rules</button>
+              </div>
+            }
             @case (3) { <ng-container *ngTemplateOutlet="registerWorkspace"></ng-container> }
             @case (4) {
               @if (details; as current) { <p>Week 1 is prepared for {{ current.week.gameDate }}.</p> }
@@ -761,7 +781,7 @@
               <div class="courts">
                 @for (court of courts; track court) {
                   <section class="ladder-card"><h3>Court {{ court }}</h3>
-                    <p>{{ occupiedSlots(court).length }} / 6 saved players · {{ games(court).length }} / 10 games</p>
+                    <p>{{ occupiedSlots(court).length }} / {{ playersPerCourt }} saved players · {{ games(court).length }} / {{ gamesPerCourt }} games</p>
                     @if (games(court)[0]; as game) {
                       <p><strong>Game 1 preview</strong><br>{{ names(game.teams.first) }} vs {{ names(game.teams.second) }}</p>
                     } @else { <p>{{ courtNames(court) }}</p> }
@@ -770,7 +790,7 @@
               </div>
               @if (gamesSaved) { <p role="status">{{ current.games.length }} matchups are saved. Continue to review the full draw.</p> }
               @else {
-                <p>Generate ten unique 3v3 matchups per court using the saved assignments.</p>
+                <p>Generate {{ gamesPerCourt }} unique {{ playersPerCourt / 2 }}v{{ playersPerCourt / 2 }} matchups per court using the saved assignments.</p>
                 <button type="button" class="primary-action" (click)="generate()" [disabled]="busy || !attendanceReady">Generate Games</button>
               }
             }

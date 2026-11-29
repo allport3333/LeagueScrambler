@@ -1047,6 +1047,11 @@ Apply Top Players (Male Standings)
   <mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts" [ladder]="isLadderFormat"></app-manage-schedule></mat-tab>
 }
 <mat-tab label="League Settings">
+  @if (isLadderFormat) {
+    @for (eventId of [leagueId]; track eventId) {
+      <div class="management-setup-grid ladder-setup-grid"><app-ladder-setup [leagueId]="eventId" /></div>
+    }
+  }
   <div class="container-fluid">
     <mat-card appearance="outlined" class="management-form-card management-settings-card" style="margin-top: 20px; margin-bottom: 20px; background-color: var(--hub-surface, #eeeeee)">
       <div style="margin: 20px;" class="tab-content d-flex flex-column align-items-center management-settings-grid">
@@ -1135,7 +1140,7 @@ Apply Top Players (Male Standings)
     }
     @if (isLadderFormat) {
       @for (eventId of [leagueId]; track eventId) {
-        <app-ladder-setup class="setup-facility" [leagueId]="eventId" (manageSchedule)="managementTabIndex=2" />
+        <button class="setup-facility" mat-stroked-button type="button" (click)="managementTabIndex=3">Configure Ladder Rules in League Settings</button>
         <details class="setup-facility">
           <summary>Advanced · Correct a Finalized Ladder Score</summary>
           <app-ladder-score-correction [leagueId]="eventId" />

@@ -57,21 +57,27 @@ export function openLadderScoreSheets(details: LadderDetails, league: string,
     const rows = (games: LadderGame[]) => games.map(game => `<tr><th scope="row">${game.number}</th>
         <td class="players">${players(game.teams.first)}</td><td>${score(game.firstScore)}</td>
         <td class="players">${players(game.teams.second)}</td><td>${score(game.secondScore)}</td></tr>`).join('');
-    const sheets = courts.map(court => {
+    const sheets = courts.flatMap(court => {
         const games = details.games.filter(game => game.court === court).sort((a,b) => a.number-b.number);
-        const matchup = `<section class="sheet">${heading(court, 'Score Sheet')}
-            <table><colgroup><col class="game"><col><col class="score"><col><col class="score"></colgroup>
-            <thead><tr><th>Game</th><th>Team A Players</th><th>Team A Score</th><th>Team B Players</th><th>Team B Score</th></tr></thead>
-            <tbody>${rows(games)}</tbody></table></section>`;
-        if (!options.tally) return matchup;
-        const slots = details.slots.filter(slot => slot.court === court).sort((a,b) => a.seat-b.seat);
-        const tally = slots.map(slot => `<tr><th class="players" scope="row">${escape(name(slot.playerId))}</th>
-            ${games.map(game => `<td>${options.savedScores ?
-                (game.teams.first.includes(slot.playerId) ? game.firstScore : game.secondScore) ?? '' : ''}</td>`).join('')}
-            <td></td></tr>`).join('');
-        return matchup + `<section class="sheet tally">${heading(court, 'Player Point Tally')}
-            <table><colgroup><col><col span="${games.length+1}"></colgroup><thead><tr><th>Player</th>
-            ${games.map(game => `<th>G${game.number}</th>`).join('')}<th>Total</th></tr></thead><tbody>${tally}</tbody></table></section>`;
+        const pageSize = details.rules.playersPerCourt === 8 ? 9 : 10;
+        const pages = Math.ceil(games.length / pageSize);
+        const slots = options.tally ? details.slots.filter(slot => slot.court === court).sort((a,b) => a.seat-b.seat) : [];
+        return Array.from({length:pages},(_,page) => {
+            const pageGames = games.slice(page * pageSize,(page+1) * pageSize);
+            const pageLabel = pages > 1 ? ' · Page '+(page+1)+' of '+pages : '';
+            const matchup = `<section class="sheet">${heading(court, 'Score Sheet'+pageLabel)}
+                <table><colgroup><col class="game"><col><col class="score"><col><col class="score"></colgroup>
+                <thead><tr><th>Game</th><th>Team A Players</th><th>Team A Score</th><th>Team B Players</th><th>Team B Score</th></tr></thead>
+                <tbody>${rows(pageGames)}</tbody></table></section>`;
+            if (!options.tally) return matchup;
+            const tally = slots.map(slot => `<tr><th class="players" scope="row">${escape(name(slot.playerId))}</th>
+                ${pageGames.map(game => `<td>${options.savedScores ?
+                    (game.teams.first.includes(slot.playerId) ? game.firstScore : game.secondScore) ?? '' : ''}</td>`).join('')}
+                <td></td></tr>`).join('');
+            return matchup + `<section class="sheet tally">${heading(court, 'Player Point Tally'+pageLabel)}
+                <table><colgroup><col><col span="${pageGames.length+1}"></colgroup><thead><tr><th>Player</th>
+                ${pageGames.map(game => `<th>G${game.number}</th>`).join('')}<th>Total</th></tr></thead><tbody>${tally}</tbody></table></section>`;
+        });
     });
     renderMatchupPrint(popup, 'Ladder Score Sheets', '<div class="print-tools"><button type="button" id="print">Print</button><button type="button" id="close">Close preview</button></div>'+sheets.join(''), styles);
     popup.document.getElementById('print')?.addEventListener('click', () => popup.print());
