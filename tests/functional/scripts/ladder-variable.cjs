@@ -54,6 +54,20 @@ withPickupTestHost(async origin => {
         const saved=await json(get(url));
         return json(post(url+'/games',{version:saved.week.version}));
     }
+    async function enterFirstScore(first,second) {
+        const stage=page.locator('.wizard-stage');
+        for (const title of ['Review and Print Matchups','Enter Scores']) {
+            if (await stage.locator('#ladder-step-heading').textContent() !== title)
+                await stage.getByRole('button',{name:'Continue',exact:true}).click();
+            await expect(stage.locator('#ladder-step-heading')).toHaveText(title);
+        }
+        await page.getByLabel('Court 1 game 1 team A score',{exact:true}).fill(String(first));
+        const teamB=page.getByLabel('Court 1 game 1 team B score',{exact:true});
+        await teamB.fill(String(second));
+        const saved=page.waitForResponse(response=>response.request().method()==='PUT' && response.url().endsWith('/games/1/1'));
+        await teamB.press('Enter');
+        assert.ok((await saved).ok());
+    }
     async function scoreAndFinalize(url) {
         let saved=await json(get(url));
         const rows=saved.games.map(g=>({court:g.court,game:g.number,first:saved.rules.target,second:saved.rules.target-saved.rules.margin}));
@@ -100,8 +114,18 @@ withPickupTestHost(async origin => {
         const smallDraw=await json(get(smallUrl));
         assert.equal(smallDraw.games.length,6);
         assert.ok(smallDraw.games.every(game=>game.teams.first.length===2 && game.teams.second.length===2));
+        await enterFirstScore(15,14);
         await scoreAndFinalize(smallUrl);
-        await next(smallUrl,2);
+        const smallSecond=await next(smallUrl,2);
+        const smallSecondUrl=small.root+'/'+smallSecond.id;
+        const originalNext=await json(get(smallSecondUrl));
+        const moreCourts={...originalNext.rules,courts:3};
+        const courtImpact=await saveRules(small.root,moreCourts,true);
+        assert.equal(courtImpact.slotsToReplace,8);
+        assert.equal(courtImpact.capacityChange,4);
+        assert.equal((await json(get(smallSecondUrl))).slots.length,0);
+        assert.equal((await json(get(small.root+'/roster'))).players.length,8);
+        assert.equal((await json(get(smallUrl))).slots.length,8);
 
         const mixed=await league(16,'mixed');
         const six={courts:2,playersPerCourt:6,gamesPerCourt:10,target:15,margin:1,exchanges:2};
@@ -172,7 +196,7 @@ withPickupTestHost(async origin => {
         const pdf=await printed.pdf({preferCSSPageSize:true});
         assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,4);
         await printed.close();
-        await json(put(url+'/games/1/1',{version:full.week.version,first:17,second:15}));
+        await enterFirstScore(17,15);
         assert.equal((await post(mixed.root+'/setup/preview',{rules:eight,applyPrepared:true})).status(),409);
         await scoreAndFinalize(url);
         assert.equal((await post(mixed.root+'/setup/preview',{rules:eight,applyPrepared:true})).status(),400);
