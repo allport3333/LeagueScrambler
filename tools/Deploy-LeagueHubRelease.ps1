@@ -47,12 +47,13 @@ if (!(Test-Path -LiteralPath (Join-Path $destination 'web.config'))) { throw 'Th
 
 $configuration = Join-Path $destination 'web.config'
 function Confirm-ProductionConnection([bool] $AllowBackup = $false) {
+    $connectionStage = 'reading live configuration'
     try {
         [xml]$xml = Get-Content -LiteralPath $configuration -Raw
         $setting = @($xml.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
         if ($setting.Count -gt 1) { throw 'Duplicate setting' }
         $value = if ($setting.Count -eq 1) { $setting[0].GetAttribute('value') }
-        else {
+        elseif (!($AllowBackup -and $ProductionConnectionBackup)) {
             $name = 'LEAGUESCRAMBLER_DB_CONNECTION'
             $effective = Get-WebConfigurationProperty -PSPath ('IIS:\Sites\'+$site.Name) -Name 'value' -Filter (
                 "system.webServer/aspNetCore/environmentVariables/environmentVariable[@name='$name']") -ErrorAction SilentlyContinue
@@ -63,23 +64,26 @@ function Confirm-ProductionConnection([bool] $AllowBackup = $false) {
             }
         }
         if (!$value -and $AllowBackup -and $ProductionConnectionBackup) {
+            $connectionStage = 'reading the verified backup setting'
             [xml]$previous = Get-Content -LiteralPath $ProductionConnectionBackup -Raw
             $knownSetting = @($previous.SelectNodes("//aspNetCore/environmentVariables/environmentVariable[@name='LEAGUESCRAMBLER_DB_CONNECTION']"))
             if ($knownSetting.Count -ne 1) { throw 'Missing or duplicate backup setting' }
             $value = $knownSetting[0].GetAttribute('value')
             $script:connectionToCarryForward = $value
         }
+        $connectionStage = 'validating the database target'
         $connection = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
         if ($connection.DataSource -ne 'localhost' -or $connection.InitialCatalog -ne 'LeagueScrambler' -or
             $connection.IntegratedSecurity -or !$connection.UserID -or !$connection.Password) { throw 'Unexpected database target or authentication' }
         $client = [System.Data.SqlClient.SqlConnection]::new($connection.ConnectionString)
         try {
+            $connectionStage = 'opening the production SQL connection'
             $client.Open()
             $probe = $client.CreateCommand()
             $probe.CommandText = 'SELECT DB_NAME()'
             if ($probe.ExecuteScalar() -ne 'LeagueScrambler') { throw 'Wrong connected database' }
         } finally { $client.Dispose() }
-    } catch { throw 'Production IIS does not supply a working localhost LeagueScrambler SQL-authenticated connection for the new release.' }
+    } catch { throw 'Production IIS does not supply a working localhost LeagueScrambler SQL-authenticated connection for the new release.' + " Preflight stage: $connectionStage." }
 }
 $script:connectionToCarryForward = $null
 Confirm-ProductionConnection $true
