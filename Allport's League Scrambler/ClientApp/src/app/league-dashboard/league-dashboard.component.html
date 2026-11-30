@@ -25,7 +25,7 @@
     <div style="display: flex; justify-content: center; margin-top: 20px;">
       <mat-tab-group [(selectedIndex)]="activeDashboardTab" class="compact-tabs dashboard-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
         <mat-tab label="Standings">
-          <app-league-team-standings [leagueId]="selectedLeagueId"></app-league-team-standings>
+          <app-league-team-standings [leagueId]="selectedLeagueId" [leagueName]="selectedLeagueName"></app-league-team-standings>
         </mat-tab>
         <!-- TAB #1: Schedule -->
         <mat-tab label="Schedule">

@@ -26,6 +26,7 @@ const fixture = {maxRounds: 10, playerScores: [
 
 (async () => {
     let response = fixture;
+    let teamStandings = [];
     let leagueLabel = league.leagueName;
     let standingsMode = 'round';
     const browser = await chromium.launch({channel: 'chrome'});
@@ -51,6 +52,7 @@ const fixture = {maxRounds: 10, playerScores: [
                 numberOfSubsAllowed: '0', dropLowest: '1', subScorePercent: '50', standingsType: standingsMode
             }[url.searchParams.get('settingName')]};
             else if (api.includes('/getbyleague')) json = response;
+            else if (api.includes('/league-standings/')) json = teamStandings;
             return route.fulfill({json});
         });
         const page = await context.newPage();
@@ -192,6 +194,68 @@ const fixture = {maxRounds: 10, playerScores: [
             await page.screenshot({path: path.join(output, 'winter-readable-' + width + '.png')});
             await dialog.getByRole('button', {name: 'Fit Entire Standings'}).click();
         }
+        await dialog.getByRole('button', {name: 'Close'}).click();
+
+        teamStandings = Array.from({length: 36}, (_, i) => ({
+            teamId: i + 1, teamName: i === 0 ? 'Winter Warriors with a Long Team Name' : 'Winter Team ' + i,
+            division: i % 2 === 0 ? 'Silver' : 'Gold', wins: i % 10, losses: 12 - (i % 10), totalPoints: 110.5 + i
+        }));
+        await page.setViewportSize({width: 1440, height: 900});
+        await page.goto(origin + '/league-dashboard?leagueId=101');
+        const teamsRoot = page.locator('app-league-team-standings');
+        const sectionGrid = teamsRoot.locator('.division-standings-grid');
+        const shareTeamStandings = teamsRoot.getByRole('button', {name: 'Share Standings'});
+        await expect(shareTeamStandings).toBeVisible();
+        const tables = await sectionGrid.getByRole('table').evaluateAll(elements => elements.map(table => ({
+            division: table.closest('.division-standings').querySelector('h3').textContent.trim(),
+            rows: Array.from(table.tBodies[0].rows, row => Array.from(row.cells, cell => cell.textContent.trim()))
+        })));
+        assert.deepEqual(tables.map(table => table.division), ['Gold', 'Silver']);
+        assert.equal(tables.flatMap(table => table.rows).length, 36);
+        const buttonRect = await shareTeamStandings.boundingBox();
+        const gridRect = await sectionGrid.boundingBox();
+        assert.ok(buttonRect.y >= gridRect.y + gridRect.height);
+        assert.ok(Math.abs(buttonRect.x + buttonRect.width / 2 - gridRect.x - gridRect.width / 2) < 2);
+
+        await shareTeamStandings.click();
+        const teamImage = dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 36 ranked teams'});
+        await expect(teamImage).toBeVisible();
+        const teamInk = await page.evaluate(() => window.standingsInk);
+        assert.ok(teamInk.findIndex(cell => cell.text === 'Gold') < teamInk.findIndex(cell => cell.text === 'Silver'));
+        for (const column of ['Rank', 'Team Name', 'Wins', 'Losses', 'Total Points']) {
+            assert.ok(teamInk.some(cell => cell.text === column), column);
+        }
+        assert.ok(!teamInk.some(cell => cell.text === 'K/Q Score'));
+        for (const [rank, name, wins, losses, points] of tables.flatMap(table => table.rows)) {
+            const index = teamInk.findIndex(cell => cell.text === name);
+            assert.ok(index > 0, name);
+            assert.deepEqual(teamInk.slice(index - 1, index + 4).map(cell => cell.text), [rank, name, wins, losses, points]);
+        }
+        const teamDownload = page.waitForEvent('download');
+        await dialog.getByRole('link', {name: 'Download Image'}).click();
+        const teamPng = path.join(output, 'ww-winter-2026-league-standings.png');
+        await (await teamDownload).saveAs(teamPng);
+        assert.ok(fs.readFileSync(teamPng).readUInt32BE(16) >= 3000);
+        for (const width of [1440, 768, 390]) {
+            await page.setViewportSize({width, height: 900});
+            await expect(teamImage).toBeVisible();
+            await expect.poll(() => teamImage.evaluate(image => image.naturalHeight > image.naturalWidth)).toBe(width < 1000);
+            await page.screenshot({path: path.join(output, 'team-standings-preview-' + width + '.png')});
+        }
+        await dialog.getByRole('button', {name: 'Readable Size'}).click();
+        await expect.poll(() => region.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+        await dialog.getByRole('button', {name: 'Fit Entire Standings'}).click();
+        await expect.poll(() => region.evaluate(element => element.scrollWidth === element.clientWidth)).toBe(true);
+        await dialog.getByRole('button', {name: 'Copy Image'}).click();
+        await expect(dialog.getByRole('status')).toHaveText('Standings image copied.');
+        await dialog.getByRole('button', {name: 'Close'}).click();
+        await expect(shareTeamStandings).toBeFocused();
+
+        teamStandings = teamStandings.slice(0, 3).map(team => ({...team, division: null}));
+        await page.goto(origin + '/league-dashboard?leagueId=101');
+        await shareTeamStandings.click();
+        await expect(dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 3 ranked teams'})).toBeVisible();
+        assert.equal(await page.evaluate(() => window.standingsInk.filter(cell => cell.text === 'General').length), 1);
         console.log('Standings image verification passed. PNG and Chrome screenshots:', output);
     } finally {
         await browser.close();

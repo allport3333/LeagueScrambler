@@ -154,6 +154,7 @@ export class LeagueStandingsComponent implements OnInit {
             columns: ['Rank', 'Name', 'K/Q Score', ...this.standingsRounds.map(round => period + ' ' + round),
                 'Total Points', ...(includeWins ? ['Total Wins'] : [])],
             adjustment,
+            highlightColumn: 2,
             rows: this.sharePlayers.map((player, index) => {
                 const totals = player as PlayerScoreGroup & {totalScoreBeforeReduction?: number; totalWins?: number};
                 return [

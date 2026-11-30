@@ -10,7 +10,10 @@ export interface StandingsImageData {
     subtitle: string;
     columns: string[];
     rows: StandingsImageCell[][];
-    adjustment: string;
+    adjustment?: string;
+    highlightColumn?: number;
+    rankedItemLabel?: string;
+    groups?: {start: number; label: string; background: string; foreground: string}[];
 }
 
 const fontSize = 14;
@@ -30,7 +33,11 @@ export function measureStandingsImage(data: StandingsImageData) {
         for (const row of data.rows) width = Math.max(width, context.measureText(row[column].text).width);
         return Math.ceil(width) + (column === 1 ? 24 : 14);
     });
-    const panelWidth = widths.reduce((sum, width) => sum + width, 0);
+    const groups = data.groups ?? [];
+    const groupWidth = Math.max(0, ...groups.map(group => Math.ceil(context.measureText(group.label).width) + 24));
+    const columnsWidth = widths.reduce((sum, width) => sum + width, 0);
+    const panelWidth = Math.max(groupWidth, columnsWidth);
+    widths[1] += panelWidth - columnsWidth;
     context.font = 'bold 28px Arial, sans-serif';
     const titleWidth = Math.ceil(context.measureText(data.title).width);
     context.font = regular;
@@ -44,14 +51,29 @@ export function measureStandingsImage(data: StandingsImageData) {
         hasDropped ? 'Bold red: dropped score' : ''
     ].filter(Boolean).join('  |  ');
     const textWidth = Math.max(titleWidth, subtitleWidth, Math.ceil(context.measureText(legend).width));
-    return {widths, panelWidth, legend, textWidth, rows: data.rows.length};
+    return {widths, panelWidth, legend, textWidth, rows: data.rows.length, groups};
 }
 
 type StandingsImageMetrics = ReturnType<typeof measureStandingsImage>;
 
+function getPanelRange(rows: number, panels: number, index: number) {
+    const size = Math.floor(rows / panels);
+    const remainder = rows % panels;
+    const start = index * size + Math.min(index, remainder);
+    return {start, end: start + size + (index < remainder ? 1 : 0)};
+}
+
 export function fitStandingsImage(metrics: StandingsImageMetrics, availableWidth: number, availableHeight: number, readableSize = false) {
     const dimensions = (panelCount: number) => {
-        const panelRows = Math.ceil(metrics.rows / panelCount);
+        let panelRows = Math.ceil(metrics.rows / panelCount);
+        if (metrics.groups.length) {
+            panelRows = 0;
+            for (let panel = 0; panel < panelCount; panel++) {
+                const {start, end} = getPanelRange(metrics.rows, panelCount, panel);
+                const internalGroups = metrics.groups.filter(group => group.start > start && group.start < end).length;
+                panelRows = Math.max(panelRows, end - start + internalGroups + 1);
+            }
+        }
         const gridWidth = metrics.panelWidth * panelCount + gap * (panelCount - 1);
         const width = Math.max(gridWidth, metrics.textWidth) + padding * 2;
         const gridBottom = headerY + (panelRows + 1) * rowHeight;
@@ -99,7 +121,7 @@ export async function renderStandingsImage(data: StandingsImageData, metrics: St
     context.textAlign = 'center';
     context.fillStyle = '#ffffff';
     context.font = 'bold 28px Arial, sans-serif';
-    context.fillText(data.title, width / 2, 30);
+    context.fillText(data.title, width / 2, data.subtitle ? 30 : 37);
     context.font = regular;
     context.fillStyle = '#dce7f4';
     context.fillText(data.subtitle, width / 2, 56);
@@ -108,8 +130,8 @@ export async function renderStandingsImage(data: StandingsImageData, metrics: St
         cells.forEach((cell, column) => {
             const cellWidth = widths[column];
             const header = row === -1;
-            context.fillStyle = header ? '#294766' : cell.substitute ? '#eadcf2' : column === 2 ? '#e2efe5' :
-                column === 0 ? '#e1ebf6' : row % 2 === 0 ? '#ffffff' : '#f5f8fc';
+            context.fillStyle = header ? '#294766' : cell.substitute ? '#eadcf2' : column === data.highlightColumn ? '#e2efe5' :
+                column === 0 && data.highlightColumn != null ? '#e1ebf6' : row % 2 === 0 ? '#ffffff' : '#f5f8fc';
             context.fillRect(x, y, cellWidth, rowHeight);
             context.strokeStyle = header ? '#58718c' : '#ccd8e4';
             context.strokeRect(x, y, cellWidth, rowHeight);
@@ -120,14 +142,30 @@ export async function renderStandingsImage(data: StandingsImageData, metrics: St
             x += cellWidth;
         });
     };
-    let firstRow = 0;
+    let groupIndex = -1;
     for (let panel = 0; panel < panelCount; panel++) {
         const x = (width - gridWidth) / 2 + panel * (panelWidth + gap);
         drawRow(data.columns.map(text => ({text})), x, headerY, -1);
-        const rowsInPanel = Math.floor(data.rows.length / panelCount) + (panel < data.rows.length % panelCount ? 1 : 0);
-        data.rows.slice(firstRow, firstRow + rowsInPanel).forEach((cells, index) =>
-            drawRow(cells, x, headerY + (index + 1) * rowHeight, index));
-        firstRow += rowsInPanel;
+        const {start, end} = getPanelRange(data.rows.length, panelCount, panel);
+        let y = headerY + rowHeight;
+        for (let index = start; index < end; index++) {
+            const startsGroup = metrics.groups[groupIndex + 1]?.start === index;
+            if (startsGroup) groupIndex++;
+            const group = metrics.groups[groupIndex];
+            if (group && (index === start || startsGroup)) {
+                context.fillStyle = group.background;
+                context.fillRect(x, y, panelWidth, rowHeight);
+                context.strokeStyle = '#ccd8e4';
+                context.strokeRect(x, y, panelWidth, rowHeight);
+                context.fillStyle = group.foreground;
+                context.font = bold;
+                context.textAlign = 'left';
+                context.fillText(group.label, x + 10, y + rowHeight / 2);
+                y += rowHeight;
+            }
+            drawRow(data.rows[index], x, y, index - start);
+            y += rowHeight;
+        }
     }
     if (legend) {
         context.font = regular;

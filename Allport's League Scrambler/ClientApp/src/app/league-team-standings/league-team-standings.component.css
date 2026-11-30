@@ -32,6 +32,7 @@
 .league-standings-panel { width: 98%; margin-inline: auto; }
 .division-standings-grid { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center; }
 .division-standings { flex: 1 1 29rem; min-width: 0; }
+.standings-share-action { display: flex; justify-content: center; margin: 1rem auto; }
 @media (max-width: 767px) {
     .division-standings { flex-basis: 100%; }
 }

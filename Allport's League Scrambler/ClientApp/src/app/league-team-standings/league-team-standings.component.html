@@ -45,6 +45,9 @@
         </div>
       }
     </div>
+    <div class="standings-share-action">
+      <button mat-stroked-button type="button" (click)="shareStandings()">Share Standings</button>
+    </div>
   </div>
 } @else if (!loading && !error) {
   <p style="text-align: center;">No standings available for this league.</p>

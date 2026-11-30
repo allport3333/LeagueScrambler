@@ -1,7 +1,10 @@
 import { onLeagueResume } from '../pwa/pending-work.service';
-import { Component, Input, OnChanges, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Input, OnChanges, OnDestroy, ChangeDetectionStrategy, ElementRef, SimpleChanges, inject } from '@angular/core';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { Subscription } from 'rxjs';
 import { StatisticsService } from '../services/statistics.service';
+import { StandingsShareDialogComponent } from '../league-standings/standings-share-dialog.component';
+import { StandingsImageData } from '../league-standings/standings-image';
 
 @Component({
     selector: 'app-league-team-standings',
@@ -12,6 +15,7 @@ import { StatisticsService } from '../services/statistics.service';
 })
 export class LeagueTeamStandingsComponent implements OnChanges, OnDestroy {
     @Input() leagueId!: number; // Input from the dashboard
+    @Input() leagueName: string | null = null;
     standings: any[] = [];
     divisions: { [key: string]: any[] } = {}; // To group standings by division
 
@@ -19,12 +23,25 @@ export class LeagueTeamStandingsComponent implements OnChanges, OnDestroy {
     error = '';
     private request: Subscription;
     private loadedLeague: number | null = null;
+    private readonly dialog = inject(MatDialog);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+    private shareDialogRef?: MatDialogRef<StandingsShareDialogComponent>;
     constructor(private statisticsService: StatisticsService) {
         onLeagueResume(() => { if (this.leagueId && !this.loading) this.loadStandings(); });
     }
 
-    ngOnChanges(): void { this.loadStandings(); }
-    ngOnDestroy(): void { this.request?.unsubscribe(); }
+    ngOnChanges(changes: SimpleChanges): void {
+        if (changes['leagueId']) {
+            this.shareDialogRef?.close();
+            this.loadStandings();
+        } else if (changes['leagueName']) {
+            this.updateSharePreview();
+        }
+    }
+    ngOnDestroy(): void {
+        this.request?.unsubscribe();
+        this.shareDialogRef?.close();
+    }
 
     loadStandings(): void {
         this.request?.unsubscribe();
@@ -46,9 +63,54 @@ export class LeagueTeamStandingsComponent implements OnChanges, OnDestroy {
                 this.standings = data;
                 this.processDivisions();
                 this.loading = false;
+                this.updateSharePreview();
             },
             error: failed
         });
+    }
+
+    shareStandings(): void {
+        if (!this.standings.length || this.shareDialogRef) return;
+        const ref = this.dialog.open(StandingsShareDialogComponent, {
+            data: this.getStandingsImageData(), width: '98dvw', maxWidth: '98dvw', height: '94dvh',
+            maxHeight: '94dvh', ariaLabel: 'Share Standings'
+        });
+        this.shareDialogRef = ref;
+        ref.afterClosed().subscribe(() => { this.shareDialogRef = undefined; });
+    }
+
+    private updateSharePreview(): void {
+        this.shareDialogRef?.componentInstance?.setData(this.getStandingsImageData());
+    }
+
+    private getStandingsImageData(): StandingsImageData {
+        const rows: StandingsImageData['rows'] = [];
+        const groups: NonNullable<StandingsImageData['groups']> = [];
+        const styles = getComputedStyle(this.host.nativeElement);
+        const color = (property: string, fallback: string) => styles.getPropertyValue(property).trim() || fallback;
+        const divisionColors = {
+            'gold-division-header': color('--hub-gold', '#f4cf66'),
+            'silver-division-header': color('--hub-silver', '#dde3eb'),
+            'bronze-division-header': color('--hub-bronze', '#cd7f32'),
+            'default-header': color('--hub-silver', '#e0e0e0')
+        };
+        for (const division of Object.keys(this.divisions).sort()) {
+            const teams = this.divisions[division];
+            if (!teams.length) continue;
+            const header = this.getDivisionHeaderClass(division);
+            groups.push({start: rows.length, label: division, background: divisionColors[header],
+                foreground: color('--hub-text', '#192e48')});
+            for (const team of teams) {
+                rows.push([team.rank, team.teamName, team.wins, team.losses, team.totalPoints]
+                    .map(value => ({text: String(value ?? '')})));
+            }
+        }
+        return {
+            title: [this.leagueName, 'League Standings'].filter(Boolean).join(' '),
+            subtitle: '',
+            columns: ['Rank', 'Team Name', 'Wins', 'Losses', 'Total Points'],
+            rows, groups, rankedItemLabel: 'teams'
+        };
     }
 
     getDivisionHeaderClass(divisionName: string): string {

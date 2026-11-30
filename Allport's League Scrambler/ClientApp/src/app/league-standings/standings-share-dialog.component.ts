@@ -120,7 +120,7 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
             if (this.closed || version !== this.renderVersion) return;
             this.clearImage();
             this.imageWidth = layout.width;
-            this.imageDescription = data.title + ', ' + data.rows.length + ' ranked players';
+            this.imageDescription = data.title + ', ' + data.rows.length + ' ranked ' + (data.rankedItemLabel ?? 'players');
             this.blob = blob;
             this.imageUrl = URL.createObjectURL(blob);
         } catch {
