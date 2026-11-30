@@ -35,6 +35,14 @@
             {{ standingsType === 'round' ? 'Show Standings by Matchup' : 'Show Standings by Round' }}
         </button>
 
+        <div class="standings-share-toolbar">
+            <button mat-stroked-button color="primary" type="button" (click)="shareStandings()"
+                    [disabled]="playerLoading || !!standingsError || !sharePlayers.length">
+                <mat-icon aria-hidden="true">image</mat-icon>
+                Share Standings
+            </button>
+        </div>
+
         <section class="standings-settings" *ngIf="userRole === 'Admin' || userRole === 'Manager'">
             <button mat-button type="button" class="mobile-settings-toggle" (click)="mobileSettingsOpen = !mobileSettingsOpen"
                     [attr.aria-expanded]="mobileSettingsOpen" aria-controls="standings-settings-controls">
@@ -93,7 +101,7 @@
 
                 <!-- OVERALL TAB (always shown) -->
                 <mat-tab label="Overall">
-                    <mat-tab-group [selectedIndex]="returnGenderIndex" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
+                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[0] ?? returnGenderIndex" (selectedIndexChange)="standingsGenderByDivision[0] = $event" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
 
                         <mat-tab label="Men's Standings">
                             <ng-container *ngTemplateOutlet="mobileStandings; context: { $implicit: maleStandings, group: 'overall-men' }"></ng-container>
@@ -242,7 +250,7 @@
 
                 <!-- DIVISION TABS (only assigned divisions show up here) -->
                 <mat-tab *ngFor="let div of divisions" [label]="div.leagueDivisionCode">
-                    <mat-tab-group [selectedIndex]="returnGenderIndex" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
+                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[div.leagueDivisionId] ?? returnGenderIndex" (selectedIndexChange)="standingsGenderByDivision[div.leagueDivisionId] = $event" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
 
                         <mat-tab label="Men's Standings"
                                  *ngIf="divisionMaleStandings[div.leagueDivisionId] && divisionMaleStandings[div.leagueDivisionId].length > 0">

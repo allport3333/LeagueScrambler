@@ -105,3 +105,4 @@
     .mobile-rankings thead th:nth-child(2) { width: 35%; }
     .mobile-rankings thead th:nth-child(n+3) { width: 18%; }
 }
+.standings-share-toolbar { display: flex; justify-content: center; margin: 0 auto 1rem; }

@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatDialog } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
@@ -10,7 +11,7 @@ import { PageLoadingComponent } from '../page-loading.component';
 import { onLeagueResume } from '../pwa/pending-work.service';
 /* league-standings.component.ts */
 
-import { Component, Input, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Input, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { PlayerScoresResponse, PlayerScoreGroup } from '../data-models/playerScoresResponse';
 import { PlayerService } from '../services/player.service';
@@ -20,6 +21,8 @@ import { LoginService } from '../services/login.service';
 import { ActivatedRoute } from '@angular/router';
 import { forkJoin, Subscription } from 'rxjs';
 import { transformKingQueenStandings } from './king-queen-standings';
+import { StandingsShareDialogComponent } from './standings-share-dialog.component';
+import { StandingsImageData } from './standings-image';
 
 @Component({
     selector: 'app-league-standings',
@@ -96,6 +99,8 @@ export class LeagueStandingsComponent implements OnInit {
     mobileSettingsOpen = false;
     mobileExpandedPlayers: { [key: string]: boolean } = {};
     returnGenderIndex = 0;
+    readonly standingsGenderByDivision: Record<number, number> = {};
+    private readonly shareDialog = inject(MatDialog);
     private returnModeApplied = false;
     private returnTabsApplied = false;
     private navigationLeagueResolved = false;
@@ -106,6 +111,50 @@ export class LeagueStandingsComponent implements OnInit {
             Number.isFinite(Number(score.unadjustedScore)) && Number(score.score) < Number(score.unadjustedScore);
     }
     subAdjustmentLabel(): string { return Number(this.subScorePercent) === 50 ? '½' : this.subScorePercent + '%'; }
+
+    private get shareWomen(): boolean {
+        if (this.selectedDivisionId && !this.divisionMaleStandings[this.selectedDivisionId]?.length) return true;
+        if (this.selectedDivisionId && !this.divisionFemaleStandings[this.selectedDivisionId]?.length) return false;
+        return (this.standingsGenderByDivision[this.selectedDivisionId] ?? this.returnGenderIndex) === 1;
+    }
+
+    get sharePlayers(): PlayerScoreGroup[] {
+        if (!this.selectedDivisionId) return (this.shareWomen ? this.femaleStandings : this.maleStandings) ?? [];
+        return (this.shareWomen ? this.divisionFemaleStandings : this.divisionMaleStandings)[this.selectedDivisionId] ?? [];
+    }
+
+    shareStandings(): void {
+        const players = this.sharePlayers;
+        if (this.playerLoading || this.standingsError || !players.length) return;
+        const period = this.standingsType === 'round' ? 'Round' : 'Matchup';
+        const includeWins = this.standingsType === 'round' || !!this.lastResult?.matchupWins;
+        const division = this.divisions.find(item => item.leagueDivisionId === this.selectedDivisionId);
+        const adjustment = this.subAdjustmentLabel();
+        const data: StandingsImageData = {
+            title: [this.leagueName, this.shareWomen ? 'Queen Standings' : 'King Standings'].filter(Boolean).join(' '),
+            subtitle: [division?.leagueDivisionCode || 'Overall', 'By ' + period].join(' · '),
+            columns: ['Rank', 'Name', 'K/Q Score', ...this.standingsRounds.map(round => period + ' ' + round),
+                'Total Points', ...(includeWins ? ['Total Wins'] : [])],
+            adjustment,
+            rows: players.map((player, index) => {
+                const totals = player as PlayerScoreGroup & {totalScoreBeforeReduction?: number; totalWins?: number};
+                return [
+                    {text: String(index + 1)}, {text: player.playerName}, {text: String(player.totalScore ?? '')},
+                    ...this.standingsRounds.map((_, slot) => {
+                        const score = player.scores[slot] as (typeof player.scores)[number] & {isDropped?: boolean};
+                        const emphasized = this.hasSubAdjustment(score);
+                        return {text: String(score?.score ?? '') + (emphasized ? ' ' + adjustment : ''),
+                            emphasized, substitute: !!score?.isSubScore, dropped: score?.isDropped};
+                    }),
+                    {text: String(totals.totalScoreBeforeReduction ?? '')},
+                    ...(includeWins ? [{text: String(totals.totalWins ?? '')}] : [])
+                ];
+            })
+        };
+        this.shareDialog.open(StandingsShareDialogComponent, {
+            data, width: '96vw', maxWidth: '1500px', maxHeight: '95dvh', ariaLabel: 'Share Standings'
+        });
+    }
     profileQuery(player: PlayerScoreGroup): any {
         return {leagueId:this.selectedLeagueId,tab:'kq',fromStandings:'1',standingsMode:this.standingsType,
             divisionId:this.selectedDivisionId,gender:player.isMale?'men':'women',mobileFullTable:this.mobileFullTable?'1':'0'};
