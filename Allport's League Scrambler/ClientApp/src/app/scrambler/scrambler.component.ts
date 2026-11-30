@@ -64,6 +64,7 @@ export interface NightScramblerSettings {
     reviewedAttendance?: number[];
     excludedFromDraw?: number[];
     managedDirect?: boolean;
+    additionalDrawAfter?: number;
     appliedTopSource?: 'stored' | 'standings';
     topSource?: 'stored' | 'standings';
 }
@@ -106,6 +107,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     @Input() saveNightTopPlayers?: () => Promise<boolean>;
     @Input() nightSaving = false;
     @Input() nightReviewNumber?: number;
+    @Output() nightDrawViewed = new EventEmitter<number>();
     @Input() nightSavedScrambles: { scrambleNumber: number; expectedRounds: number; expectedGames: number; scoredGames: number }[] = [];
     @Output() nightDrawSaved = new EventEmitter<string>();
     @Output() nightScoresSaved = new EventEmitter<void>();
@@ -195,13 +197,13 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.managementNightDates = calendar?.dates ?? [];
             const query = this.router.parseUrl(this.nightLocation.path()).queryParams['date'];
             const requested = typeof query === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query) ? query : '';
-            this.managementNightChoice = requested || this.managementNightInProgressDates[0] ||
+            this.managementNightChoice = this.managementNightDay || requested || this.managementNightInProgressDates[0] ||
                 this.managementNightUnstartedDates.find(date => date >= calendar?.today) || '';
             this.managementNightManualDate = !!this.managementNightChoice &&
                 !this.managementNightDates.includes(this.managementNightChoice) &&
                 !sessions.some(night => night.date.startsWith(this.managementNightChoice));
-            if (!this.managementNight && !this.initialRosterLoading && requested && sessions.some(night => night.date.startsWith(requested)))
-                await this.openManagementNight(requested, false);
+            if (!this.managementNight && !this.initialRosterLoading && this.managementNightHasSession)
+                await this.openManagementNight(this.managementNightChoice, false);
             if (!calendar) this.managementNightError = 'Could not load scheduled dates. You can enter a date directly.';
         } catch {
             this.managementNightLeagueId = undefined;
@@ -215,6 +217,21 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return this.managementNights.some(night => night.date.slice(0,10) === this.managementNightChoice);
     }
 
+    get managementNightStatus(): string {
+        const selected = this.managementNights.find(night => night.date.slice(0,10) === this.managementNightChoice);
+        if (selected) return selected.completedUtc ? 'Completed' : 'In Progress';
+        return this.managementNightChoice ? 'Not started' : '';
+    }
+
+    async selectManagementNight(date: string): Promise<void> {
+        if (this.managementNightBusy) return;
+        const previous = this.managementNightChoice;
+        this.managementNightChoice = date;
+        this.managementNightError = '';
+        if (date === this.managementNightDay || !this.managementNightHasSession) return;
+        await this.changeManagementNight(date, false, previous);
+    }
+
     reloadManagementNights(): void {
         this.managementNightLeagueId = undefined;
         void this.loadManagementNightCalendar();
@@ -224,15 +241,22 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         if (this.tabGroup) this.tabGroup.selectedIndex = 2;
     }
 
-    async chooseManagementNight(): Promise<void> {
-        if (this.managementNightBusy || this.initialRosterLoading || !this.managementNightChoice) return;
-        const date = this.managementNightChoice;
+    async startManagementNight(): Promise<void> {
+        if (this.managementNightBusy || this.initialRosterLoading || !/^\d{4}-\d{2}-\d{2}$/.test(this.managementNightChoice) || this.managementNightHasSession) return;
+        await this.changeManagementNight(this.managementNightChoice, true, this.managementNightDay || this.managementNightChoice);
+    }
+
+    private async changeManagementNight(date: string, create: boolean, previousChoice: string): Promise<void> {
         this.managementNightBusy = true;
         this.managementNightError = '';
         try {
-            if (!await this.confirmManagementNightChange()) return;
-            await this.openManagementNight(date, true);
+            if (!await this.confirmManagementNightChange()) {
+                this.managementNightChoice = previousChoice;
+                return;
+            }
+            await this.openManagementNight(date, create);
         } catch (error) {
+            this.managementNightChoice = previousChoice;
             this.managementNightError = error?.error?.message || 'Could not open that league night. Refresh and try again.';
         } finally { this.managementNightBusy = false; }
     }
@@ -284,6 +308,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.generationAttempt = null;
         this.generatedInput = null;
         this.nightDrawRequestId = undefined;
+        this.nightAdditionalDrawAfter = undefined;
         this.generationFeedback = '';
         this.nightAttendance = [];
         this.nightAttendanceLoaded = false;
@@ -386,7 +411,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private nightDrawRequestId?: string;
-    private preparingAdditionalDraw = false;
+    private nightAdditionalDrawAfter?: number;
     private generatedConfiguration = '';
 
     get scoringChoices(): KingQueenTeam[] {
@@ -403,11 +428,12 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     this.selectedList.some(selected => selected.id === player.id)),
             top: this.displayTopPlayers.map(player => player.id), low: this.displayLowPlayers.map(player => player.id),
             history: this.listOfScrambleNumbers.slice(), prioritize: this.prioritizePreviousTeammates,
-            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightAppliedTopSource ?? 'stored', maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished, appliedTopSource: this.nightAppliedTopSource, reviewedAttendance: this.nightReviewedAttendance, excludedFromDraw: [...this.nightDrawExclusions].sort((a,b) => a-b), managedDirect: this.nightManagedDirect || undefined };
+            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightAppliedTopSource ?? 'stored', maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished, appliedTopSource: this.nightAppliedTopSource, reviewedAttendance: this.nightReviewedAttendance, excludedFromDraw: [...this.nightDrawExclusions].sort((a,b) => a-b), managedDirect: this.nightManagedDirect || undefined, additionalDrawAfter: this.nightAdditionalDrawAfter };
     }
 
     private restoreNightSettings(settings: NightScramblerSettings): void {
         this.nightManagedDirect = !!settings.managedDirect;
+        this.nightAdditionalDrawAfter = settings.additionalDrawAfter;
         this.nightReviewedAttendance = settings.reviewedAttendance;
         const selectedIds = new Set(settings.players.map(player => player.id));
         this.nightDrawExclusions = new Set(settings.excludedFromDraw ?? settings.reviewedAttendance?.filter(id => !selectedIds.has(id)));
@@ -550,9 +576,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             byes: distinct.filter(option => option.plan.extraByes > 0)};
     }
 
-    get nightDrawMatchupSizes() {
-        return matchupSizeBreakdown(this.listOfTeams.map(team => team.players.length));
-    }
 
     applyNightSuggestion(plan: { size?: number; count?: number; assigned: number; extraByes: number }): void {
         this.teamConfigurationMode = plan.size ? 'size' : 'count';
@@ -727,27 +750,25 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightDrawCheckBusy = false;
 
     async generateNightDraw(watch: boolean): Promise<void> {
-        if (!this.canPrepareNightDraw() || this.nightAttendanceEdit || this.nightDrawCheckBusy) return;
+        if (this.nightDrawOptionsDisabled || this.nightDrawContext?.completed || this.isScrambleSaved) return;
         this.nightDrawCheckBusy = true;
-        if (!this.sameRoster(this.selectedList.map(player => player.id), this.nightInitialSettings?.players.map(player => player.id) ?? [])) {
-            this.generationFeedback = 'Save the selections in Step 5 before generating teams.';
-            this.nightDrawCheckBusy = false;
-            return;
-        }
         try {
+            if (!this.sameRoster(this.selectedList.map(player => player.id), this.nightInitialSettings?.players.map(player => player.id) ?? [])) {
+                this.generationFeedback = 'Save the selections in Step 5 before generating teams.';
+                return;
+            }
             await firstValueFrom(this.nightHttp.get(this.nightDrawContext.url + '/roster', {params:{version:this.nightDrawContext.version}}));
+            if (this.listOfTeams.length && !await this.confirmAction({title:'Replace the unsaved draw?',
+                message:'A new proposal will replace the displayed teams. Saved scrambles stay in league history.', action:'Generate a new proposal'})) return;
+            this.watchScramble = watch;
+            await this.scramblePlayers();
         } catch (error) {
             this.generationFeedback = error?.error?.message || 'Could not verify attendance. Review Step 5 before generating.';
-            return;
         } finally { this.nightDrawCheckBusy = false; }
-        if (this.listOfTeams.length && !this.isScrambleSaved && !await this.confirmAction({title:'Replace the unsaved draw?',
-            message:'A new proposal will replace the displayed teams. Saved scrambles stay in league history.', action:'Generate a new proposal'})) return;
-        this.watchScramble = watch;
-        void this.scramblePlayers();
     }
 
     startAnotherNightDraw(): void {
-        this.preparingAdditionalDraw = true;
+        this.nightAdditionalDrawAfter = this.nightSavedScrambles.at(-1)?.scrambleNumber;
         this.nightParticipantsEstablished = false;
         this.nightReviewedAttendance = undefined;
         this.nightDrawExclusions.clear();
@@ -770,18 +791,52 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return this.confirmWorkspaceChanges(true, true);
     }
 
-    reviewNightDraw(number: number): void {
-        if (this.scoreEditorLoading || this.scoringScramble?.scrambleNumber === number &&
-            this.listOfRetrievedScrambleNumbers[0] === number && this.listOfTeams.length) return;
+    get savedNightDraw() {
+        if (!this.listOfTeams.length || !this.isScrambleSaved || this.scoreEditorLoading) return undefined;
+        const number = this.scrambleSelected ? this.listOfRetrievedScrambleNumbers[0] : this.scrambleNumber;
+        return this.nightSavedScrambles.find(draw => draw.scrambleNumber === number);
+    }
+
+    get nightDrawIssue(): string {
+        if (!this.nightInputsReady || !this.nightReviewReady) return 'Attendance and draw settings must be loaded before generating.';
+        if (this.nightAttendanceEdit) return 'Save pending attendance changes before generating.';
+        if (!this.selectedList.length) return 'Select players before generating teams.';
+        return this.nightCapacityError;
+    }
+
+    get nightDrawOptionsDisabled(): boolean {
+        return !!this.nightDrawIssue || this.generationBusy || this.teamSaveBusy ||
+            this.nightDrawCheckBusy || this.scoreEditorLoading || this.nightSaving;
+    }
+
+    async reviewNightDraw(number: number, userSelection = false): Promise<void> {
+        if (this.scoreEditorLoading || this.savedNightDraw?.scrambleNumber === number) return;
+        if (userSelection && this.listOfTeams.length && !this.isScrambleSaved &&
+            !await this.confirmAction({title:'Leave this draw proposal?', message:'The current proposal has not been saved.',
+                action:'View saved scramble'})) return;
         const choice = this.scoringChoices.find(row => row.scrambleNumber === number);
-        if (choice) void this.retrieveScramble(choice, false, false);
+        if (choice) await this.retrieveScramble(choice, false, false);
     }
 
     private showNightDrawOnEntry(): void {
-        if (this.nightStep !== 7) return;
+        if (this.nightStep !== 7 || !this.nightInputsReady || (this.listOfTeams.length && (!this.isScrambleSaved || !this.nightReviewNumber))) return;
         const latest = this.nightSavedScrambles.at(-1)?.scrambleNumber;
-        const number = this.nightReviewNumber ?? (this.listOfTeams.length || this.preparingAdditionalDraw ? undefined : latest);
-        if (number != null) this.reviewNightDraw(number);
+        const preparingAnother = !this.nightDrawContext?.completed && latest != null && latest === this.nightAdditionalDrawAfter;
+        const number = this.nightReviewNumber ?? (preparingAnother ? undefined : latest);
+        if (number != null) void this.reviewNightDraw(number);
+    }
+
+    private readonly knownDrawTopPlayers = new Map<string, number[]>();
+
+    private get displayedTopPlayerIds(): number[] {
+        const number = this.scrambleSelected ? this.listOfRetrievedScrambleNumbers[0] : this.scrambleNumber;
+        return this.generationResult?.retainedTopIds ?? this.knownDrawTopPlayers.get(this.leagueId + ':' + number) ?? [];
+    }
+
+    isDrawTopPlayer(id: number): boolean { return this.displayedTopPlayerIds.includes(id); }
+
+    private rememberDrawTopPlayers(number: number): void {
+        if (this.generationResult) this.knownDrawTopPlayers.set(this.leagueId + ':' + number, this.generationResult.retainedTopIds.slice());
     }
 
     replayNightProposal(): void {
@@ -789,7 +844,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.openScrambleDraft(buildScrambleDraft(this.listOfTeams.map(team => ({id: team.sortingId,
             playerIds: team.players.map(player => player.id)})), this.byePlayers.map(player => player.id),
             players.map(player => ({id: player.id, name: (player.firstName + ' ' + player.lastName).trim(),
-                gender: player.gender, isMale: player.isMale})), this.generationResult?.retainedTopIds ?? [],
+                gender: player.gender, isMale: player.isMale})), this.displayedTopPlayerIds,
             this.generatedInput?.lowIds ?? []), this.isScrambleSaved);
     }
 
@@ -1136,7 +1191,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
     ngOnChanges(changes: SimpleChanges): void {
         if (changes.nightStep && this.nightStep) this.manageScoresActive = this.nightStep === 8;
-        if (changes.nightStep || changes.nightReviewNumber) queueMicrotask(() => this.showNightDrawOnEntry());
+        if (changes.nightStep || changes.nightReviewNumber || changes.nightSavedScrambles) queueMicrotask(() => this.showNightDrawOnEntry());
         if (changes.nightStep && [2, 3, 5].includes(this.nightStep) && this.nightInputsReady)
             void this.reviewNightAttendance(this.nightDate);
         if (changes.nightStep && this.nightStep === 4) this.nightPrioritiesFeedback = '';
@@ -1239,6 +1294,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
     @ViewChild('matchupDiv') matchupDiv!: ElementRef;
     @ViewChild('saveTeamsDiv', { static: true }) saveTeamsDiv!: ElementRef;
+    @ViewChild('nightDrawResults') nightDrawResults?: ElementRef<HTMLElement>;
     @ViewChild('tabGroup', { static: true }) tabGroup: MatTabGroup; // ViewChild reference
     selectedRounds: number = 5; // Default to 5 rounds
     processedStandings: { playerName: string; scores: { roundId: number; score: number | string }[] }[] = [];
@@ -1488,8 +1544,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.queueMatchupLayout();
         const teams = this.listOfTeams;
         requestAnimationFrame(() => {
-            if (this.scoreDestroyed || this.matchupsDialogRef || this.listOfTeams !== teams || !this.saveTeamsDiv) return;
-            const section = this.saveTeamsDiv.nativeElement as HTMLElement;
+            const section = this.nightStep === 7 ? this.nightDrawResults?.nativeElement : this.saveTeamsDiv?.nativeElement as HTMLElement;
+            if (this.scoreDestroyed || this.matchupsDialogRef || this.listOfTeams !== teams || !section) return;
             const bounds = section.getBoundingClientRect();
             const nav = document.querySelector('app-nav-menu nav');
             const navStyle = nav && getComputedStyle(nav);
@@ -2395,6 +2451,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 if (this.nightStep && this.nightDate && !this.scoreDestroyed) {
                     this.nightInputsReady = true;
                     void this.reviewNightAttendance(this.nightDate);
+                    this.showNightDrawOnEntry();
                 }
                 else if (!this.scoreDestroyed) void this.loadManagementNightCalendar();
             });
@@ -2453,7 +2510,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     private selectDefaultScoreScramble(): void {
         if ((!this.manageScoresActive && this.nightStep !== 8) || this.scoreEditorLoading || this.scoreSaveBusy || this.scoreSubBusy ||
             this.scoreEditsPending || (this.scoringScramble && !this.scoreReopenLatest)) return;
-        const latest = this.scoringChoices.reduce<KingQueenTeam | null>((best, candidate) => {
+        const chosen = this.nightStep === 8 ? this.scoringChoices.find(draw => draw.scrambleNumber === this.nightReviewNumber) : undefined;
+        const latest = chosen ?? this.scoringChoices.reduce<KingQueenTeam | null>((best, candidate) => {
             if (!best) return candidate;
             const date = new Date(candidate.dateOfTeam).getTime();
             const bestDate = new Date(best.dateOfTeam).getTime();
@@ -4097,6 +4155,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.listOfRetrievedScrambleNumbers=[scramble.scrambleNumber];this.byePlayers=response.byePlayers||[];
                 this.savedPrintSignature=null;this.scrambleSelected=true;
                 this.rememberSavedTeams();
+                if (this.nightStep === 7) this.nightDrawViewed.emit(scramble.scrambleNumber);
             }
             this.showSaveRoundScores=true;
             if (automatic) this.scoreReopenLatest = false;
@@ -4282,6 +4341,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     byes:this.byePlayers.map(player=>player.id), avoidScrambles:this.listOfScrambleNumbers,
                     allowRepeats:!!this.generationResult?.repeatedPairs.length, fromManagement:!!this.managementNight}));
                 this.scrambleNumber = response.scrambleNumber;
+                this.rememberDrawTopPlayers(response.scrambleNumber);
                 submittedTeams.forEach((team,index)=>team.kingQueenTeamId=response.teamIds[index]);
                 this.rememberSavedTeams();
                 this.teamSaveFeedback = 'Teams saved successfully.';

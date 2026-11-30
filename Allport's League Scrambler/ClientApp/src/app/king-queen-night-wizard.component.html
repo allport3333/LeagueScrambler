@@ -89,7 +89,7 @@
       <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy || !!scrambler?.nightPrioritiesBusy" (selectStep)="move($event)" />
       <main [class.night-attendance-step]="step === 1" [class.night-configuration-step]="step === 2" [class.night-review-step]="step === 3">
         @if (initialSettings?.managedDirect && step >= 7) { <p class="night-management-origin">This night was started in King Queen Management.</p> }
-        <h2 [class.night-top-heading]="step === 4">Step {{ step }}{{ step === 4 ? ':' : ' ·' }} {{ titles[step - 1] }}</h2>
+        <h2 [class.night-centered-heading]="step === 4 || step === 7">Step {{ step }}{{ step === 4 ? ':' : ' ·' }} {{ titles[step - 1] }}</h2>
         @if (step === 1) {
           <p class="attendance-intro">{{ date | date:'fullDate' }} · Sign-ins are saved for this league night. Step 3 uses them to build the draw roster.</p>
           <app-sign-in [wizardNight]="{leagueId, date}" (openingPlayerMode)="rememberAttendanceReturn()" />
@@ -99,7 +99,7 @@
           <div [hidden]="step === 1 || step === 9">
             <app-scrambler-component [nightDate]="nightDate" [nightStep]="step" [nightSaving]="busy" [nightDrawContext]="drawContext"
                 [nightInitialSettings]="initialSettings" [saveNightTopPlayers]="persistTopPlayers" [nightReviewNumber]="reviewScrambleNumber" [nightSavedScrambles]="scrambles"
-                (nightDrawSaved)="drawSaved($event)" (nightScoresSaved)="refreshScrambles()" />
+                (nightDrawSaved)="drawSaved($event)" (nightDrawViewed)="rememberReviewedDraw($event)" (nightScoresSaved)="refreshScrambles()" />
           </div>
         }
         @if (step === 8) {
@@ -137,7 +137,7 @@
             } @else if (!completeScores) { <p>Save all planned scores before completing this night.</p> }
           </section>
         }
-        <footer>
+        <footer [class.night-draw-footer]="step === 7">
           @if (step === 5 && scrambler?.nightAttendanceEdit) {
             <button type="button" (click)="saveNightAttendance()" [disabled]="busy">Save Attendance Changes</button>
           }
@@ -148,9 +148,9 @@
               <button type="button" (click)="save('standings')" [disabled]="busy || !completeScores">Complete and View Standings</button>
               <button type="button" (click)="save('home')" [disabled]="busy || !completeScores">Complete and Go Home</button>
             } @else {
-              <button type="button" [class.primary]="step !== 4" (click)="save()" [disabled]="busy || scrambler?.nightPrioritiesBusy || scrambler?.scoreSaveBusy || (step === 3 && !scrambler?.nightReviewReady) || (step >= 2 && step <= 7 && !scrambler?.nightInputsReady)">{{ busy ? 'Saving…' : step >= 2 && step <= 7 && !scrambler?.nightInputsReady ? 'Loading settings…' : step === 7 ? 'Continue to Scores' : 'Save and Continue' }}</button>
+              <button type="button" [class.primary]="step !== 4" (click)="save()" [disabled]="busy || scrambler?.nightPrioritiesBusy || scrambler?.scoreSaveBusy || (step === 7 && !scrambler?.savedNightDraw) || (step === 3 && !scrambler?.nightReviewReady) || (step >= 2 && step <= 7 && !scrambler?.nightInputsReady)">{{ busy ? 'Saving…' : step >= 2 && step <= 7 && !scrambler?.nightInputsReady ? 'Loading settings…' : step === 7 ? (scrambler?.savedNightDraw ? 'Continue to Scores' : 'Save a Scramble to Continue') : 'Save and Continue' }}</button>
             }
-          } @else if (step < 9) { <button type="button" (click)="move(step + 1)">{{ step === 7 ? 'Continue to Scores' : 'Continue' }}</button> }
+          } @else if (step < 9) { <button type="button" (click)="move(step + 1)" [disabled]="step === 7 && !scrambler?.savedNightDraw">{{ step === 7 ? 'Continue to Scores' : 'Continue' }}</button> }
         </footer>
       </main>
     </div>

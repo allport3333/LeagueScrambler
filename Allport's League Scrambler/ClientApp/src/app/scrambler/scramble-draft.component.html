@@ -29,7 +29,7 @@
                         @for (player of [entry.player]; track player.id) {
                             <span class="pool-player" [class.top]="player.top" [class.in-flight]="moving?.player.id === player.id"
                                 [attr.data-pool]="player.id" [title]="player.name">
-                                @if (player.top) { <span aria-label="Top Player">&#9733;</span> }
+                                @if (player.top) { <span aria-hidden="true">&#9733;</span><span class="sr-only">Top player: </span> }
                                 <span class="name">{{ player.name }}</span>
                             </span>
                         }
@@ -59,7 +59,7 @@
                                                 <li class="assignment" [class.filled]="revealed(player.id)" [class.draft-female]="revealed(player.id) && player.gender === 'female'"
                                                     [class.draft-male]="revealed(player.id) && player.gender === 'male'" [attr.data-slot]="player.id">
                                                     @if (revealed(player.id)) {
-                                                        @if (player.top) { <span aria-label="Top Player" class="top-mark">&#9733;</span> }
+                                                        @if (player.top) { <span aria-hidden="true" class="top-mark">&#9733;</span><span class="sr-only">Top player: </span> }
                                                         <span class="name" [title]="player.name">{{ player.name }}</span>
                                                     }
                                                 </li>

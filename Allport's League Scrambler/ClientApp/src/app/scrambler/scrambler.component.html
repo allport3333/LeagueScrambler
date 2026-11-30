@@ -1,54 +1,69 @@
   @if (workspaceSection === 'scrambler' && !nightStep) {
+    @if (selectedLeagueDto?.eventTypeId === 1 && supportsKingQueen) {
+      <header class="king-queen-management-heading">
+        <h1>King Queen Management</h1>
+        <p>{{ selectedLeague }}</p>
+      </header>
+    }
     @if (showManagementNights) {
       <section class="management-night-panel" aria-labelledby="management-night-heading">
-        <h2 id="management-night-heading">League Night</h2>
-        @if (managementNight) {
-          <p class="management-night-status">
-            <strong>{{ managementNightDay + 'T12:00:00' | date:'longDate' }}</strong>
-            · {{ managementNight.completedUtc ? 'Completed' : 'In progress' }}
-            @if (activeNightScrambles.length) {
-              · {{ activeNightScrambles.length }} {{ activeNightScrambles.length === 1 ? 'scramble' : 'scrambles' }}
-              · {{ managementNightProgress.scored }} of {{ managementNightProgress.expected }} games scored
+        <div class="management-night-controls">
+          <div class="management-night-caption">
+            <label id="management-night-heading" for="management-night-date">League Night</label>
+            @if (managementNightStatus) {
+              <span class="management-night-status" role="status">{{ managementNightStatus }}</span>
             }
+          </div>
+          @if (managementNightManualDate) {
+            <input id="management-night-date" type="date" [ngModel]="managementNightChoice"
+              (ngModelChange)="selectManagementNight($event)" [disabled]="managementNightBusy">
+          } @else {
+            <select id="management-night-date" [ngModel]="managementNightChoice"
+              (ngModelChange)="selectManagementNight($event)" [disabled]="managementNightBusy">
+              <option value="">{{ managementNightBusy ? 'Loading nights…' : 'Choose a league night' }}</option>
+              @if (managementNightInProgressDates.length) {
+                <optgroup label="In Progress">
+                  @for (date of managementNightInProgressDates; track date) { <option [value]="date">{{ date + 'T12:00:00' | date:'EEEE, MMMM d, y' }}</option> }
+                </optgroup>
+              }
+              @if (managementNightUnstartedDates.length) {
+                <optgroup label="Scheduled">
+                  @for (date of managementNightUnstartedDates; track date) { <option [value]="date">{{ date + 'T12:00:00' | date:'EEEE, MMMM d, y' }}</option> }
+                </optgroup>
+              }
+              @if (managementNightCompletedDates.length) {
+                <optgroup label="Completed">
+                  @for (date of managementNightCompletedDates; track date) { <option [value]="date">{{ date + 'T12:00:00' | date:'EEEE, MMMM d, y' }}</option> }
+                </optgroup>
+              }
+            </select>
+          }
+          @if (managementNightChoice && !managementNightHasSession) {
+            <button mat-flat-button color="primary" type="button" (click)="startManagementNight()"
+              [disabled]="managementNightBusy || initialRosterLoading">Start Night</button>
+          }
+          @if (!managementNightBusy && !initialRosterLoading) {
+            <a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']"
+              [queryParams]="managementNightChoice ? {date: managementNightChoice} : {}">Open Wizard</a>
+          } @else {
+            <button mat-stroked-button type="button" disabled>Open Wizard</button>
+          }
+          <button mat-button type="button" [disabled]="managementNightBusy"
+            (click)="managementNightManualDate = !managementNightManualDate">{{ managementNightManualDate ? 'Show Scheduled Nights' : 'Choose Another Date' }}</button>
+        </div>
+        @if (managementNightError) {
+          <p class="management-night-detail" role="alert">{{ managementNightError }}
+            <button mat-button type="button" (click)="reloadManagementNights()" [disabled]="managementNightBusy">Refresh League Nights</button>
           </p>
         }
-        @if (managementNightError) { <p role="alert">{{ managementNightError }}</p> }
-        <div class="management-night-controls">
-          <label>
-            {{ managementNightManualDate ? 'League night date' : 'Scheduled or saved night' }}
-            @if (managementNightManualDate) {
-              <input type="date" [(ngModel)]="managementNightChoice" [disabled]="managementNightBusy">
-            } @else {
-              <select [(ngModel)]="managementNightChoice" [disabled]="managementNightBusy">
-                <option value="">{{ managementNightDates.length ? 'Choose a league night' : 'No upcoming date selected' }}</option>
-                @if (managementNightInProgressDates.length) {
-                  <optgroup label="In progress">
-                    @for (date of managementNightInProgressDates; track date) { <option [value]="date">{{ date }}</option> }
-                  </optgroup>
-                }
-                @if (managementNightUnstartedDates.length) {
-                  <optgroup label="Scheduled">
-                    @for (date of managementNightUnstartedDates; track date) { <option [value]="date">{{ date }}</option> }
-                  </optgroup>
-                }
-                @if (managementNightCompletedDates.length) {
-                  <optgroup label="Completed">
-                    @for (date of managementNightCompletedDates; track date) { <option [value]="date">{{ date }}</option> }
-                  </optgroup>
-                }
-              </select>
+        @if (managementNight) {
+          @if (managementNightDay !== managementNightChoice) {
+            <p class="management-night-detail">Working night {{ managementNightDay + 'T12:00:00' | date:'EEEE, MMMM d, y' }}</p>
+          }
+          <div class="management-night-actions">
+            @if (activeNightScrambles.length) {
+              <span class="management-night-progress">{{ managementNightProgress.scored }} of {{ managementNightProgress.expected }} games scored</span>
             }
-          </label>
-          <button mat-flat-button color="primary" type="button" (click)="chooseManagementNight()"
-            [disabled]="!managementNightChoice || managementNightBusy || initialRosterLoading">
-            {{ managementNightBusy ? 'Loading…' : managementNightCompletedDates.includes(managementNightChoice) ? 'Review Night' : managementNightHasSession ? 'Resume Night' : 'Start Night' }}
-          </button>
-        </div>
-        <div class="management-night-actions">
-          <button mat-button type="button" (click)="managementNightManualDate = !managementNightManualDate" [disabled]="managementNightBusy">{{ managementNightManualDate ? 'Show Scheduled Nights' : 'Enter Another Date' }}</button>
-          <a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']" [queryParams]="managementNight ? {date: managementNightDay} : {}">Open King Queen Wizard</a>
-          @if (managementNightError) { <button mat-button type="button" (click)="reloadManagementNights()" [disabled]="managementNightBusy">Refresh League Nights</button> }
-          @if (managementNight) {
             <button mat-button type="button" (click)="showManagementScrambleHistory()" [disabled]="managementNightBusy">View League Scramble History</button>
             @if (activeNightScrambles.length) {
               <button mat-stroked-button type="button" (click)="showManagementNightScores()">View Night Scores</button>
@@ -63,8 +78,8 @@
             @if (managementNight.completedUtc) {
               <a mat-stroked-button routerLink="/standings" [queryParams]="{leagueId}">View Standings</a>
             }
-          }
-        </div>
+          </div>
+        }
       </section>
     }
     <h2 class="workspace-section-header scrambler-setup-heading">Scrambler Setup</h2>
@@ -395,6 +410,8 @@ Apply Top Players (Male Standings)
   <p class="workspace-help">Results are locked. Uncheck Lock Results before rescrambling.</p>
 }</div>
 }
+@if (nightStep !== 7) { <ng-container *ngTemplateOutlet="generationReportPanel"></ng-container> }
+<ng-template #generationReportPanel>
 @if (generationFeedback && !generationReport) {
   <p class="generation-feedback" role="status" aria-live="polite">{{ generationFeedback }}</p>
 }
@@ -423,6 +440,7 @@ Apply Top Players (Male Standings)
 }
 </details>
 }
+</ng-template>
 @if (nightStep === 2) {
   <section class="night-preparation">
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
@@ -552,11 +570,11 @@ Apply Top Players (Male Standings)
 }
 @if (nightStep === 6) { <ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container> }
 @if (nightStep === 7) {
-  <section class="night-preparation">
+  <section class="night-draw-stage">
     @if (nightSavedScrambles.length) {
-      <label>Saved scramble
-        <select [ngModel]="listOfRetrievedScrambleNumbers[0] ?? (isScrambleSaved ? scrambleNumber : null)"
-            (ngModelChange)="reviewNightDraw($event)" [disabled]="scoreEditorLoading || generationBusy || teamSaveBusy">
+      <label class="night-draw-picker">Saved scramble
+        <select [ngModel]="savedNightDraw?.scrambleNumber ?? null"
+          (ngModelChange)="reviewNightDraw($event, true)" [disabled]="scoreEditorLoading || generationBusy || teamSaveBusy">
           <option [ngValue]="null" disabled>Choose a scramble</option>
           @for (draw of nightSavedScrambles; track draw.scrambleNumber) {
             <option [ngValue]="draw.scrambleNumber">Scramble {{ draw.scrambleNumber }} · {{ draw.scoredGames }} of {{ draw.expectedGames }} games scored</option>
@@ -564,49 +582,91 @@ Apply Top Players (Male Standings)
         </select>
       </label>
     }
-    @if (!nightDrawContext?.completed) {
-      <h3>{{ listOfTeams.length ? (isScrambleSaved ? 'Saved assignments' : 'Proposed assignments') : 'Ready to draw' }}</h3>
-      <p class="night-facts"><span><b>{{ selectedList.length }}</b> selected</span>  <span><b>{{ nightConfigurationEstimate?.teams ?? 0 }}</b> teams</span>
-        <span><b>{{ displayTopPlayers.length }}</b> Top players</span>  <span><b>{{ listOfScrambleNumbers.length }}</b> teammate restrictions</span> </p>
-      @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
-      <div class="night-preparation-actions">
-        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
-        @if (!listOfTeams.length) {
-          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
-        }
-      </div>
-      @if (!listOfTeams.length) { <p>Watch the Draw reveals the generated assignments as they are drawn.</p> }
-    }
-    @if (scoreEditorLoading) { <p role="status">Loading saved teams…</p> }
+    @if (scoreEditorLoading || (!listOfTeams.length && !nightInputsReady)) { <p role="status">Loading draw…</p> }
     @if (scoreEditorFeedback) { <p role="status">{{ scoreEditorFeedback }}</p> }
-    @if (generationFeedback) { <p role="status">{{ generationFeedback }}</p> }
-    @if (listOfTeams.length) {
-      <p>{{ matchupCount }} courts used · {{ byePlayers.length }} byes</p>
-      <ul class="night-matchup-breakdown">
-        @for (pair of nightDrawMatchupSizes; track $index) {
-          <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
-        }
-      </ul>
-      <div><button mat-stroked-button type="button" (click)="replayNightProposal()">{{ isScrambleSaved ? 'Replay Saved Draw' : 'Replay Draw' }}</button></div>
-      <ul class="night-preparation-grid night-roster">
-        @for (team of listOfTeams; track team.sortingId) {
-          <li><h4>Team {{ team.sortingId }}</h4>
-            @for (player of team.players; track player.id) {
-              <p>{{ player.firstName }} {{ player.lastName }}
-                @if (generationResult?.retainedTopIds?.includes(player.id)) { <small>Top</small> }
-                @else if (player.isLowPlayer) { <small>Low</small> }
-              </p>
+    <ng-container *ngTemplateOutlet="generationReportPanel"></ng-container>
+    @if (!listOfTeams.length && !nightDrawContext?.completed && !scoreEditorLoading && nightInputsReady) {
+      <section class="night-draw-ready" aria-labelledby="night-draw-ready-heading">
+        <h3 id="night-draw-ready-heading">{{ nightDrawIssue ? 'Check Draw Settings' : 'Ready to Draw' }}</h3>
+        <dl class="night-draw-summary">
+          <div><dt>Players selected</dt><dd>{{ selectedList.length }}</dd></div>
+          <div><dt>Teams planned</dt><dd>{{ nightDrawIssue ? '—' : nightConfigurationEstimate?.teams }}</dd></div>
+          <div><dt>Matchups planned</dt><dd>{{ nightDrawIssue ? '—' : nightConfigurationEstimate?.matchups }}</dd></div>
+          <div><dt>Top players</dt><dd>{{ selectedTopPlayers.length }}</dd></div>
+          <div><dt>Teammate restrictions</dt><dd>{{ listOfScrambleNumbers.length }}</dd></div>
+        </dl>
+        @if (nightDrawIssue) { <p role="alert">{{ nightDrawIssue }}</p> }
+        <div class="night-draw-options">
+          <article>
+            <mat-icon aria-hidden="true">groups</mat-icon>
+            <h4>Generate Teams</h4>
+            <p>See the complete assignments immediately.</p>
+            <button mat-flat-button color="primary" type="button" [disabled]="nightDrawOptionsDisabled" (click)="generateNightDraw(false)">Generate Teams</button>
+          </article>
+          <article>
+            <mat-icon aria-hidden="true">play_circle_outline</mat-icon>
+            <h4>Watch the Draw</h4>
+            <p>Reveal the generated assignments in an animated draw.</p>
+            <button mat-stroked-button color="primary" type="button" [disabled]="nightDrawOptionsDisabled" (click)="generateNightDraw(true)">Watch the Draw</button>
+          </article>
+        </div>
+      </section>
+    }
+    @if (listOfTeams.length && !scoreEditorLoading) {
+      <section #nightDrawResults tabindex="-1" class="night-draw-results" aria-labelledby="night-draw-results-heading">
+        <h3 id="night-draw-results-heading">{{ savedNightDraw ? 'Scramble ' + savedNightDraw.scrambleNumber : 'Proposed Scramble' }}</h3>
+        <p>{{ savedNightDraw ? 'Saved' : teamSaveBusy ? 'Saving…' : 'Awaiting save' }}</p>
+        <p>{{ listOfTeams.length }} teams · {{ matchupCount }} {{ matchupCount === 1 ? 'matchup' : 'matchups' }}</p>
+        <div class="night-draw-actions">
+          @if (!nightDrawContext?.completed && !isScrambleSaved) {
+            <button mat-flat-button color="primary" type="button" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams">{{ teamSaveBusy ? 'Saving…' : 'Save Scramble' }}</button>
+            <button mat-button type="button" (click)="generateNightDraw(false)" [disabled]="nightDrawOptionsDisabled">Regenerate</button>
+          }
+          <button mat-stroked-button type="button" (click)="replayNightProposal()" [disabled]="generationBusy || teamSaveBusy">Watch Again</button>
+          <button mat-stroked-button type="button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
+          <button mat-button type="button" (click)="openMatchups()">View Matchups</button>
+        </div>
+        <ng-container *ngTemplateOutlet="printSettings"></ng-container>
+        @if (teamSaveFeedback) { <p role="status">{{ teamSaveFeedback }}</p> }
+        <div class="night-draw-matchups">
+          @for (team of listOfTeams; track team.sortingId; let index = $index) {
+            @if (index % 2 === 0) {
+              <article>
+                <h4>Matchup {{ index / 2 + 1 }}</h4>
+                <div class="night-draw-pair">
+                  <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: team}"></ng-container>
+                  <span class="night-matchup-versus">VS</span>
+                  @if (listOfTeams[index + 1]; as opponent) {
+                    <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: opponent}"></ng-container>
+                  }
+                </div>
+              </article>
             }
-          </li>
+          }
+        </div>
+        @if (byePlayers.length) {
+          <p class="night-draw-byes">Byes: @for (player of byePlayers; track player.id) { {{ player.firstName }} {{ player.lastName }}{{ $last ? '' : ', ' }} }</p>
         }
-      </ul>
-      @if (byePlayers.length) {
-        <p>Byes: @for (player of byePlayers; track player.id) { {{ player.firstName }} {{ player.lastName }}{{ $last ? '' : ', ' }} }</p>
-      }
+      </section>
     }
   </section>
+  <ng-template #nightDrawTeam let-team>
+    <section>
+      <h5>Team {{ team.sortingId }}</h5>
+      <ul>@for (player of team.players; track player.id) {
+        <li><ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }} {{ player.lastName }}
+          @if (!isDrawTopPlayer(player.id) && player.isLowPlayer) { <small>Low</small> }
+        </li>
+      }</ul>
+    </section>
+  </ng-template>
 }
-<div class="scrambler-results-shell" [hidden]="workspaceSection !== 'scrambler' || !listOfTeams.length || (nightStep && nightStep !== 7 && nightStep !== 8)">
+<ng-template #printSettings>
+  <details class="compact-print-settings"><summary>Print Settings</summary><div class="results-print-controls"><mat-form-field appearance="outline"><mat-label>Matchups Per Page</mat-label><mat-select [(value)]="selectedMatchupsPerPage" (selectionChange)="onSelectionChange($event)"><mat-option value="2">2 Matchups</mat-option><mat-option value="4">4 Matchups</mat-option><mat-option value="6">6 Matchups</mat-option><mat-option value="landscape-large">Landscape Large (2 matchups per page)</mat-option><mat-option value="landscape-balanced">Landscape Balanced (4 matchups per page, recommended)</mat-option><mat-option value="landscape-compact">Landscape Compact (6 matchups per page)</mat-option></mat-select></mat-form-field><mat-form-field appearance="outline"><mat-label>Number of Rounds</mat-label><mat-select [(value)]="selectedRounds" [disabled]="!!nightStep && isScrambleSaved" (selectionChange)="onRoundsChange($event.value)">@for (round of [1,2,3,4,5,6,7,8,9,10]; track round) {
+      <mat-option [value]="round">{{ round }} Rounds</mat-option>
+    }</mat-select></mat-form-field></div></details>
+</ng-template>
+<div class="scrambler-results-shell" [hidden]="workspaceSection !== 'scrambler' || !listOfTeams.length || (nightStep && nightStep !== 8)">
   <section class="scramble-results-toolbar compact-results" #saveTeamsDiv tabindex="-1">
     <div class="results-heading"><h2>Scramble Results</h2><button mat-button (click)="resultsCollapsed=!resultsCollapsed" [attr.aria-expanded]="!resultsCollapsed">{{ resultsCollapsed ? 'Show Results' : 'Hide Results' }}</button></div>
     <div [hidden]="resultsCollapsed">@if (scrambleNotice && !isScrambleSaved) {
@@ -617,9 +677,7 @@ Apply Top Players (Male Standings)
       <strong>Scramble{{ listOfRetrievedScrambleNumbers.length>1 ? 's' : '' }} {{ listOfRetrievedScrambleNumbers.join(', ') }}</strong>
       }<span>{{ listOfTeams.length }} teams &middot; {{ matchupCount }} matchups</span></p>
       <div class="compact-results-actions"><button mat-raised-button color="primary" (click)="openMatchups()">View Matchups</button><button mat-stroked-button color="primary" [hidden]="!!nightStep" (click)="openMatchups(true)" [disabled]="!isActionAllowed || teamSaveBusy || (usesNightWorkflow && isScrambleSaved)">Modify Teams</button><button [hidden]="nightDrawContext?.completed" class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams || (isScrambleSaved && !teamEditsPending)">{{ teamSaveBusy ? 'Saving...' : 'Save Scramble' }}</button><button mat-raised-button class="results-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups" [attr.aria-describedby]="!canPrintMatchups ? 'scramble-print-save-help' : null">Print Matchups</button></div>
-      <details class="compact-print-settings"><summary>Print Settings</summary><div class="results-print-controls"><mat-form-field appearance="outline"><mat-label>Matchups Per Page</mat-label><mat-select [(value)]="selectedMatchupsPerPage" (selectionChange)="onSelectionChange($event)"><mat-option value="2">2 Matchups</mat-option><mat-option value="4">4 Matchups</mat-option><mat-option value="6">6 Matchups</mat-option><mat-option value="landscape-large">Landscape Large (2 matchups per page)</mat-option><mat-option value="landscape-balanced">Landscape Balanced (4 matchups per page, recommended)</mat-option><mat-option value="landscape-compact">Landscape Compact (6 matchups per page)</mat-option></mat-select></mat-form-field><mat-form-field appearance="outline"><mat-label>Number of Rounds</mat-label><mat-select [(value)]="selectedRounds" [disabled]="!!nightStep && isScrambleSaved" (selectionChange)="onRoundsChange($event.value)">@for (round of [1,2,3,4,5,6,7,8,9,10]; track round) {
-      <mat-option [value]="round">{{ round }} Rounds</mat-option>
-    }</mat-select></mat-form-field></div></details>
+      <ng-container *ngTemplateOutlet="printSettings"></ng-container>
     @if (!canPrintMatchups) {
       <p id="scramble-print-save-help" class="workspace-help">{{ teamEditsPending ? 'Save these changes before printing, or cancel to restore the saved teams.' : 'Save this scramble before printing.' }}</p>
       }@if (teamSaveFeedback) {
@@ -1614,6 +1672,11 @@ Apply Top Players (Male Standings)
     [byePlayers]="byePlayers" [getMatchCourt]="printCourt" />
 </div>
 
+<ng-template #topPlayerMark let-player>
+  @if (isDrawTopPlayer(player.id)) {
+    <span class="draw-top-star" aria-hidden="true">★</span><span class="sr-only">Top player: </span>
+  }
+</ng-template>
 <ng-template #matchupsDialog>
   <div class="matchups-dialog-layout" [class.viewer-compact]="matchupCompactNames"><header class="matchups-dialog-header"><div><h2 mat-dialog-title id="matchups-dialog-title">Matchups</h2>@if (scrambleSelected) {
   <span>Scramble {{ listOfRetrievedScrambleNumbers.join(', ') }}</span>
@@ -1684,18 +1747,18 @@ Apply Top Players (Male Standings)
                         <!-- Male / Female / Sub logic -->
                         @if (player.isMale && !matchupCompactNames && showTeamSorting) {
                           <td class="col-4 extended-background-blue">
-                            {{ player.firstName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                           </td>
                         }
                         @if (player.isMale && !matchupCompactNames && !showTeamSorting) {
                           <td class="col-6 extended-background-blue">
-                            {{ player.firstName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                           </td>
                         }
                         @if (player.isMale && !player.isSub && matchupCompactNames) {
                           <td
                             class="col-4 extended-background-blue-lastName">
-                            {{ player.firstName[0] }}.{{ player.lastName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                           </td>
                         }
                         @if (player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -1718,18 +1781,18 @@ Apply Top Players (Male Standings)
                         }
                         @if (!player.isMale && !matchupCompactNames && showTeamSorting) {
                           <td class="col-4 extended-background-pink">
-                            {{ player.firstName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                           </td>
                         }
                         @if (!player.isMale && !matchupCompactNames && !showTeamSorting) {
                           <td class="col-6 extended-background-pink">
-                            {{ player.firstName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                           </td>
                         }
                         @if (!player.isMale && !player.isSub && matchupCompactNames) {
                           <td
                             class="col-4 extended-background-pink-lastName">
-                            {{ player.firstName[0] }}.{{ player.lastName }}
+                            <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                           </td>
                         }
                         @if (!player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -1820,18 +1883,18 @@ Apply Top Players (Male Standings)
                       <!-- same male/female logic -->
                       @if (player.isMale && !matchupCompactNames && showTeamSorting) {
                         <td class="col-4 extended-background-blue">
-                          {{ player.firstName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                         </td>
                       }
                       @if (player.isMale && !matchupCompactNames && !showTeamSorting) {
                         <td class="col-6 extended-background-blue">
-                          {{ player.firstName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                         </td>
                       }
                       @if (player.isMale && !player.isSub && matchupCompactNames) {
                         <td
                           class="col-4 extended-background-blue-lastName">
-                          {{ player.firstName[0] }}.{{ player.lastName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                         </td>
                       }
                       @if (player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -1854,18 +1917,18 @@ Apply Top Players (Male Standings)
                       }
                       @if (!player.isMale && !matchupCompactNames && showTeamSorting) {
                         <td class="col-4 extended-background-pink">
-                          {{ player.firstName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                         </td>
                       }
                       @if (!player.isMale && !matchupCompactNames && !showTeamSorting) {
                         <td class="col-6 extended-background-pink">
-                          {{ player.firstName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                         </td>
                       }
                       @if (!player.isMale && !player.isSub && matchupCompactNames) {
                         <td
                           class="col-4 extended-background-pink-lastName">
-                          {{ player.firstName[0] }}.{{ player.lastName }}
+                          <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                         </td>
                       }
                       @if (!player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -1956,18 +2019,18 @@ Apply Top Players (Male Standings)
                     <!-- male/female logic again -->
                     @if (player.isMale && !matchupCompactNames && showTeamSorting) {
                       <td class="col-4 extended-background-blue">
-                        {{ player.firstName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                       </td>
                     }
                     @if (player.isMale && !matchupCompactNames && !showTeamSorting) {
                       <td class="col-6 extended-background-blue">
-                        {{ player.firstName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                       </td>
                     }
                     @if (player.isMale && !player.isSub && matchupCompactNames) {
                       <td
                         class="col-4 extended-background-blue-lastName">
-                        {{ player.firstName[0] }}.{{ player.lastName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                       </td>
                     }
                     @if (player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -1990,18 +2053,18 @@ Apply Top Players (Male Standings)
                     }
                     @if (!player.isMale && !matchupCompactNames && showTeamSorting) {
                       <td class="col-4 extended-background-pink">
-                        {{ player.firstName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                       </td>
                     }
                     @if (!player.isMale && !matchupCompactNames && !showTeamSorting) {
                       <td class="col-6 extended-background-pink">
-                        {{ player.firstName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                       </td>
                     }
                     @if (!player.isMale && !player.isSub && matchupCompactNames) {
                       <td
                         class="col-4 extended-background-pink-lastName">
-                        {{ player.firstName[0] }}.{{ player.lastName }}
+                        <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                       </td>
                     }
                     @if (!player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -2092,18 +2155,18 @@ Apply Top Players (Male Standings)
                   <!-- male/female logic again -->
                   @if (player.isMale && !matchupCompactNames && showTeamSorting) {
                     <td class="col-4 extended-background-blue">
-                      {{ player.firstName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                     </td>
                   }
                   @if (player.isMale && !matchupCompactNames && !showTeamSorting) {
                     <td class="col-6 extended-background-blue">
-                      {{ player.firstName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                     </td>
                   }
                   @if (player.isMale && !player.isSub && matchupCompactNames) {
                     <td
                       class="col-4 extended-background-blue-lastName">
-                      {{ player.firstName[0] }}.{{ player.lastName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                     </td>
                   }
                   @if (player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -2126,18 +2189,18 @@ Apply Top Players (Male Standings)
                   }
                   @if (!player.isMale && !matchupCompactNames && showTeamSorting) {
                     <td class="col-4 extended-background-pink">
-                      {{ player.firstName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                     </td>
                   }
                   @if (!player.isMale && !matchupCompactNames && !showTeamSorting) {
                     <td class="col-6 extended-background-pink">
-                      {{ player.firstName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
                     </td>
                   }
                   @if (!player.isMale && !player.isSub && matchupCompactNames) {
                     <td
                       class="col-4 extended-background-pink-lastName">
-                      {{ player.firstName[0] }}.{{ player.lastName }}
+                      <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
                     </td>
                   }
                   @if (!player.isMale && !player.isSub && !matchupCompactNames && showTeamSorting) {
@@ -2221,12 +2284,12 @@ Apply Top Players (Male Standings)
           <tr class="d-flex flex-column flex-sm-row">
             @if (player.isMale && !matchupCompactNames) {
               <td class="col-5 extended-background-blue">
-                {{ player.firstName }}
+                <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
               </td>
             }
             @if (player.isMale && !player.isSub && matchupCompactNames) {
               <td class="col-5 extended-background-blue-lastName">
-                {{ player.firstName[0] }}.{{ player.lastName }}
+                <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
               </td>
             }
             @if (player.isMale && !player.isSub && !matchupCompactNames) {
@@ -2241,12 +2304,12 @@ Apply Top Players (Male Standings)
             }
             @if (!player.isMale && !matchupCompactNames) {
               <td class="col-5 extended-background-pink">
-                {{ player.firstName }}
+                <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName }}
               </td>
             }
             @if (!player.isMale && !player.isSub && matchupCompactNames) {
               <td class="col-5 extended-background-pink-lastName">
-                {{ player.firstName[0] }}.{{ player.lastName }}
+                <ng-container *ngTemplateOutlet="topPlayerMark; context: {$implicit: player}"></ng-container>{{ player.firstName[0] }}.{{ player.lastName }}
               </td>
             }
             @if (!player.isMale && !player.isSub && !matchupCompactNames) {

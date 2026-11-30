@@ -161,10 +161,12 @@ withPickupTestHost(async origin => {
         await capture('king-queen-history',1440);
         await expect(page.getByRole('checkbox',{name:'Prioritize fewer previous teammates',exact:true})).toBeVisible();
         await continueWizard(7);
+        await expect(button('Save a Scramble to Continue')).toBeDisabled();
         for(const width of widths) await capture('king-queen-draw',width);
         await page.setViewportSize({width:1440,height:900});
         await button('Generate Teams').click();
         await expect(button('Save Scramble')).toBeEnabled();
+        await expect(page.locator('.night-draw-pair .draw-top-star')).toHaveCount(0);
         await button('Save Scramble').click();
         await expect(button('Print Matchups')).toBeEnabled();
         const first = await json(api('get',kqRoot+'/'+today+'/scrambles'));
@@ -223,6 +225,10 @@ withPickupTestHost(async origin => {
         await expect(page.getByText(/Top players saved/)).toBeVisible();
         await capture('king-queen-standings-balancing',1440);
         for (const target of [5,6,7]) await continueWizard(target);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await step(7);
+        await expect(page.getByRole('heading',{name:'Ready to Draw'})).toBeVisible();
+        await expect(button('Save a Scramble to Continue')).toBeDisabled();
         await button('Watch the Draw').click();
         const draw=page.getByRole('dialog');
         await expect(draw).toBeVisible();
@@ -234,12 +240,53 @@ withPickupTestHost(async origin => {
         assert.equal(firstAgain[0].scoredGames,5);
         await draw.getByRole('button',{name:'Exit presentation',exact:true}).click();
         await expect(draw).toBeHidden();
+        const starMarks = page.locator('.night-draw-pair .draw-top-star');
+        await expect(starMarks.first()).toBeVisible();
+        await expect(starMarks.first()).toHaveAttribute('aria-hidden','true');
+        await expect(page.locator('.night-draw-pair li > small').filter({hasText:/^Top$/})).toHaveCount(0);
+        for (const width of widths) await capture('king-queen-proposed-teams',width);
+        await page.setViewportSize({width:1440,height:900});
         const request=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/scrambles'));
         await button('Save Scramble').click();
         const response=await request;
         assert.ok(response.ok(),await response.text());
         const duplicate=await json(api('post',kqRoot+'/'+today+'/scrambles',response.request().postDataJSON()));
         assert.equal(duplicate.scrambleNumber,(await response.json()).scrambleNumber);
+        await expect(button('Continue to Scores')).toBeEnabled();
+        await expect(button('Regenerate')).toHaveCount(0);
+        await expect(button('Print Matchups')).toBeEnabled();
+        const savedNames = await page.locator('.night-draw-pair li').allTextContents();
+        const previousOpen = await page.evaluateHandle(() => window.open);
+        try {
+            await page.evaluate(() => {
+                window.open = () => {
+                    const preview = document.createElement('iframe');
+                    preview.id = 'test-matchup-print';
+                    preview.hidden = true;
+                    document.body.append(preview);
+                    const target = preview.contentWindow;
+                    target.focus = target.print = target.close = () => {};
+                    return target;
+                };
+            });
+            await button('Print Matchups').click();
+            const printed = page.frameLocator('#test-matchup-print').locator('body');
+            for (const entry of savedNames) {
+                const match = entry.match(/Night Player \d+/);
+                assert.ok(match);
+                await expect(printed).toContainText(match[0]);
+            }
+        } finally {
+            await page.evaluate(open => { window.open = open; document.querySelector('#test-matchup-print')?.remove(); },previousOpen);
+            await previousOpen.dispose();
+        }
+        for (const width of widths) await capture('king-queen-saved-draw',width);
+        await page.setViewportSize({width:1440,height:900});
+        await button('Watch Again').click();
+        await draw.getByRole('button',{name:/skip/i}).click();
+        await expect(draw.locator('.top-mark').first()).toBeVisible();
+        await draw.getByRole('button',{name:'Exit presentation',exact:true}).click();
+        assert.equal((await json(api('get',kqRoot+'/'+today+'/scrambles'))).length,2);
         await button('Continue to Scores').click(); await step(8);
         await expect(rounds).toHaveCount(10);
         await button('Save and Continue').click();
@@ -267,10 +314,10 @@ withPickupTestHost(async origin => {
         for (const width of widths) await capture('king-queen-completed',width);
         await button('View Teams').first().click();
         await step(7);
-        await expect(button('Replay Saved Draw').filter({visible:true})).toBeVisible();
+        await expect(button('Watch Again').filter({visible:true})).toBeVisible();
         await expect(button('Generate Teams')).toHaveCount(0);
-        await capture('king-queen-saved-teams',390);
-        await button('Replay Saved Draw').filter({visible:true}).click();
+        for (const width of widths) await capture('king-queen-saved-teams',width);
+        await button('Watch Again').filter({visible:true}).click();
         await expect(page.getByRole('dialog')).toBeVisible();
         await page.getByRole('dialog').getByRole('button',{name:'Exit presentation',exact:true}).click();
         await button('Continue to Scores').click();
@@ -336,10 +383,9 @@ withPickupTestHost(async origin => {
         await button('View Standings').click();
         await expect(page).toHaveURL(/standings/);
         await page.goto(origin+'/scrambler?leagueId='+league.id,{waitUntil:'domcontentloaded'});
-        await page.getByRole('link',{name:'Open King Queen Wizard'}).click();
-        await expect(button('Resume King Queen Night')).toBeVisible();
+        await page.getByRole('link',{name:'Open Wizard'}).click();
+        await step(1);
         await page.reload({waitUntil:'domcontentloaded'});
-        await button('Resume King Queen Night').click();
         await step(1);
         await expect(page).toHaveURL(new RegExp('date='+nextDate));
         await expect(page.getByRole('heading',{name:'Signed-In Players 2'})).toBeVisible();
@@ -547,7 +593,7 @@ withPickupTestHost(async origin => {
         await continueWizard(7);
         await button('Generate Teams').click();
         await expect(button('Save Scramble')).toBeEnabled();
-        await expect(page.getByText('16 teams · 8 matchups',{exact:true})).toBeVisible();
+        await expect(page.locator('.night-draw-results').getByText('16 teams · 8 matchups',{exact:true})).toBeVisible();
         await button('Save Scramble').click();
         await expect(button('Print Matchups')).toBeEnabled();
         await button('Continue to Scores').click(); await step(8);
@@ -606,6 +652,7 @@ withPickupTestHost(async origin => {
         })).toBe(true);
         await capture('management-rules',390);
         await capture('management-rules',1440);
+        await button('View League Scramble History').click();
         await page.setViewportSize({width:1440,height:900});
         await button('Select All').click();
         const managementPlayers = page.locator('.roster-player');
@@ -849,20 +896,22 @@ withPickupTestHost(async origin => {
             sharedDates.map(date=>"INSERT dbo.PlayerSignIn(LeagueId,PlayerId,DateTime,LockedSignIn) SELECT "+shared.id+
                 ",PlayerId,'"+date+"T19:00:00',0 FROM dbo.PlayersLeague WHERE LeagueID="+shared.id+";").join(' '));
         const leagueNightPanel = page.getByRole('region',{name:'League Night',exact:true});
-        const nightStatus = page.locator('.management-night-status');
+        const nightStatus = leagueNightPanel;
         const startManaged = async date => {
             await page.goto(sharedManagement,{waitUntil:'domcontentloaded'});
-            const dateSelect = leagueNightPanel.getByLabel('Scheduled or saved night');
-            await expect(dateSelect.locator('option').filter({hasText:date})).toHaveCount(1);
+            const dateSelect = leagueNightPanel.getByLabel('League Night',{exact:true});
+            await expect(dateSelect.locator('option[value="'+date+'"]')).toHaveCount(1);
             if (date === sharedDates[0]) await expect(dateSelect).toHaveValue(date);
             await dateSelect.selectOption(date);
             await button('Start Night').click();
-            await expect(nightStatus).toContainText('In progress');
+            await expect(nightStatus).toContainText('In Progress');
             await expect(page).toHaveURL(new RegExp('date='+date));
         };
-        const generateManaged = async () => {
+        const generateManaged = async (verifyStar = false) => {
             await button('Fetch Signed In Players').click();
             await expect(page.locator('.selection-summary')).toContainText('8 selected');
+            if (verifyStar) await page.locator('.roster-player').filter({hasText:'Shared Night Player 0 '+token})
+                .getByRole('button',{name:'Set Top Player',exact:true}).click();
             await page.getByLabel('Maximum Courts Available').fill('1');
             await page.getByText('Number of Teams',{exact:true}).first().click();
             const countInput = page.getByRole('combobox',{name:'Number of Teams'});
@@ -872,6 +921,12 @@ withPickupTestHost(async origin => {
             await expect(button('Save Scramble')).toBeEnabled();
             await button('Save Scramble').click();
             await expect(button('Print Matchups')).toBeEnabled();
+            if (verifyStar) {
+                await button('View Matchups').click();
+                const viewer = page.getByRole('dialog');
+                await expect(viewer.locator('.draw-top-star').first()).toBeVisible();
+                await viewer.getByRole('button',{name:'Close matchups'}).click();
+            }
         };
         const scoreSharedDraw = async managed => {
             if (managed) await button('View Night Scores').click();
@@ -889,9 +944,8 @@ withPickupTestHost(async origin => {
         };
         await page.setViewportSize({width:1440,height:900});
         await startManaged(sharedDates[0]);
-        await capture('management-league-night',390);
-        await capture('management-league-night',1440);
-        await generateManaged();
+        for (const width of [390,768,1440]) await capture('management-league-night',width);
+        await generateManaged(true);
         await scoreSharedDraw(true);
         await expect(nightStatus).toContainText('5 of 5 games scored');
         await generateManaged();
@@ -901,20 +955,25 @@ withPickupTestHost(async origin => {
         await expect(nightStatus).toContainText('Completed');
         const originalSharedDraws = await json(api('get',sharedApi+'/'+sharedDates[0]+'/scrambles'));
         assert.equal(originalSharedDraws.length,2);
-        await leagueNightPanel.getByRole('link',{name:'Open King Queen Wizard'}).click();
+        await leagueNightPanel.getByRole('link',{name:'Open Wizard'}).click();
         await step(9);
         await expect(page.getByText('King Queen Night Completed',{exact:true})).toBeVisible();
         await expect(page.getByText('This night was started in King Queen Management.')).toBeVisible();
 
         await startManaged(sharedDates[1]);
         await page.getByLabel('Maximum Courts Available').fill('2');
-        await leagueNightPanel.getByLabel('Scheduled or saved night').selectOption(sharedDates[2]);
+        await leagueNightPanel.getByLabel('League Night',{exact:true}).selectOption(sharedDates[2]);
         await button('Start Night').click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
         await expect(page).toHaveURL(new RegExp('date='+sharedDates[1]));
         await expect(page.getByLabel('Maximum Courts Available')).toHaveValue('2');
+        const selectedNight = leagueNightPanel.getByLabel('League Night',{exact:true});
+        await selectedNight.selectOption(sharedDates[0]);
+        await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
+        await expect(selectedNight).toHaveValue(sharedDates[1]);
+        await expect(page.getByLabel('Maximum Courts Available')).toHaveValue('2');
         await generateManaged();
-        await leagueNightPanel.getByRole('link',{name:'Open King Queen Wizard'}).click();
+        await leagueNightPanel.getByRole('link',{name:'Open Wizard'}).click();
         await step(8);
         await scoreSharedDraw(false);
         await continueWizard(9);
@@ -951,6 +1010,22 @@ withPickupTestHost(async origin => {
         const allSharedNights = await json(api('get',sharedApi));
         assert.equal(allSharedNights.length,3);
         assert.ok(allSharedNights.every(night=>night.completedUtc));
+        await page.getByRole('link',{name:'King Queen Management',exact:true}).last().click();
+        const selectedDate = leagueNightPanel.getByLabel('League Night',{exact:true});
+        await expect(selectedDate).toHaveValue(sharedDates[2]);
+        await selectedDate.selectOption(sharedDates[0]);
+        await expect(page).toHaveURL(new RegExp('date='+sharedDates[0]));
+        await expect(nightStatus).toContainText('10 of 10 games scored');
+        await page.reload({waitUntil:'domcontentloaded'});
+        await expect(selectedDate).toHaveValue(sharedDates[0]);
+        await expect(nightStatus).toContainText('Completed');
+        await button('Choose Another Date').click();
+        await selectedDate.fill('2027-01-16');
+        await expect(button('Start Night')).toBeEnabled();
+        assert.equal((await json(api('get',sharedApi))).length,3);
+        await button('Start Night').click();
+        await expect(nightStatus).toContainText('In Progress');
+        assert.equal((await json(api('get',sharedApi))).length,4);
         const guest=await browser.newContext({ignoreHTTPSErrors:true});
         assert.ok([401,403].includes((await guest.request.get(origin+kqRoot)).status()));
         assert.ok([401,403].includes((await guest.request.get(origin+teamRoot)).status()));
