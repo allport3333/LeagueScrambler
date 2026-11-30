@@ -1,0 +1,112 @@
+<main class="history">
+  <header>
+    <h1>Historical Seasons</h1>
+    @if (seasons().length) {
+      <label>Season
+        <select [value]="season()?.slug || seasons()[0].slug" (change)="chooseSeason($any($event.target).value)">
+          @for (entry of seasons(); track entry.slug) {
+            <option [value]="entry.slug">{{ entry.name }}</option>
+          }
+        </select>
+      </label>
+    }
+  </header>
+  @if (error()) {
+    <p role="alert">{{ error() }}</p>
+  } @else if (!loaded()) {
+    <p role="status">Loading historical standings…</p>
+  } @else if (season(); as current) {
+    <section class="archive-card" aria-labelledby="archive-season-name">
+      <h2 id="archive-season-name">{{ current.name }}</h2>
+      <nav aria-label="Historical season views">
+        @for (item of views; track item.key) {
+          <a mat-stroked-button [routerLink]="['/historical-seasons', current.slug]" [queryParams]="{view: item.key}"
+             [attr.aria-current]="view() === item.key ? 'page' : null">{{ item.label }}</a>
+        }
+      </nav>
+      @if (view() === 'king' || view() === 'queen') {
+        @let players = playersFor(current);
+        <h3>{{ view() === 'king' ? 'King Standings' : 'Queen Standings' }}</h3>
+        <p>K/Q Score counts the highest {{ current.countBest }} weeks. Total includes all {{ current.weeks }} weeks.</p>
+        <div class="archive-scroll" role="region" aria-label="Historical player standings" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">K/Q Score</th>
+              @for (week of weeksFor(current); track week) { <th scope="col">Week {{ week }}</th> }
+              <th scope="col">Total</th></tr></thead>
+            <tbody>
+              @for (player of players; track player.rank) {
+                <tr><td>{{ player.rank }}</td><th scope="row">
+                  @if (player.playerId) { <a [routerLink]="['/player-stats-tabs', player.playerId]">{{ player.name }}</a> }
+                  @else { {{ player.name }} }
+                </th><td class="archive-primary">{{ player.score }}</td>
+                @for (score of player.weeks; track $index) { <td>{{ score }}</td> }
+                <td>{{ player.total }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (players.length) { <button mat-stroked-button class="archive-share" type="button" (click)="share(current)">Share Standings</button> }
+        <details>
+          <summary>Original standings and corrections</summary>
+          @if (current.originalRankNote) { <p>{{ current.originalRankNote }}</p> }
+          <div class="archive-scroll" role="region" aria-label="Original standings values" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">Player</th><th scope="col">Original Rank</th><th scope="col">Original K/Q Score</th>
+                <th scope="col">Imported Rank</th><th scope="col">Imported K/Q Score</th></tr></thead>
+              <tbody>
+                @for (player of players; track player.rank) {
+                  <tr [class.corrected]="player.originalScore !== player.score">
+                    <th scope="row">{{ player.name }}</th><td>{{ player.originalRank }}</td><td>{{ player.originalScore }}</td>
+                    <td>{{ player.rank }}</td><td>{{ player.score }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      } @else if (view() === 'teams') {
+        <h3>Team Standings</h3>
+        <div class="archive-grid">
+          @for (group of teamsFor(current); track group.name) {
+            <section class="archive-division">
+              <h4 [style.background]="divisionBackground(group.name)">{{ group.name }} Division</h4>
+              <div class="archive-scroll">
+                <table [attr.aria-label]="group.name + ' Division standings'">
+                  <thead><tr>@for (column of teamColumns; track column) { <th scope="col">{{ column }}</th> }</tr></thead>
+                  <tbody>@for (team of group.teams; track team.rank) {
+                    <tr><td>{{ team.rank }}</td><th scope="row">{{ team.name }}</th><td>{{ team.wins }}</td><td>{{ team.losses }}</td></tr>
+                  }</tbody>
+                </table>
+              </div>
+            </section>
+          }
+        </div>
+        @if (current.teams.length) { <button mat-stroked-button class="archive-share" type="button" (click)="share(current)">Share Standings</button> }
+      } @else {
+        <h3>{{ current.scheduleTitle }}</h3>
+        <p>Scheduled fixtures and events</p>
+        <div class="archive-grid">
+          @for (week of current.fixtures; track week.week) {
+            <section class="archive-fixture">
+              <h4>Week {{ week.week }} · <time [attr.datetime]="week.date">{{ week.date }}</time></h4>
+              <ol>@for (pair of week.matchups; track $index) { <li>{{ pair[0] }} vs {{ pair[1] }}</li> }</ol>
+            </section>
+          }
+        </div>
+        @if (current.events.length) {
+          <h4>Scheduled tournaments</h4>
+          <ul class="archive-events">@for (event of current.events; track event.name) {
+            <li>{{ event.name }} · <time [attr.datetime]="event.date">{{ event.date }}</time></li>
+          }</ul>
+        }
+      }
+      <details class="archive-source">
+        <summary>Archive source</summary>
+        <p>{{ current.source }}</p>
+        <p>{{ current.association }}</p>
+      </details>
+    </section>
+  } @else {
+    <p>No historical seasons are available.</p>
+  }
+</main>

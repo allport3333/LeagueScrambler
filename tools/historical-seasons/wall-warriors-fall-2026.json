@@ -1,0 +1,522 @@
+{
+  "slug": "wall-warriors-fall-2026",
+  "name": "Wall Warriors Fall 2026",
+  "year": 2026,
+  "status": "historical",
+  "source": "Organizer-supplied Fall 2026 standings transcription and corrected import instructions",
+  "association": "The Fall 2026 schedule identifies this season. The supplied standings were identified as Wall Warriors by the organizer and cross-checked against existing Wall Warriors team and roster records. The individual standings do not independently identify the year. This archive is separate from WW Winter 2026.",
+  "originalRankNote": "The three changed original King ranks are supplied explicitly. Other original King ranks are reconstructed by restoring those three to their original places while preserving the supplied relative order of unchanged players. Queen ranks are unchanged.",
+  "scheduleTitle": "2026 Fall Wall Warriors Schedule",
+  "weeks": 10,
+  "countBest": 8,
+  "players": [
+    {"division":"King","name":"Dave Kelly","rank":1,"score":765,"total":849,"weeks":[94,98,0,100,86,84,93,99,100,95]},
+    {"division":"King","name":"Michael Thornton","rank":2,"score":760,"total":834,"weeks":[94,74,96,0,95,96,93,91,100,95]},
+    {"division":"King","name":"Matthew Fodera","rank":3,"score":757,"total":927,"weeks":[100,100,95,84,95,90,87,86,100,90]},
+    {"division":"King","name":"Hemory Phifer","rank":4,"score":755,"total":918,"weeks":[99,81,94,100,86,87,82,92,97,100]},
+    {"division":"King","name":"Kabir Ahmed","rank":5,"score":754,"total":923,"weeks":[100,85,85,88,99,84,95,87,100,100]},
+    {"division":"King","name":"Tom Stelman","rank":6,"score":751,"total":832,"weeks":[82,0,95,100,95,93,100,86,100,81]},
+    {"division":"King","name":"Chris Allport","rank":7,"score":747,"total":861.5,"weeks":[94,90,87,100,100,76,100,47.5,67,100]},
+    {"division":"King","name":"Chris Runde","rank":8,"score":738,"total":885,"weeks":[70,97,100,77,81,97,95,92,86,90]},
+    {"division":"King","name":"Sean Daniels","rank":9,"score":736,"total":822.5,"weeks":[100,90,95,100,43.5,94,87,81,43,89]},
+    {"division":"King","name":"Tom Oery","rank":10,"score":736,"total":736,"weeks":[74,100,90,88,87,97,100,0,100,0],"originalRank":29,"originalScore":662},
+    {"division":"King","name":"Steve Michon","rank":11,"score":729,"total":844,"weeks":[74,100,90,88,59,96,91,95,56,95]},
+    {"division":"King","name":"Steve Woll","rank":12,"score":728,"total":871,"weeks":[99,62,83,81,100,93,91,81,100,81]},
+    {"division":"King","name":"Todd Wolfe","rank":13,"score":727,"total":865,"weeks":[70,97,83,81,100,76,95,68,100,95],"originalRank":14,"originalScore":714},
+    {"division":"King","name":"Dale Halpin","rank":14,"score":726,"total":726,"weeks":[82,0,98,79,86,94,100,90,97,0]},
+    {"division":"King","name":"Ryan McGlynn","rank":15,"score":720,"total":783,"weeks":[76,97,90,0,63,85,100,87,100,85]},
+    {"division":"King","name":"Ryan Duffy","rank":16,"score":713,"total":713,"weeks":[95,0,100,0,99,90,93,88,67,81]},
+    {"division":"King","name":"Jesse Long","rank":17,"score":709,"total":778,"weeks":[95,79,69,0,95,86,81,88,100,85]},
+    {"division":"King","name":"Brett Wagner","rank":18,"score":706,"total":759,"weeks":[100,82,85,100,92,75,88,0,53,84]},
+    {"division":"King","name":"Jonathan Zink","rank":19,"score":706,"total":773,"weeks":[82,0,98,67,81,76,91,86,100,92]},
+    {"division":"King","name":"Ryan Kegley","rank":20,"score":705,"total":759,"weeks":[95,98,87,0,54,76,91,86,87,85]},
+    {"division":"King","name":"Ron Bozymowski","rank":21,"score":699,"total":812,"weeks":[100,62,90,100,86,85,60,81,53,95]},
+    {"division":"King","name":"Eli Gergics","rank":22,"score":698,"total":698,"weeks":[100,85,0,84,95,87,82,68,97,0],"originalRank":32,"originalScore":630},
+    {"division":"King","name":"Steve Youngert","rank":23,"score":692,"total":812,"weeks":[68,90,94,61,59,84,87,99,86,84]},
+    {"division":"King","name":"Scott Parker","rank":24,"score":686,"total":686,"weeks":[94,82,0,84,81,96,91,0,74,84]},
+    {"division":"King","name":"Robbie Durie","rank":25,"score":685.5,"total":685.5,"weeks":[100,97,100,77,0,86,88,47.5,0,90]},
+    {"division":"King","name":"Dave Sengstock","rank":26,"score":684,"total":782,"weeks":[70,79,98,100,63,94,42,90,56,90]},
+    {"division":"King","name":"Steve West","rank":27,"score":682,"total":682,"weeks":[82,81,0,86,86,87,82,86,0,92]},
+    {"division":"King","name":"Bill Leigh","rank":28,"score":678,"total":739,"weeks":[74,90,87,61,92,84,0,99,67,85]},
+    {"division":"King","name":"Michael Smith","rank":29,"score":665,"total":793,"weeks":[68,82,83,79,95,76,60,91,74,85]},
+    {"division":"King","name":"Nick Sienkiewicz","rank":30,"score":662,"total":786,"weeks":[76,62,69,100,99,76,100,68,74,62]},
+    {"division":"King","name":"Noah Michon","rank":31,"score":644,"total":769,"weeks":[82,79,69,86,63,93,81,68,86,62]},
+    {"division":"King","name":"Nick McConnell","rank":32,"score":639,"total":681,"weeks":[54,85,95,0,87,84,42,86,86,62]},
+    {"division":"King","name":"Kevin Nicholson","rank":33,"score":626,"total":680,"weeks":[68,100,0,67,54,87,60,68,87,89]},
+    {"division":"King","name":"Jacob June","rank":34,"score":558,"total":558,"weeks":[100,97,96,79,86,0,0,0,100,0]},
+    {"division":"King","name":"Scott Anderson","rank":35,"score":359,"total":359,"weeks":[0,0,0,0,59,87,42,86,0,85]},
+    {"division":"King","name":"Evan Michon","rank":36,"score":219,"total":219,"weeks":[54,0,0,0,0,75,0,0,0,90]},
+    {"division":"King","name":"Ben Chingono","rank":37,"score":187,"total":187,"weeks":[0,0,0,0,92,0,0,0,0,95]},
+    {"division":"King","name":"Michael Hensley","rank":38,"score":74,"total":74,"weeks":[0,74,0,0,0,0,0,0,0,0]},
+    {"division":"King","name":"Lewis Tabone","rank":39,"score":0,"total":0,"weeks":[0,0,0,0,0,0,0,0,0,0]},
+    {"division":"Queen","name":"Stephany Trujillo","rank":1,"score":774,"total":842,"weeks":[100,0,100,100,92,96,91,68,100,95]},
+    {"division":"Queen","name":"Crissey Walton","rank":2,"score":765,"total":838,"weeks":[94,98,96,100,99,86,93,99,28,45]},
+    {"division":"Queen","name":"Ali June","rank":3,"score":752,"total":914,"weeks":[100,97,95,81,81,84,91,95,100,90]},
+    {"division":"Queen","name":"Ellen Haney","rank":4,"score":742,"total":878,"weeks":[82,97,94,88,54,97,88,92,86,100]},
+    {"division":"Queen","name":"Rae Quimby","rank":5,"score":733,"total":872,"weeks":[76,97,87,81,63,93,91,92,100,92]},
+    {"division":"Queen","name":"Megan Camargo","rank":6,"score":722,"total":871,"weeks":[94,81,98,86,86,87,100,68,87,84]},
+    {"division":"Queen","name":"Nicole Duffy","rank":7,"score":710,"total":841,"weeks":[100,82,85,77,54,87,81,86,97,92]},
+    {"division":"Queen","name":"Danielle Nagle","rank":8,"score":693,"total":808,"weeks":[82,62,95,67,87,86,95,86,53,95]},
+    {"division":"Queen","name":"Katrina Schultz","rank":9,"score":692,"total":811,"weeks":[94,100,83,79,59,85,60,88,74,89]},
+    {"division":"Queen","name":"Laura Savage","rank":10,"score":691,"total":719,"weeks":[70,85,0,100,95,75,100,81,28,85]},
+    {"division":"Queen","name":"Erika Neuser","rank":11,"score":675,"total":729,"weeks":[54,98,90,61,86,76,88,0,86,90]},
+    {"division":"Queen","name":"Severine Bottner","rank":12,"score":673,"total":794,"weeks":[54,74,69,84,100,84,87,90,67,85]},
+    {"division":"Queen","name":"Stefanie Schultz","rank":13,"score":654,"total":707,"weeks":[74,79,95,100,0,76,81,87,53,62]},
+    {"division":"Queen","name":"Kelley Gavigan","rank":14,"score":485,"total":485,"weeks":[99,0,85,0,95,90,82,34,0,0]},
+    {"division":"Queen","name":"Andrea Denis","rank":15,"score":460,"total":460,"weeks":[68,100,0,77,0,94,21,0,100,0]},
+    {"division":"Queen","name":"Jamie Michon","rank":16,"score":276,"total":276,"weeks":[95,0,90,0,0,0,0,91,0,0]},
+    {"division":"Queen","name":"Amanda Roberts","rank":17,"score":81,"total":81,"weeks":[0,0,0,0,0,0,0,0,0,81]}
+  ],
+  "teams": [
+    {
+      "name": "Smash Bros",
+      "division": "Gold",
+      "rank": 1,
+      "wins": 29,
+      "losses": 1
+    },
+    {
+      "name": "Fort Fraser",
+      "division": "Gold",
+      "rank": 2,
+      "wins": 20,
+      "losses": 10
+    },
+    {
+      "name": "Is It Sunday Yet?!",
+      "division": "Gold",
+      "rank": 3,
+      "wins": 18,
+      "losses": 12
+    },
+    {
+      "name": "The Ayyyee Team!",
+      "division": "Gold",
+      "rank": 4,
+      "wins": 14,
+      "losses": 16
+    },
+    {
+      "name": "Goose Bumps",
+      "division": "Gold",
+      "rank": 5,
+      "wins": 11,
+      "losses": 19
+    },
+    {
+      "name": "Average Joe's",
+      "division": "Silver",
+      "rank": 1,
+      "wins": 21,
+      "losses": 9
+    },
+    {
+      "name": "We Got Sole",
+      "division": "Silver",
+      "rank": 2,
+      "wins": 21,
+      "losses": 9
+    },
+    {
+      "name": "Old Skool",
+      "division": "Silver",
+      "rank": 3,
+      "wins": 17,
+      "losses": 13
+    },
+    {
+      "name": "Michon's Plus One",
+      "division": "Silver",
+      "rank": 4,
+      "wins": 14,
+      "losses": 16
+    },
+    {
+      "name": "The Ace Bandages",
+      "division": "Silver",
+      "rank": 5,
+      "wins": 14,
+      "losses": 16
+    },
+    {
+      "name": "Slam Chowder",
+      "division": "Silver",
+      "rank": 6,
+      "wins": 14,
+      "losses": 16
+    },
+    {
+      "name": "Cosmic Crushers",
+      "division": "Silver",
+      "rank": 7,
+      "wins": 11,
+      "losses": 19
+    },
+    {
+      "name": "Fantastic 4-nicators",
+      "division": "Silver",
+      "rank": 8,
+      "wins": 9,
+      "losses": 21
+    },
+    {
+      "name": "4X4 Play",
+      "division": "Silver",
+      "rank": 9,
+      "wins": 2,
+      "losses": 28
+    }
+  ],
+  "fixtures": [
+    {
+      "week": 1,
+      "date": "2026-09-20",
+      "matchups": [
+        [
+          "Smash Bros",
+          "We Got Sole"
+        ],
+        [
+          "Fort Fraser",
+          "Goose Bumps"
+        ],
+        [
+          "Is It Sunday Yet?!",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Average Joe's",
+          "Michon's Plus One"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "Old Skool"
+        ],
+        [
+          "4X4 Play",
+          "Cosmic Crushers"
+        ],
+        [
+          "The Ace Bandages",
+          "Slam Chowder"
+        ]
+      ]
+    },
+    {
+      "week": 2,
+      "date": "2026-09-27",
+      "matchups": [
+        [
+          "Goose Bumps",
+          "Old Skool"
+        ],
+        [
+          "Fort Fraser",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "Smash Bros",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Average Joe's",
+          "Slam Chowder"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "Michon's Plus One"
+        ],
+        [
+          "4X4 Play",
+          "The Ace Bandages"
+        ],
+        [
+          "Cosmic Crushers",
+          "We Got Sole"
+        ]
+      ]
+    },
+    {
+      "week": 3,
+      "date": "2026-10-04",
+      "matchups": [
+        [
+          "Fort Fraser",
+          "Fantastic 4-nicators"
+        ],
+        [
+          "Smash Bros",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "The Ayyyee Team!",
+          "Goose Bumps"
+        ],
+        [
+          "Average Joe's",
+          "4X4 Play"
+        ],
+        [
+          "Cosmic Crushers",
+          "Michon's Plus One"
+        ],
+        [
+          "We Got Sole",
+          "Old Skool"
+        ],
+        [
+          "The Ace Bandages",
+          "Slam Chowder"
+        ]
+      ]
+    },
+    {
+      "week": 4,
+      "date": "2026-10-11",
+      "matchups": [
+        [
+          "Is It Sunday Yet?!",
+          "Slam Chowder"
+        ],
+        [
+          "Fort Fraser",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Goose Bumps",
+          "Smash Bros"
+        ],
+        [
+          "Average Joe's",
+          "Fantastic 4-nicators"
+        ],
+        [
+          "4X4 Play",
+          "Old Skool"
+        ],
+        [
+          "Cosmic Crushers",
+          "The Ace Bandages"
+        ],
+        [
+          "We Got Sole",
+          "Michon's Plus One"
+        ]
+      ]
+    },
+    {
+      "week": 5,
+      "date": "2026-10-18",
+      "matchups": [
+        [
+          "The Ayyyee Team!",
+          "Average Joe's"
+        ],
+        [
+          "Fort Fraser",
+          "Smash Bros"
+        ],
+        [
+          "Goose Bumps",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "We Got Sole"
+        ],
+        [
+          "4X4 Play",
+          "Slam Chowder"
+        ],
+        [
+          "Cosmic Crushers",
+          "Old Skool"
+        ],
+        [
+          "Michon's Plus One",
+          "The Ace Bandages"
+        ]
+      ]
+    },
+    {
+      "week": 6,
+      "date": "2026-10-25",
+      "matchups": [
+        [
+          "Fort Fraser",
+          "Old Skool"
+        ],
+        [
+          "Smash Bros",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "The Ayyyee Team!",
+          "Goose Bumps"
+        ],
+        [
+          "Average Joe's",
+          "Cosmic Crushers"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "The Ace Bandages"
+        ],
+        [
+          "4X4 Play",
+          "We Got Sole"
+        ],
+        [
+          "Michon's Plus One",
+          "Slam Chowder"
+        ]
+      ]
+    },
+    {
+      "week": 7,
+      "date": "2026-11-01",
+      "matchups": [
+        [
+          "Goose Bumps",
+          "Michon's Plus One"
+        ],
+        [
+          "Fort Fraser",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "Smash Bros",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Average Joe's",
+          "The Ace Bandages"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "Cosmic Crushers"
+        ],
+        [
+          "4X4 Play",
+          "We Got Sole"
+        ],
+        [
+          "Old Skool",
+          "Slam Chowder"
+        ]
+      ]
+    },
+    {
+      "week": 8,
+      "date": "2026-11-08",
+      "matchups": [
+        [
+          "Smash Bros",
+          "The Ace Bandages"
+        ],
+        [
+          "Fort Fraser",
+          "Goose Bumps"
+        ],
+        [
+          "Is It Sunday Yet?!",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Average Joe's",
+          "Old Skool"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "4X4 Play"
+        ],
+        [
+          "Cosmic Crushers",
+          "Michon's Plus One"
+        ],
+        [
+          "We Got Sole",
+          "Slam Chowder"
+        ]
+      ]
+    },
+    {
+      "week": 9,
+      "date": "2026-11-15",
+      "matchups": [
+        [
+          "Is It Sunday Yet?!",
+          "4X4 Play"
+        ],
+        [
+          "Fort Fraser",
+          "The Ayyyee Team!"
+        ],
+        [
+          "Goose Bumps",
+          "Smash Bros"
+        ],
+        [
+          "Average Joe's",
+          "Fantastic 4-nicators"
+        ],
+        [
+          "Cosmic Crushers",
+          "Slam Chowder"
+        ],
+        [
+          "We Got Sole",
+          "The Ace Bandages"
+        ],
+        [
+          "Michon's Plus One",
+          "Old Skool"
+        ]
+      ]
+    },
+    {
+      "week": 10,
+      "date": "2026-11-22",
+      "matchups": [
+        [
+          "The Ayyyee Team!",
+          "Cosmic Crushers"
+        ],
+        [
+          "Fort Fraser",
+          "Smash Bros"
+        ],
+        [
+          "Goose Bumps",
+          "Is It Sunday Yet?!"
+        ],
+        [
+          "Average Joe's",
+          "We Got Sole"
+        ],
+        [
+          "Fantastic 4-nicators",
+          "Slam Chowder"
+        ],
+        [
+          "4X4 Play",
+          "Michon's Plus One"
+        ],
+        [
+          "The Ace Bandages",
+          "Old Skool"
+        ]
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "KQ Tournament",
+      "date": "2026-12-08"
+    },
+    {
+      "name": "Team Tournament",
+      "date": "2026-12-13"
+    }
+  ]
+}

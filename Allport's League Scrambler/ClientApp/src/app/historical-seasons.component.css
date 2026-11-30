@@ -1,0 +1,23 @@
+.history { width: min(96%, 95rem); margin: 1rem auto; text-align: center; }
+header, .archive-card { border: 1px solid var(--hub-border, #ccd8e4); border-radius: .45rem; background: var(--hub-surface, #fff); padding: 1rem; }
+header { max-width: 40rem; margin: 0 auto 1rem; }
+header select { display: block; margin: .3rem auto 0; max-width: 100%; min-height: 42px; }
+nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin: .75rem 0 1rem; }
+nav [aria-current="page"], .archive-primary, .corrected { background: var(--hub-section, #e7eef6); font-weight: 700; }
+.archive-scroll { max-width: 100%; overflow: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .4rem .5rem; border: 1px solid var(--hub-border, #ccd8e4); }
+thead th { background: var(--hub-section, #e7eef6); white-space: nowrap; }
+tbody th { min-width: 8rem; text-align: start; }
+.archive-share, details { margin-top: .8rem; }
+summary { cursor: pointer; }
+.archive-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .75rem; }
+.archive-division, .archive-fixture { border: 1px solid var(--hub-border, #ccd8e4); border-radius: .4rem; overflow: hidden; }
+.archive-division h4, .archive-fixture h4 { margin: 0; padding: .55rem .3rem; }
+.archive-division h4 { color: #192e48; }
+.archive-fixture ol { margin: 0; padding: .4rem 1.8rem .7rem; text-align: start; }
+.archive-events { display: inline-block; text-align: start; }
+@media (max-width: 700px) {
+    .archive-card { padding: .65rem; }
+    .archive-grid { grid-template-columns: 1fr; }
+}

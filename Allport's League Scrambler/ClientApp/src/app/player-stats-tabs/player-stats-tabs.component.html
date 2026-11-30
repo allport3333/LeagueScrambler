@@ -18,6 +18,15 @@
       <span>{{ player.divisionName }}</span>
     }</p>
   </header>
+  @if (historicalResults.length) {
+    <section class="profile-header" aria-labelledby="historical-results">
+      <h2 id="historical-results">Historical Results</h2>
+      @for (result of historicalResults; track result.slug + result.division) {
+        <p><a [routerLink]="['/historical-seasons', result.slug]" [queryParams]="{view: result.division.toLowerCase()}">{{ result.name }}</a>
+          · {{ result.division }} rank {{ result.rank }} · K/Q Score {{ result.score }} · Total {{ result.total }}</p>
+      }
+    </section>
+  }
 }
 @if (leagueError) {
   <p role="alert" class="state-message">{{ leagueError }}</p>

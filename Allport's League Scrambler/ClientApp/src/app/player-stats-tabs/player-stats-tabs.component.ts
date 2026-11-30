@@ -1,7 +1,8 @@
+import { HttpClient } from '@angular/common/http';
 import { onLeagueResume } from '../pwa/pending-work.service';
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { catchError, distinctUntilChanged, map, of, Subscription, switchMap } from 'rxjs';
 import { LeagueService } from '../services/league.service';
 import { StatisticsService } from '../services/statistics.service';
 import { LeagueFormat } from '../data-models/league-format';
@@ -11,6 +12,9 @@ import { LeagueFormat } from '../data-models/league-format';
     standalone: false
 })
 export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
+    private readonly archiveHttp = inject(HttpClient);
+    private readonly changeDetector = inject(ChangeDetectorRef);
+    historicalResults: {slug: string; name: string; division: string; rank: number; score: number; total: number}[] = [];
     playerId: number; selectedLeagueId: number; selectedLeagueName: string;
     player: any = null; loading = false; error = ''; leagueError = ''; activeTab = 0;
     private subscriptions = new Subscription(); private version = 0; private key = ''; private resolvingLeague = false;
@@ -30,6 +34,18 @@ export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
     constructor(private route: ActivatedRoute, private router: Router, private leagues: LeagueService, private stats: StatisticsService) { onLeagueResume(() => { if (this.player && !this.loading && this.headerRequest?.closed) this.loadHeader(true); }); }
     ngOnInit() {
         this.subscriptions.add(this.route.params.subscribe(params => { this.playerId = Number(params.playerId); this.loadHeader(); }));
+        this.subscriptions.add(this.route.paramMap.pipe(
+            map(params => Number(params.get('playerId'))),
+            distinctUntilChanged(),
+            switchMap(id => {
+                this.historicalResults = [];
+                return id > 0 ? this.archiveHttp.get<typeof this.historicalResults>('/api/historical-seasons/players/' + id)
+                    .pipe(catchError(() => of([]))) : of([]);
+            })
+        ).subscribe(results => {
+            this.historicalResults = Array.isArray(results) ? results : [];
+            this.changeDetector.markForCheck();
+        }));
         this.subscriptions.add(this.route.queryParams.subscribe(params => {
             this.activeTab = Math.max(0, this.tabKeys.indexOf(params.tab || 'kq'));
             if (params.leagueId !== undefined && Number(params.leagueId) !== this.selectedLeagueId) {
@@ -74,8 +90,8 @@ export class PlayerStatsTabsComponent implements OnInit, OnDestroy {
         if (!background) this.player = null;
         this.loading = !background; this.error = '';
         this.headerRequest = this.stats.getPlayerProfile(this.playerId, this.selectedLeagueId).subscribe(player => {
-            if (version !== this.version) { return; } this.player = player; this.loading = false;
-        }, error => { if (version !== this.version) { return; } this.loading = false; this.error = error.status === 404 ? 'This player could not be found.' : 'Unable to load this player. Please retry.'; });
+            if (version !== this.version) { return; } this.player = player; this.loading = false; this.changeDetector.markForCheck();
+        }, error => { if (version !== this.version) { return; } this.loading = false; this.error = error.status === 404 ? 'This player could not be found.' : 'Unable to load this player. Please retry.'; this.changeDetector.markForCheck(); });
     }
     ngOnDestroy() { this.version++; this.headerRequest?.unsubscribe(); this.subscriptions.unsubscribe(); }
 }

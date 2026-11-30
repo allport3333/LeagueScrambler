@@ -86,6 +86,7 @@ import { LeagueTeamsComponent } from './league-teams/league-teams.component';
 import { TeamManagementComponent } from './team-management/team-management.component';
 import { LeagueScheduleComponent } from './league-schedule/league-schedule.component';
 import { LeagueTeamPlayerScoresComponent } from './league-team-player-scores/league-team-player-scores.component';
+import { HistoricalSeasonsComponent } from './historical-seasons.component';
 import { PlayerStatsTabsComponent } from './player-stats-tabs/player-stats-tabs.component';
 import { CombinedStatsTabComponent } from './combined-stats-tab/combined-stats-tab.component';
 import { LeagueTeamStandingsComponent } from './league-team-standings/league-team-standings.component';
@@ -224,6 +225,8 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'player-stats/:playerId', redirectTo: 'player-stats-tabs/:playerId', pathMatch: 'full' },
             { path: 'sign-in', component: SignInComponent },
             { path: 'sign-in/player', component: SignInComponent, data: { playerMode: true } },
+            { path: 'historical-seasons/:slug', component: HistoricalSeasonsComponent },
+            { path: 'historical-seasons', component: HistoricalSeasonsComponent },
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },
             { path: 'past-leagues', loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
             { path: 'past-tournaments', data: { tournaments: true }, loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
