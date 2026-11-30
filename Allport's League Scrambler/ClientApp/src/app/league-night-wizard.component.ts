@@ -53,12 +53,7 @@ export class LeagueNightWizardComponent implements OnInit {
                 index === 2 && this.total > 0 && this.scored === this.total || index === 3 && this.saved.step === 5)
         }));
     }
-    get scored(): number {
-        return this.editor?.matchups.filter(matchup => {
-            const [home, away] = this.editor.savedTeamResults(matchup);
-            return home.scores.length > 0 && home.scores.length === away.scores.length;
-        }).length ?? 0;
-    }
+    get scored(): number { return this.editor?.completedMatchups ?? 0; }
     get total(): number { return this.night ? this.counts.get(this.night.date) ?? 0 : 0; }
 
     async ngOnInit(): Promise<void> {
@@ -104,8 +99,9 @@ export class LeagueNightWizardComponent implements OnInit {
     async save(destination?: "standings" | "home"): Promise<void> {
         const complete = !!destination;
         if (!this.night || this.busy || this.editor?.anySaving()) return;
-        if (this.editor?.hasScoreDrafts()) { this.error = 'Save or clear the current matchup score entries before continuing.'; return; }
+        if (this.step !== 3 && this.editor?.hasScoreDrafts()) { this.error = 'Return to Enter Scores to save or clear the pending matchup scores.'; return; }
         await this.run(async () => {
+            if (this.step === 3 && !await this.editor?.saveAllMatchups()) return;
             if (complete && !await this.confirm({ title: 'Complete league night?',
                 message: 'The scheduled matchups and scores will be kept as recorded.', action: 'Complete Night' })) return;
             const step = Math.min(this.step + 1, 5);

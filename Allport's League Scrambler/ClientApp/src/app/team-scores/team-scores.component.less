@@ -49,3 +49,26 @@ summary { cursor: pointer; padding: 8px 0; }
 }
 
 .saved-results h4{text-align:center;color:var(--hub-heading, #29446c)}.historical-score-note{text-align:center;font-size:13px;color:var(--hub-muted, #607080)}.saved-team-results{border:1px solid var(--hub-border, #d9e2ee);border-radius:4px;padding:10px;margin:8px 0}.saved-team-results h5{font-size:16px;text-align:center}.saved-team-results ul{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;list-style:none;padding:0;margin:0}.saved-team-results li{display:flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid var(--hub-border, #d6deea);border-radius:4px}.saved-team-results .saved-win{background:var(--hub-win-surface, #e8f4eb);color:var(--hub-win-text, #315f40)}.saved-team-results .saved-loss{background:var(--hub-loss-surface, #fcf0f0);color:var(--hub-loss-text, #914646)}
+
+.night-matchup-overview { width: min(100%, 64rem); margin-inline: auto; container-type: inline-size; }
+.night-matchup-summary { display: grid; grid-template-columns: repeat(2,minmax(0,10rem)); justify-content: center; gap: .45rem; margin: 0 auto .85rem; }
+.night-matchup-overview .night-matchup-summary { grid-template-columns: repeat(3,minmax(0,8rem)); }
+.night-matchup-summary span { align-content: center; min-width: 0; display: grid; gap: .15rem; text-align: center; padding: .4rem .3rem; border-radius: .4rem; background: var(--hub-section,#e8eff7); }
+.night-matchup-summary strong { font-size: 1.15rem; }
+.night-matchup-division + .night-matchup-division { margin-top: 1rem; }
+.night-matchup-division h3 { margin: 0 0 .5rem; }
+.night-matchup-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem; }
+.night-matchup-grid:has(> :only-child) { grid-template-columns: minmax(0,1fr); max-width: 31rem; margin-inline: auto; }
+@container (max-width: 40rem) { .night-matchup-grid { grid-template-columns: minmax(0,1fr); } }
+.night-matchup-card { border: 1px solid var(--hub-border,#ccd6e0); border-radius: .5rem; padding: .8rem; }
+.night-matchup-card > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .35rem .75rem; }
+.night-matchup-card h4 { margin: 0; font-size: .9rem; }
+.night-matchup-status { font-size: .8rem; font-weight: 600; padding: .15rem .45rem; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .3rem; }
+.night-matchup-pair { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: .5rem; padding-block: .8rem .2rem; text-align: center; overflow-wrap: anywhere; }
+.night-matchup-pair strong { font-size: 1.05rem; }
+.night-matchup-versus { font-size: .75rem; font-weight: 700; }
+.night-matchup-scores { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .55rem; margin-top: .35rem; font-variant-numeric: tabular-nums; }
+.night-matchup-progress, .night-score-feedback { text-align: center; }
+.night-matchup-progress { margin: .45rem 0 0; font-size: .8rem; }
+.night-score-toolbar { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; }
+.night-score-toolbar button { min-height: 44px; }

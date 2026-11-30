@@ -8,7 +8,7 @@
   @if (!busy && !dates.length && !error) { <p>No scheduled matchups are available.</p> }
   @if (night) {
     <div class="night-workspace">
-      <app-wizard-steps label="League Play steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
+      <app-wizard-steps label="League Play steps" [steps]="steps" [active]="step" [busy]="busy || !!editor?.anySaving()" (selectStep)="move($event)" />
       <main>
         <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
         @if (step === 1) {
@@ -21,14 +21,14 @@
           </label>
           <p>{{ scored }} of {{ total }} matchups have complete saved score series.</p>
         }
-        @if (step >= 2) {
+        @if (step >= 4) {
           <p>{{ scored }} of {{ total }} matchups scored · {{ total - scored }} awaiting complete scores</p>
         }
         <div [hidden]="step === 1 || step === 5">
-          <app-team-scores [scheduledNight]="night" [reviewOnly]="step !== 3 || !!saved?.completedUtc" />
+          <app-team-scores [scheduledNight]="night" [matchupOverview]="step === 2" [reviewOnly]="step !== 3 || !!saved?.completedUtc" />
         </div>
         @if (step === 2) {
-          <a routerLink="/league-management" [queryParams]="{ leagueId, view: 'schedule' }">Manage the league schedule</a>
+          <div class="night-schedule-action"><a mat-stroked-button routerLink="/league-management" [queryParams]="{ leagueId, view: 'schedule' }">Manage League Schedule</a></div>
         }
         @if (step === 5) {
           @if (saved?.completedUtc) {
@@ -48,7 +48,7 @@
               <button type="button" class="primary" (click)="save('standings')" [disabled]="busy || scored !== total || !total">Complete and View Standings</button>
               <button type="button" (click)="save('home')" [disabled]="busy || scored !== total || !total">Complete and Go Home</button>
             } @else {
-              <button type="button" class="primary" (click)="save()" [disabled]="busy">{{ busy ? 'Saving…' : 'Save and Continue' }}</button>
+              <button type="button" class="primary" (click)="save()" [disabled]="busy || editor?.anySaving() || (step === 3 && (editor?.loadingMatchups || !!editor?.loadError))">{{ busy ? 'Saving…' : 'Save and Continue' }}</button>
             }
           } @else if (step < 5) {
             <button type="button" (click)="move(step + 1)">Continue</button>

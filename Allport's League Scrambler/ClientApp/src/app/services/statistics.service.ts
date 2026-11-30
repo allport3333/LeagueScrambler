@@ -149,6 +149,10 @@ export class StatisticsService {
         return this.httpClient.get<any[]>(`${this.baseUrl}api/Statistics/GetMatchupScores/${leagueId}?date=${encodeURIComponent(date)}`);
     }
 
+    recordNightMatchupScores(matchups: unknown[]): Observable<{scores: any[]; matchupsSaved: number}> {
+        return this.httpClient.post<{scores: any[]; matchupsSaved: number}>(this.baseUrl + 'api/Statistics/RecordNightMatchupScores', matchups);
+    }
+
     recordMatchupScores(matchup: any): Observable<any> {
         return this.httpClient.post<any>(`${this.baseUrl}api/Statistics/RecordMatchupScores`, matchup);
     }

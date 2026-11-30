@@ -1005,7 +1005,11 @@ button[disabled].apply-top-button {
 
 .night-facts { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:.35rem; row-gap:.25rem; }
 .night-facts > span { white-space: nowrap; margin-inline-end: .55rem; }
-.night-apply-top { justify-self: start; }
+.night-top-balancing { width: min(100%,48rem); margin-inline: auto; text-align: center; }
+.night-top-balancing label { margin-inline: auto; text-align: start; }
+.night-top-balancing .night-preparation-actions { justify-content: center; }
+.night-top-balancing .night-roster { text-align: start; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),14rem)); justify-content: center; }
+.night-top-balancing h3, .night-top-balancing p { margin: 0; }
 
 .night-court-limit { display: flex; width: min(100%, 15rem); margin: .65rem auto 0; }
 

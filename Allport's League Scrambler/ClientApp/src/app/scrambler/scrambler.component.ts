@@ -60,6 +60,7 @@ export interface NightScramblerSettings {
     targetPlaying?: number | null;
     noByes?: boolean;
     participantsEstablished?: boolean;
+    appliedTopSource?: 'stored' | 'standings';
     topSource?: 'stored' | 'standings';
 }
 
@@ -98,6 +99,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     private readonly nightHttp = inject(HttpClient);
     @Input() nightDrawContext?: { url: string; version: string; completed: boolean };
     @Input() nightInitialSettings?: NightScramblerSettings;
+    @Input() saveNightTopPlayers?: () => Promise<boolean>;
     @Input() nightReviewNumber?: number;
     @Input() nightSavedScrambles: { scrambleNumber: number; expectedRounds: number; expectedGames: number; scoredGames: number }[] = [];
     @Output() nightDrawSaved = new EventEmitter<string>();
@@ -111,14 +113,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightNoByes = false;
     nightAttendanceBusy = false;
     nightRosterSearch = '';
-    nightTopExpanded = true;
     nightTopSource: 'stored' | 'standings' = 'stored';
     nightPrioritiesBusy = false;
-    nightTopPreviewed = false;
-    nightTopOverflow = 0;
+    nightAppliedTopSource?: 'stored' | 'standings';
     nightPrioritiesFeedback = '';
     private nightParticipantsEstablished = false;
-    nightTopProposal: Player[] = [];
     private nightDrawRequestId?: string;
     private preparingAdditionalDraw = false;
     private generatedConfiguration = '';
@@ -135,12 +134,13 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     this.selectedList.some(selected => selected.id === player.id)),
             top: this.displayTopPlayers.map(player => player.id), low: this.displayLowPlayers.map(player => player.id),
             history: this.listOfScrambleNumbers.slice(), prioritize: this.prioritizePreviousTeammates,
-            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightTopSource, maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished };
+            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightAppliedTopSource ?? 'stored', maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished, appliedTopSource: this.nightAppliedTopSource };
     }
 
     private restoreNightSettings(settings: NightScramblerSettings): void {
         this.nightParticipantsEstablished = settings.participantsEstablished ?? settings.players.length > 0;
-        this.nightTopSource = settings.topSource ?? 'stored';
+        this.nightAppliedTopSource = settings.appliedTopSource;
+        this.nightTopSource = settings.appliedTopSource ?? settings.topSource ?? 'stored';
         this.nightMaximumCourts = settings.maximumCourts ?? null;
         this.teamConfigurationMode = settings.mode;
         this.rememberedTeamSize = settings.size;
@@ -313,49 +313,61 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.updateSelectedList();
     }
 
-    async previewNightPriorities(): Promise<void> {
-        if (this.nightPrioritiesBusy) return;
+    async applyNightPriorities(): Promise<void> {
+        if (this.nightPrioritiesBusy || !this.nightInputsReady || !this.saveNightTopPlayers) return;
         this.nightPrioritiesBusy = true;
-        this.nightTopPreviewed = false;
-        this.nightTopExpanded = true;
         this.nightPrioritiesFeedback = '';
+        const source = this.nightTopSource;
         try {
-            const stored = this.nightTopSource === 'stored' ? await this.loadGenerationTopPriorities(this.leagueId) : [];
-            if (this.nightTopSource === 'standings') {
-                const result = await firstValueFrom(this.playerService.getStandingsByLeague(this.selectedLeague));
-                this.lastResult = result;
-                this.processStandings(result, this.getCurrentOptions());
+            const capacity = this.nightConfigurationEstimate?.teams ?? 0;
+            if (!capacity) {
+                this.nightPrioritiesFeedback = 'Set a valid team configuration before applying Top players.';
+                return;
             }
-            const standings = this.nightTopSource === 'standings' ? this.maleStandings : [];
+            const stored = source === 'stored' ? await this.loadGenerationTopPriorities(this.leagueId) : [];
+            if (source === 'standings') {
+                this.lastResult = await firstValueFrom(this.playerService.getStandingsByLeague(this.selectedLeague));
+                this.processStandings(this.lastResult, this.getCurrentOptions());
+            }
+            const standings = source === 'standings' ? this.maleStandings : [];
             const candidates = this.selectedList.filter(player => !player.isByePlayer &&
                 (stored.some(row => row.playerId === player.id) || player.isMale && standings.some(row => row.playerId === player.id)));
             const ranked = rankTopPlayers(candidates, stored, standings);
-            const capacity = this.nightConfigurationEstimate?.teams ?? 0;
-            this.nightTopProposal = ranked.slice(0, capacity).map(row => candidates.find(player => player.id === row.id));
-            this.nightTopOverflow = Math.max(0, ranked.length - capacity);
-            this.nightTopPreviewed = true;
-            if (!ranked.length) this.nightPrioritiesFeedback = this.nightTopSource === 'stored'
-                ? 'No stored Top players are eligible for this draw.' : 'No selected players are eligible in the men’s standings.';
-        } catch { this.nightPrioritiesFeedback = 'Could not load player priority data. Try again.'; }
-        finally { this.nightPrioritiesBusy = false; }
-    }
+            if (!ranked.length) {
+                this.nightPrioritiesFeedback = source === 'stored'
+                    ? 'No stored Top players are eligible for this draw.' : 'No selected players are eligible in the men’s standings.';
+                return;
+            }
+            const top = ranked.slice(0, capacity).map(row => candidates.find(player => player.id === row.id));
+            const changed = top.length !== this.displayTopPlayers.length ||
+                top.some((player, index) => player.id !== this.displayTopPlayers[index]?.id);
+            if (changed && (this.displayTopPlayers.length || this.nightAppliedTopSource) && !await this.confirmAction({
+                title: 'Replace Top players?', message: 'This replaces the current Top player choices for this draw.',
+                action: 'Replace Top players'
+            })) return;
 
-    async applyNightPriorities(): Promise<void> {
-        if (!this.nightTopPreviewed || !this.nightTopProposal.length) return;
-        if (this.displayTopPlayers.length && !await this.confirmAction({title:'Apply proposed priorities?',
-            message:'The previewed Top list will replace the current Top list for the next draw.',
-            action:'Apply priorities'})) return;
-        const ids = new Set(this.nightTopProposal.map(player => player.id));
-        this.queriedPlayers.forEach(player => {
-            player.isTopPlayer = ids.has(player.id);
-            if (player.isTopPlayer) player.isLowPlayer = false;
-        });
-        this.displayTopPlayers = this.totalTopPlayers = this.nightTopProposal.slice();
-        this.displayLowPlayers = this.displayLowPlayers.filter(player => !ids.has(player.id));
-        this.totalLowPlayers = this.totalLowPlayers.filter(player => !ids.has(player.id));
-        this.updateSelectedList();
-        this.nightTopExpanded = true;
-        this.nightPrioritiesFeedback = 'Applied ' + ids.size + ' Top priorities for this draw.';
+            const previous = this.captureNightSettings();
+            const ids = new Set(top.map(player => player.id));
+            this.queriedPlayers.forEach(player => {
+                player.isTopPlayer = ids.has(player.id);
+                if (player.isTopPlayer) player.isLowPlayer = false;
+            });
+            this.displayTopPlayers = this.totalTopPlayers = top;
+            this.displayLowPlayers = this.displayLowPlayers.filter(player => !ids.has(player.id));
+            this.totalLowPlayers = this.totalLowPlayers.filter(player => !ids.has(player.id));
+            this.nightAppliedTopSource = source;
+            this.updateSelectedList();
+            if (!await this.saveNightTopPlayers()) {
+                this.restoreNightSettings(previous);
+                this.nightTopSource = source;
+                return;
+            }
+            this.nightPrioritiesFeedback = top.length < capacity
+                ? 'Top players saved. ' + top.length + ' of ' + capacity + ' positions filled.'
+                : 'Top players saved.';
+        } catch {
+            this.nightPrioritiesFeedback = 'Could not load player priority data. Try again.';
+        } finally { this.nightPrioritiesBusy = false; }
     }
 
     async generateNightDraw(watch: boolean): Promise<void> {
@@ -742,11 +754,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         if (changes.nightStep || changes.nightReviewNumber) queueMicrotask(() => this.showNightDrawOnEntry());
         if (changes.nightStep && this.nightStep === 3 && this.nightInputsReady)
             void this.reviewNightAttendance(this.nightDate);
-        if (changes.nightStep && this.nightStep === 4) this.nightTopExpanded = true;
-        if (changes.nightStep && this.nightStep === 4) {
-            this.nightTopPreviewed = false;
-            this.nightPrioritiesFeedback = '';
-        }
+        if (changes.nightStep && this.nightStep === 4) this.nightPrioritiesFeedback = '';
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerEditRef) this.playerEditRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerImportRef) this.playerImportRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.existingPlayerBrowserRef) this.existingPlayerBrowserRef.close();

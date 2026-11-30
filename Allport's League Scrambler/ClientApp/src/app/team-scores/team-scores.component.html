@@ -43,7 +43,14 @@
       <h2>Enter Team Scores</h2>
       <p class="league-context">{{ selectedLeague || 'Select a league from the navigation menu' }}</p>
     }
-    @if (!reviewOnly) { <div class="score-toolbar">
+    @if (scheduledNight && !reviewOnly && !loadingMatchups && !loadError) {
+      <div class="night-matchup-summary">
+        <span>Matchups completed <strong>{{ completedMatchups }} of {{ scheduledCount }}</strong></span>
+        <span>Unsaved changes <strong>{{ pendingMatchups.length }}</strong></span>
+      </div>
+    }
+    @if (!reviewOnly) { <div class="score-toolbar" [class.night-score-toolbar]="scheduledNight">
+
       @if (!scheduledNight) { <div class="score-toolbar-field score-toolbar-date">
         <label for="score-game-date">Game date</label>
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -56,15 +63,20 @@
       <div class="score-toolbar-field">
         <span id="games-per-matchup-label">Games per matchup</span>
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-select aria-labelledby="games-per-matchup-label" [(ngModel)]="numberOfGames">
+          <mat-select [disabled]="anySaving()" aria-labelledby="games-per-matchup-label" [(ngModel)]="numberOfGames">
             @for (count of [1,2,3,4,5,6,7,8,9,10]; track count) {
               <mat-option [value]="count">{{ count }}</mat-option>
             }
           </mat-select>
         </mat-form-field>
       </div>
+        @if (scheduledNight) {
+          <button mat-flat-button color="primary" type="button" (click)="saveAllMatchups()" [disabled]="anySaving() || !pendingMatchups.length || loadingMatchups || !!loadError">{{ bulkSaving ? 'Saving matchups…' : 'Save All Matchups' }}</button>
+        }
         <button mat-button type="button" (click)="reloadDate()" [disabled]="anySaving() || loadingMatchups">Reload date</button>
       </div> }
+      @if (bulkMessage && !reviewOnly) { <p class="night-score-feedback score-success" role="status">{{ bulkMessage }}</p> }
+      @if (bulkError && !reviewOnly) { <p class="night-score-feedback score-error" role="alert">{{ bulkError }}</p> }
       @if (loadingMatchups) {
         <p role="status">Loading scheduled matchups and saved scores…</p>
       }
@@ -72,10 +84,47 @@
         <p class="score-error" role="alert">{{ loadError }}</p>
       }
       @if (leagueID && !loadingMatchups && !loadError) {
-        @if (!scheduledCount) {
+        @if (matchupOverview) {
+          <div class="night-matchup-overview">
+            <div class="night-matchup-summary" aria-label="Matchup summary">
+              <span>Scheduled <strong>{{ scheduledCount }}</strong></span>
+              <span>Completed <strong>{{ completedMatchups }}</strong></span>
+              <span>Awaiting scores <strong>{{ scheduledCount - completedMatchups }}</strong></span>
+            </div>
+            @for (group of matchupGroups; track $index) {
+              <section class="night-matchup-division">
+                @if (group.division) { <h3>{{ group.division }}</h3> }
+                <div class="night-matchup-grid">
+                  @for (entry of group.entries; track entry.matchup.scheduleId) {
+                    <article class="matchup-card night-matchup-card">
+                      <header>
+                        <h4>{{ entry.matchup.division }}@if (entry.matchup.division) { · }Matchup {{ entry.number }}</h4>
+                        <span class="night-matchup-status">{{ scoreStatus(entry.matchup) }}</span>
+                      </header>
+                      @let results = savedTeamResults(entry.matchup);
+                      <div class="night-matchup-pair">
+                        <div><strong>{{ results[0].name }}</strong>
+                          @if (results[0].scores.length) { <span class="night-matchup-scores">@for (score of results[0].scores; track score.id) { <span>{{ score.teamScore }}</span> }</span> }
+                        </div>
+                        <span class="night-matchup-versus">VS</span>
+                        <div><strong>{{ results[1].name }}</strong>
+                          @if (results[1].scores.length) { <span class="night-matchup-scores">@for (score of results[1].scores; track score.id) { <span>{{ score.teamScore }}</span> }</span> }
+                        </div>
+                      </div>
+                      @if (scoreStatus(entry.matchup) === 'Partially Scored') {
+                        <p class="night-matchup-progress">Saved scores per team {{ results[0].scores.length }}–{{ results[1].scores.length }}</p>
+                      }
+                    </article>
+                  }
+                </div>
+              </section>
+            } @empty { <p>No scheduled matchups for this date.</p> }
+          </div>
+        } @else {
+        @if (!scheduledCount && !scheduledNight) {
           <p class="empty-schedule" role="status">No scheduled games for this date. Select two teams below to enter a manual matchup.</p>
         }
-        @if (scheduledCount) {
+        @if (scheduledCount && !scheduledNight) {
           <p class="scheduled-count">{{ scheduledCount }} scheduled {{ scheduledCount === 1 ? 'matchup' : 'matchups' }}</p>
         }
         <div class="scorecard-collection">
@@ -95,7 +144,7 @@
                 <mat-form-field appearance="outline" class="game-count" subscriptSizing="dynamic">
                   <mat-label>Number of games</mat-label>
                   <mat-select #countPicker [value]="matchup.games.length"
-                      (selectionChange)="resizeGames(matchup, $event.value, countPicker)" [disabled]="matchup.saving">
+                      (selectionChange)="resizeGames(matchup, $event.value, countPicker)" [disabled]="matchup.saving || bulkSaving">
                     @for (count of [1,2,3,4,5,6,7,8,9,10]; track count) {
                       <mat-option [value]="count">{{ count }}</mat-option>
                     }
@@ -108,7 +157,7 @@
                 <span aria-hidden="true"></span>
                 <mat-form-field appearance="outline" subscriptSizing="dynamic">
                   <mat-label>Team 1</mat-label>
-                  <mat-select [(ngModel)]="matchup.team1Id" [disabled]="matchup.saving">
+                  <mat-select [(ngModel)]="matchup.team1Id" [disabled]="matchup.saving || bulkSaving">
                     @for (team of teams; track team) {
                       <mat-option [value]="team.id">{{ team.teamName }}</mat-option>
                     }
@@ -116,7 +165,7 @@
                 </mat-form-field>
                 <mat-form-field appearance="outline" subscriptSizing="dynamic">
                   <mat-label>Team 2</mat-label>
-                  <mat-select [(ngModel)]="matchup.team2Id" [disabled]="matchup.saving">
+                  <mat-select [(ngModel)]="matchup.team2Id" [disabled]="matchup.saving || bulkSaving">
                     @for (team of teams; track team) {
                       <mat-option [value]="team.id" [disabled]="team.id === matchup.team1Id">{{ team.teamName }}</mat-option>
                     }
@@ -136,11 +185,11 @@
                 <div class="score-columns game-row">
                   <span class="game-label">Game {{ gameIndex + 1 }}</span>
                   <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                    <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team1Score" [disabled]="matchup.saving"
+                    <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team1Score" [disabled]="matchup.saving || bulkSaving"
                       [attr.aria-label]="(matchup.team1Id ? teamName(matchup.team1Id) : 'Team 1') + ' game ' + (gameIndex + 1) + ' score'" required>
                     </mat-form-field>
                     <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team2Score" [disabled]="matchup.saving"
+                      <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team2Score" [disabled]="matchup.saving || bulkSaving"
                         [attr.aria-label]="(matchup.team2Id ? teamName(matchup.team2Id) : 'Team 2') + ' game ' + (gameIndex + 1) + ' score'" required>
                       </mat-form-field>
                     </div>
@@ -148,8 +197,8 @@
                   @if (matchup.team1Id && matchup.team1Id === matchup.team2Id) {
                     <p class="score-error">Select two different teams.</p>
                   }
-                  <button class="action-success" mat-raised-button color="primary" type="button" (click)="saveMatchup(matchup)"
-                  [disabled]="matchup.saving || !valid(matchup)">{{ matchup.saving ? 'Saving…' : 'Save matchup scores' }}</button>
+                  @if (!scheduledNight) { <button class="action-success" mat-raised-button color="primary" type="button" (click)="saveMatchup(matchup)"
+                  [disabled]="matchup.saving || !valid(matchup)">{{ matchup.saving ? 'Saving…' : 'Save matchup scores' }}</button> }
                 }
                 @if (hasSaved(matchup)) {
                   <section class="saved-results" aria-label="Saved Matchup Results">
@@ -177,6 +226,7 @@
         <button class="add-manual-matchup" mat-stroked-button color="primary" type="button" (click)="addManualMatchup()">Add Manual Matchup</button>
         <p class="matchup-help">One score series per team pair per date. All game scores are required. To enter the same teams again, use a different date; this data model cannot distinguish multiple series on one day.</p>
       }
+        }
       }
     </section>
 </ng-template>

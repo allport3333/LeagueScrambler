@@ -2,7 +2,7 @@ import { injectConfirmation } from '../confirmation-dialog';
 import { MatSelect } from '@angular/material/select';
 import { onLeagueResume, protectPendingWork } from '../pwa/pending-work.service';
 import { Component, Input, OnChanges, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
-import { combineLatest, forkJoin, of, Subscription, switchMap } from 'rxjs';
+import { combineLatest, forkJoin, firstValueFrom, of, Subscription, switchMap } from 'rxjs';
 import { StatisticsService } from '../services/statistics.service';
 import { LeagueTeams } from '../data-models/leagueTeams.model';
 import { LeagueService } from '../services/league.service';
@@ -32,6 +32,7 @@ interface MatchupEditor {
 })
 export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     @Input() scheduledNight?: { leagueId: number; leagueName: string; date: string };
+    @Input() matchupOverview = false;
     @Input() reviewOnly = false;
     selectedWorkspaceTab = 0;
 
@@ -53,6 +54,9 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     savedScores: any[] = [];
     loadError = '';
     scheduledCount = 0;
+    bulkSaving = false;
+    bulkMessage = '';
+    bulkError = '';
     private requestVersion = 0;
     private readonly confirmAction = injectConfirmation();
     private subscriptions = new Subscription();
@@ -105,8 +109,60 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     hasScoreDrafts(): boolean {
-        return this.matchups.some(m => !this.hasSaved(m) &&
+        return this.pendingMatchups.length > 0;
+    }
+
+    get pendingMatchups(): MatchupEditor[] {
+        return this.matchups.filter(m => !this.hasSaved(m) &&
             m.games.some(g => g.team1Score !== null || g.team2Score !== null));
+    }
+
+    get completedMatchups(): number {
+        return this.matchups.filter(matchup => this.scoreStatus(matchup) === 'Completed').length;
+    }
+
+    get matchupGroups() {
+        const showDivisions = new Set(this.matchups.map(matchup => matchup.division?.trim()).filter(Boolean)).size > 1;
+        const groups: {division: string; entries: {matchup: MatchupEditor; number: number}[]}[] = [];
+        for (const [index, matchup] of this.matchups.entries()) {
+            const division = showDivisions ? matchup.division?.trim() || '' : '';
+            if (!groups.length || groups.at(-1).division !== division) groups.push({division, entries: []});
+            groups.at(-1).entries.push({matchup, number: index + 1});
+        }
+        return groups;
+    }
+
+    scoreStatus(matchup: MatchupEditor): string {
+        const [home, away] = this.savedTeamResults(matchup);
+        if (!home.scores.length && !away.scores.length) return 'Awaiting Scores';
+        return home.scores.length === away.scores.length ? 'Completed' : 'Partially Scored';
+    }
+
+    async saveAllMatchups(): Promise<boolean> {
+        if (!this.scheduledNight || this.reviewOnly || this.anySaving() || this.loadError || this.loadingMatchups) return false;
+        this.bulkMessage = '';
+        this.bulkError = '';
+        const pending = this.pendingMatchups;
+        if (!pending.length) return true;
+        const invalid = pending.filter(matchup => !this.valid(matchup));
+        if (invalid.length) {
+            this.bulkError = 'Complete the game scores or clear the entries for matchup ' +
+                invalid.map(matchup => this.matchups.indexOf(matchup) + 1).join(', ') + '.';
+            return false;
+        }
+        this.bulkSaving = true;
+        try {
+            const result = await firstValueFrom(this.statisticsService.recordNightMatchupScores(
+                pending.map(matchup => this.scorePayload(matchup))));
+            this.savedScores = result.scores;
+            this.bulkMessage = result.matchupsSaved === 1 ? '1 matchup saved.' : result.matchupsSaved + ' matchups saved.';
+            return true;
+        } catch (error) {
+            this.bulkError = error?.error?.message || 'Scores could not be confirmed. Check the saved results before retrying.';
+            return false;
+        } finally {
+            this.bulkSaving = false;
+        }
     }
 
     async changeDate() {
@@ -138,6 +194,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     loadMatchups() {
         const version = ++this.requestVersion;
         this.matchups = []; this.savedScores = []; this.scheduledCount = 0; this.loadError = '';
+        this.bulkError = ''; this.bulkMessage = '';
         this.loadingMatchups = false;
         if (!this.isActionAllowed || !this.leagueID || !this.selectedLeague) return;
         if (!this.gameDate || isNaN(this.gameDate.getTime())) { this.loadError = 'Select a valid game date.'; return; }
@@ -220,13 +277,18 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
             matchup.games.every(g => [g.team1Score, g.team2Score].every(score =>
                 score !== null && score !== undefined && Number.isInteger(score) && score >= 0 && score <= 2147483647));
     }
-    anySaving(): boolean { return this.matchups.some(m => m.saving); }
+    anySaving(): boolean { return this.bulkSaving || this.matchups.some(m => m.saving); }
+    private scorePayload(matchup: MatchupEditor) {
+        return { leagueId: this.leagueID, date: this.dateKey(this.loadedDate),
+            scheduleId: matchup.scheduleId, team1Id: matchup.team1Id, team2Id: matchup.team2Id,
+            games: matchup.games.map(game => ({...game})) };
+    }
+
     saveMatchup(matchup: MatchupEditor) {
         if (this.reviewOnly || !this.valid(matchup) || this.hasSaved(matchup) || matchup.saving || this.loadError || this.loadingMatchups) return;
         const version = this.requestVersion;
         matchup.saving = true; matchup.error = ''; matchup.message = '';
-        const payload = { leagueId: this.leagueID, date: this.dateKey(this.loadedDate),
-            scheduleId: matchup.scheduleId, team1Id: matchup.team1Id, team2Id: matchup.team2Id, games: matchup.games };
+        const payload = this.scorePayload(matchup);
         this.subscriptions.add(this.statisticsService.recordMatchupScores(payload).subscribe(() => {
             if (version !== this.requestVersion) return;
             // Preserve other matchup drafts while refreshing saved state.

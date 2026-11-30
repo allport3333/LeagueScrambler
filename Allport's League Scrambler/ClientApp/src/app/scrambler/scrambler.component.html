@@ -433,43 +433,24 @@ Apply Top Players (Male Standings)
   </section>
 }
 @if (nightStep === 4) {
-  <section class="night-preparation">
+  <section class="night-preparation night-top-balancing">
     <label>Top Player Source
-      <select [ngModel]="nightTopSource" (ngModelChange)="nightTopSource = $event; nightTopPreviewed = false; nightPrioritiesFeedback = ''" [disabled]="nightPrioritiesBusy">
-        <option value="stored">Use Stored Top Players</option>
+      <select [ngModel]="nightTopSource" (ngModelChange)="nightTopSource = $event; nightPrioritiesFeedback = ''" [disabled]="nightPrioritiesBusy">
         <option value="standings">Use League Standings</option>
+        <option value="stored">Use Stored Top Players</option>
       </select>
     </label>
-    @if (nightTopSource === 'standings') { <p>Uses the men’s standings, as in King Queen Management.</p> }
-    <div class="night-preparation-actions"><button mat-stroked-button type="button" [disabled]="nightPrioritiesBusy" (click)="previewNightPriorities()">{{ nightPrioritiesBusy ? 'Loading priorities…' : 'Preview Top Players' }}</button></div>
-    <p>{{ selectedList.length }} selected · {{ nightConfigurationEstimate?.teams ?? 0 }} Top positions available</p>
-    @if (displayTopPlayers.length) {
-      <details #topPlayers [open]="nightTopExpanded" (toggle)="nightTopExpanded = topPlayers.open">
-        <summary>Top Players ({{ displayTopPlayers.length }})</summary>
-        <ul class="night-preparation-grid night-roster">
-          @for (player of displayTopPlayers; track player.id) { <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }} · Top</li> }
-        </ul>
-      </details>
-    }
-    @if (displayLowPlayers.length) {
-      <details><summary>Low players ({{ displayLowPlayers.length }})</summary>
-        <ul class="night-preparation-grid night-roster">
-          @for (player of displayLowPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }
-        </ul>
-      </details>
-    }
-    @if (nightTopPreviewed && nightTopProposal.length) {
-      <h3>Proposed Top players</h3><p>{{ nightTopSource === 'stored' ? 'Stored Top players' : 'League standings' }}</p>
-      <ol class="night-preparation-grid night-roster">@for (player of nightTopProposal; track player.id) {
-        <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }}
-          <small>{{ player.isTopPlayer ? 'Already Top' : player.isLowPlayer ? 'Low → Top' : 'New Top' }}</small>
-        </li>
-      }</ol>
-      @if (nightTopOverflow) { <p>{{ nightTopOverflow }} additional eligible players will remain in the general pool.</p> }
-      @if (displayTopPlayers.length) { <p>Applying this preview replaces the current Top list. Low priorities are kept for players outside the proposed Top list.</p> }
-      <button mat-flat-button color="primary" type="button" class="night-apply-top" (click)="applyNightPriorities()">Apply Top Players</button>
-    }
+    <div class="night-preparation-actions">
+      <button mat-flat-button color="primary" type="button" [disabled]="nightPrioritiesBusy || !nightInputsReady" (click)="applyNightPriorities()">{{ nightPrioritiesBusy ? 'Applying Top Players…' : 'Apply Top Players' }}</button>
+    </div>
+    @if (nightTopSource !== nightAppliedTopSource) { <small>Selected source has not been applied.</small> }
     @if (nightPrioritiesFeedback) { <p role="status">{{ nightPrioritiesFeedback }}</p> }
+    <h3>Top Players ({{ displayTopPlayers.length }})</h3>
+    @if (displayTopPlayers.length) {
+      <ol class="night-preparation-grid night-roster">
+        @for (player of displayTopPlayers; track player.id) { <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }}</li> }
+      </ol>
+    }
   </section>
 }
 @if (nightStep === 5 && nightCapacityError) {

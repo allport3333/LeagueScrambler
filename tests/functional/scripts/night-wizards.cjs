@@ -46,7 +46,7 @@ withPickupTestHost(async origin => {
         const folder=mkdtempSync(path.join(tmpdir(),'night-wizards-'));
         console.log('Night wizard screenshots',folder);
         const widths=[390,430,768,1024,1440,1920,2560];
-        const step = index => expect(page.getByRole('heading',{name:new RegExp('^Step '+index+' ·')})).toBeVisible();
+        const step = index => expect(page.getByRole('heading',{name:new RegExp('^Step '+index+'(?: ·|:)')})).toBeVisible();
         const button = name => page.getByRole('button',{name,exact:true});
         const reviewCount = page.locator('.night-review-count dd');
         const continueWizard = async n => {await button('Save and Continue').click(); await step(n);};
@@ -75,7 +75,7 @@ withPickupTestHost(async origin => {
         const scores = page.locator('.matchup-card').first().locator('input[type=number]');
         await expect(scores).toHaveCount(6);
         for(let i=0;i<6;i++) await scores.nth(i).fill(i%2?'11':'15');
-        await button('Save matchup scores').click();
+        await button('Save All Matchups').click();
         await expect(page.getByRole('region',{name:'Saved Matchup Results'})).toBeVisible();
         await continueWizard(4); await capture('team-results',430); await continueWizard(5);
         await capture('team-standings',1024);
@@ -188,15 +188,40 @@ withPickupTestHost(async origin => {
         await page.getByRole('checkbox',{name:'No Byes'}).uncheck();
         await continueWizard(3); await continueWizard(4);
         sql("INSERT dbo.KingQueenTopPlayer (PlayerId,LeagueId,Rank) SELECT TOP(1) p.Id,"+league.id+",1 FROM dbo.Player p WHERE p.LastName='"+token+"' AND p.FirstName='Night Player 7';");
-        await button('Preview Top Players').click();
-        await expect(page.locator('.night-roster').getByText(/Night Player 7/)).toBeVisible();
-        await capture('king-queen-stored-balancing',1024);
-        await page.getByLabel('Top Player Source').selectOption('standings');
-        await button('Preview Top Players').click();
-        await expect(page.getByRole('heading',{name:'Proposed Top players'})).toBeVisible();
-        await expect(page.locator('.night-roster').getByText(/Night Player 7/)).toHaveCount(0);
-        await capture('king-queen-standings-balancing',1440);
+        sql("INSERT dbo.KingQueenTopPlayer (PlayerId,LeagueId,Rank) SELECT TOP(1) p.Id,"+league.id+",2 FROM dbo.Player p WHERE p.LastName='"+token+"' AND p.FirstName='Night Player 6';");
+        const topList = page.locator('.night-top-balancing .night-roster');
+        const topSource = page.getByLabel('Top Player Source');
         await button('Apply Top Players').click();
+        await expect(topList.getByText(/1\. Night Player 7/)).toBeVisible();
+        await expect(topList.getByText(/2\. Night Player 6/)).toBeVisible();
+        await expect(page.getByText(/Top players saved/)).toBeVisible();
+        await capture('king-queen-top-balancing',390);
+        await capture('king-queen-top-balancing',1440);
+        await topSource.selectOption('standings');
+        await expect(page.getByText('Selected source has not been applied.')).toBeVisible();
+        await expect(topList.getByText(/Night Player 7/)).toBeVisible();
+        const restoredTopPage = await context.newPage();
+        try {
+            await restoredTopPage.goto(page.url(),{waitUntil:'domcontentloaded'});
+            await expect(restoredTopPage.getByRole('heading',{name:'Step 4: Top Player Balancing'})).toBeVisible();
+            await expect(restoredTopPage.getByLabel('Top Player Source')).toHaveValue('stored');
+            await restoredTopPage.reload({waitUntil:'domcontentloaded'});
+            await expect(restoredTopPage.locator('.night-top-balancing .night-roster')).toContainText('1. Night Player 7');
+        } finally { await restoredTopPage.close(); }
+        await continueWizard(5);
+        const manualTop = page.locator('.roster-player').filter({hasText:'Night Player 0 '+token});
+        await manualTop.getByRole('button',{name:'Set Top Player',exact:true}).click();
+        await page.locator('app-wizard-steps').getByRole('button',{name:/Top Player Balancing/}).click();
+        await expect(topList.getByText(/Night Player 0/)).toBeVisible();
+        await topSource.selectOption('standings');
+        await button('Apply Top Players').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
+        await expect(topList.getByText(/Night Player 7/)).toBeVisible();
+        await button('Apply Top Players').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Replace Top players',exact:true}).click();
+        await expect(topList.getByText(/Night Player 7/)).toHaveCount(0);
+        await expect(page.getByText(/Top players saved/)).toBeVisible();
+        await capture('king-queen-standings-balancing',1440);
         for (const target of [5,6,7]) await continueWizard(target);
         await button('Watch the Draw').click();
         const draw=page.getByRole('dialog');
@@ -406,7 +431,11 @@ withPickupTestHost(async origin => {
         await expect(button('Reset to Signed In Roster')).toHaveCount(0);
         await capture('king-queen-61-roster',390);
         await capture('king-queen-61-roster',1440);
-        await continueWizard(4); await continueWizard(5);
+        await continueWizard(4);
+        await button('Apply Top Players').click();
+        await expect(page.getByText('No stored Top players are eligible for this draw.')).toBeVisible();
+        await expect(page.getByRole('heading',{name:'Top Players (0)',exact:true})).toBeVisible();
+        await continueWizard(5);
         const excluded = page.locator('.roster-player').filter({hasText:'Roster Player 60 '+token});
         await expect(excluded).toHaveAttribute('aria-selected','true');
         await excluded.locator('.desktop-player-name').click();
@@ -477,6 +506,99 @@ withPickupTestHost(async origin => {
         })).toBe(true);
         await capture('management-rules',390);
         await capture('management-rules',1440);
+        const teamOnly = await json(api('post','/api/ScrambleData/AddNewLeague/TeamBulk-'+token+'?format=1'));
+        for (let index=0;index<8;index++) {
+            const division = index<4?'Gold':'Silver';
+            const home = index === 0 ? 'Is It Sunday Yet? A Very Long Team Name for Matchup Review' : 'Home '+index;
+            sql("DECLARE @h int,@a int; INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('"+home+"',0,0,"+teamOnly.id+",'"+division+"'); SET @h=SCOPE_IDENTITY(); "+
+                "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Away "+index+"',0,0,"+teamOnly.id+",'"+division+"'); SET @a=SCOPE_IDENTITY(); "+
+                "INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
+                teamOnly.id+",1,'"+today+"',@h,@a,'Court "+(index+1)+"'),("+teamOnly.id+",2,'"+nextDate+"',@h,@a,'Court "+(index+1)+"');");
+        }
+        await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+        await step(1);
+        await continueWizard(2);
+        const overview = page.locator('.night-matchup-overview');
+        await expect(overview.locator('article')).toHaveCount(8);
+        await expect(overview.getByRole('heading',{name:/^Gold/})).not.toHaveCount(0);
+        await expect(overview.getByRole('heading',{name:/^Silver/})).not.toHaveCount(0);
+        await expect(overview.locator('.night-matchup-status').filter({hasText:'Awaiting Scores'})).toHaveCount(8);
+        for (const width of widths) await capture('team-eight-matchups',width);
+        await page.setViewportSize({width:1440,height:900});
+        await continueWizard(3);
+        await expect(button('Save All Matchups')).toBeDisabled();
+        const enterScores = async (start,end) => {
+            for (let card=start;card<end;card++) {
+                const inputs = page.locator('.matchup-card').nth(card).locator('input[type=number]');
+                for (let index=0;index<6;index++) await inputs.nth(index).fill(index%2?'11':'15');
+            }
+        };
+        await page.locator('.matchup-card').first().locator('input[type=number]').first().fill('-1');
+        await button('Save All Matchups').click();
+        await expect(page.getByRole('alert')).toContainText('Complete the game scores');
+        await enterScores(0,3);
+        await button('Save All Matchups').click();
+        await expect(page.getByRole('status').filter({hasText:'3 matchups saved.'})).toBeVisible();
+        await expect(button('Save All Matchups')).toBeDisabled();
+        const teamSchedule = await json(api('get','/api/Statistics/GetLeagueSchedule/'+teamOnly.id));
+        const todayMatches = teamSchedule.filter(week=>week.date.slice(0,10)===today).flatMap(week=>week.matches);
+        const pendingScore = (match,date=today) => ({ leagueId:teamOnly.id,date,scheduleId:match.scheduleId,team1Id:match.team1Id,
+            team2Id:match.team2Id,games:[{team1Score:15,team2Score:11}] });
+        const scoreUrl = '/api/Statistics/GetMatchupScores/'+teamOnly.id+'?date='+today;
+        const scoresBeforeConflict = await json(api('get',scoreUrl));
+        assert.equal(scoresBeforeConflict.length,18);
+        const conflict = await api('post','/api/Statistics/RecordNightMatchupScores',
+            [pendingScore(todayMatches[3]),pendingScore(todayMatches[0])]);
+        assert.equal(conflict.status(),409);
+        assert.deepEqual(await json(api('get',scoreUrl)),scoresBeforeConflict);
+        await capture('team-bulk-scores',390);
+        await capture('team-bulk-scores',1440);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await step(3);
+        await expect(page.locator('.night-matchup-summary')).toContainText('3 of 8');
+        await page.setViewportSize({width:1440,height:900});
+        await page.locator('app-wizard-steps').getByRole('button',{name:/Review Matchups/}).click();
+        await expect(overview.locator('.night-matchup-status').filter({hasText:'Completed'})).toHaveCount(3);
+        await continueWizard(3);
+        await enterScores(3,8);
+        await continueWizard(4);
+        await expect(page.locator('.saved-results')).toHaveCount(8);
+
+        const nextTeamUrl = origin+'/league-play/'+teamOnly.id+'/wizard?date='+nextDate;
+        await page.goto(nextTeamUrl,{waitUntil:'domcontentloaded'});
+        await step(1);
+        await continueWizard(2);
+        await continueWizard(3);
+        await enterScores(0,8);
+        let submissions = 0;
+        const countSubmission = request => { if (request.url().endsWith('/RecordNightMatchupScores')) submissions++; };
+        page.on('request',countSubmission);
+        await button('Save All Matchups').dblclick();
+        await expect(page.getByRole('status').filter({hasText:'8 matchups saved.'})).toBeVisible();
+        page.off('request',countSubmission);
+        assert.equal(submissions,1);
+        const historicalDate = '2020-01-12';
+        const historical = todayMatches[0];
+        sql("INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
+            teamOnly.id+",0,'"+historicalDate+"',"+historical.team1Id+","+historical.team2Id+",'Court 1'); "+
+            "INSERT dbo.LeagueTeamScore(LeagueTeamId,OpponentsLeagueTeamId,Date,TeamScore,WonGame) VALUES("+
+            historical.team1Id+","+historical.team2Id+",'"+historicalDate+"',15,1);");
+        await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+historicalDate,{waitUntil:'domcontentloaded'});
+        await step(1);
+        await continueWizard(2);
+        await expect(overview.locator('.night-matchup-status')).toHaveText('Partially Scored');
+        await expect(overview.locator('.night-matchup-scores')).toHaveText('15');
+        await expect(overview.locator('.night-matchup-division > h3')).toHaveCount(0);
+        const concurrent = todayMatches[1];
+        sql("INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
+            teamOnly.id+",0,'"+historicalDate+"',"+concurrent.team1Id+","+concurrent.team2Id+",'Court 2');");
+        const historicalSchedule = await json(api('get','/api/Statistics/GetLeagueSchedule/'+teamOnly.id));
+        const concurrentMatch = historicalSchedule.filter(week=>week.date.slice(0,10)===historicalDate)
+            .flatMap(week=>week.matches).find(match=>match.team1Id===concurrent.team1Id);
+        const concurrentSaves = await Promise.all([0,1].map(() => api('post','/api/Statistics/RecordNightMatchupScores',
+            [pendingScore(concurrentMatch,historicalDate)])));
+        assert.deepEqual(concurrentSaves.map(response=>response.status()).sort(),[200,409]);
+        assert.equal((await json(api('get','/api/Statistics/GetMatchupScores/'+teamOnly.id+'?date='+historicalDate))).length,3);
         const guest=await browser.newContext({ignoreHTTPSErrors:true});
         assert.ok([401,403].includes((await guest.request.get(origin+kqRoot)).status()));
         assert.ok([401,403].includes((await guest.request.get(origin+teamRoot)).status()));
