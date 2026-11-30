@@ -15,3 +15,11 @@ button:disabled { opacity:.65; }
 @media(max-width:790px) { .night-workspace { grid-template-columns:minmax(0,1fr); } }
 
 .completion-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-block:.7rem; }
+
+.night-summary { max-width: 58rem; margin: 1rem auto; }
+.night-summary h3 { font-size: 1.2rem; margin: 1rem 0 .35rem; }
+.night-statistics { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); gap: .55rem; margin: .85rem 0; }
+.night-statistics div, .night-result-row { padding: .65rem .8rem; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .45rem; }
+.night-statistics dd { margin: .15rem 0 0; font-size: 1.35rem; font-weight: 650; }
+.night-result-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .45rem; }
+.night-result-row p { margin: .15rem 0 0; }

@@ -43,7 +43,14 @@ export class KingQueenNightWizardComponent implements OnInit {
     readonly titles = ['Sign In', 'Team Configuration', 'Fetch Signed In Players', 'Automatic Player Balancing',
         'Select Players and Adjust Priorities', 'Scramble Options', 'Generate Teams and Watch the Draw', 'Manage Scores', 'Complete Night'];
     private nights: KingQueenNight[] = [];
-    dates: string[] = [];
+    startingDate = this.today;
+    historyDate = '';
+    reviewScrambleNumber?: number;
+    get unfinishedNights() { return this.nights.filter(night => !night.completedUtc); }
+    get completedNights() { return this.nights.filter(night => night.completedUtc); }
+    get chosenNight() { return this.nights.find(night => night.date.slice(0, 10) === this.startingDate); }
+    get scoredGames() { return this.scrambles.reduce((count, row) => count + row.scoredGames, 0); }
+    get remainingGames() { return this.scrambles.reduce((count, row) => count + row.expectedGames - row.scoredGames, 0); }
     date = '';
     step = 1;
     busy = false;
@@ -60,8 +67,10 @@ export class KingQueenNightWizardComponent implements OnInit {
     get saved(): KingQueenNight | undefined { return this.nights.find(row => row.date.slice(0,10) === this.date); }
     get drawContext() { return { url: this.api + '/' + this.date, version: this.saved?.version, completed: !!this.saved?.completedUtc }; }
     get dirty(): boolean {
-        return !!this.scrambler && this.step >= 2 && !!this.saved?.configuration &&
-            JSON.stringify(this.scrambler.captureNightSettings()) !== this.saved.configuration;
+        if (this.saved?.completedUtc || !this.scrambler?.nightInputsReady || this.step < 2 || !this.saved?.configuration) return false;
+        const settings: NightScramblerSettings = JSON.parse(this.saved.configuration);
+        settings.topSource ??= 'stored';
+        return JSON.stringify(this.scrambler.captureNightSettings()) !== JSON.stringify(settings);
     }
     get completeScores(): boolean { return this.scrambles.length > 0 && this.scrambles.every(row => row.expectedGames > 0 && row.expectedGames === row.scoredGames); }
     get participants(): number { return new Set(this.scrambles.flatMap(row => row.playerIds)).size; }
@@ -69,7 +78,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         const saved = this.saved;
         return this.titles.map((title, index) => ({
             title,
-            available: index === 0 || !!saved && (saved.completedUtc || index + 1 <= Math.max(saved.step, this.step)) &&
+            available: saved?.completedUtc ? index >= 6 : index === 0 || !!saved && index + 1 <= Math.max(saved.step, this.step) &&
                 (index < 7 || this.scrambles.length > 0),
             complete: !!saved && (!!saved.completedUtc || (index < 6 && index + 1 < saved.step) ||
                 index === 6 && this.scrambles.length > 0 || index === 7 && this.completeScores)
@@ -80,16 +89,19 @@ export class KingQueenNightWizardComponent implements OnInit {
         await this.run(async () => {
             await firstValueFrom(this.leagues.selectNavigationLeague(this.leagueId));
             this.nights = await firstValueFrom(this.http.get<KingQueenNight[]>(this.api));
-            this.dates = [...new Set([this.today, ...this.nights.map(row => row.date.slice(0,10))])].sort().reverse();
+            this.suggestStartingDate();
             const requested = this.route.snapshot.queryParamMap.get('date');
-            const date = requested && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(requested) ? requested :
-                this.nights.find(row => !row.completedUtc)?.date.slice(0,10) ?? this.today;
-            await this.openNight(date);
+            if (requested && /^\d{4}-\d{2}-\d{2}$/.test(requested)) {
+                await this.openNight(requested);
+            } else if (this.unfinishedNights.length === 1) {
+                await this.openNight(this.unfinishedNights[0].date.slice(0, 10));
+            }
         });
     }
     private async openNight(date: string): Promise<void> {
         if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)) return;
         this.date = date;
+        this.reviewScrambleNumber = undefined;
         const [path, search] = this.location.path().split('?');
         const params = new URLSearchParams(search);
         params.set('date', date);
@@ -97,7 +109,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         this.scrambles = [];
         this.initialSettings = this.saved?.configuration ? JSON.parse(this.saved.configuration) : undefined;
         this.restoreAttendanceReturn();
-        this.step = !this.saved?.completedUtc && params.get('attendance') === '1' ? 1 : this.saved?.step ?? 1;
+        this.step = !this.saved?.completedUtc && params.get('attendance') === '1' ? 1 : this.saved?.completedUtc ? 9 : this.saved?.step ?? 1;
         if (params.has('attendance')) {
             params.delete('attendance');
             this.location.replaceState(path, params.toString(), this.location.getState());
@@ -123,6 +135,35 @@ export class KingQueenNightWizardComponent implements OnInit {
         } catch { /* Keep the saved settings if the draft is unavailable. */ }
     }
 
+    async showNightPicker(): Promise<void> {
+        if (!await this.canLeave()) return;
+        this.date = '';
+        this.suggestStartingDate();
+        this.historyDate = '';
+        this.location.replaceState(this.router.url.split('?')[0]);
+    }
+
+    private suggestStartingDate(): void {
+        const candidate = new Date(this.today + 'T12:00:00');
+        this.startingDate = this.today;
+        while (this.chosenNight?.completedUtc) {
+            candidate.setDate(candidate.getDate() + 1);
+            this.startingDate = new Intl.DateTimeFormat('sv-SE').format(candidate);
+        }
+    }
+
+    async startOrResume(): Promise<void> {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(this.startingDate) || this.busy) return;
+        await this.run(async () => {
+            if (!this.chosenNight) {
+                const saved = await firstValueFrom(this.http.put<KingQueenNight>(this.api + '/' + this.startingDate,
+                    {version: null, step: 1, configuration: null, complete: false}));
+                this.nights = [saved, ...this.nights];
+            }
+            await this.openNight(this.startingDate);
+        });
+    }
+
     async selectNight(date: string): Promise<void> {
         if (!await this.canLeave()) return;
         await this.run(() => this.openNight(date));
@@ -132,13 +173,18 @@ export class KingQueenNightWizardComponent implements OnInit {
         return !this.dirty || this.confirm({title:'Leave with unsaved settings?', message:'The latest saved settings will be restored when you return.',
             action:'Leave wizard',tone:'danger'});
     }
+    reviewScramble(number: number): void {
+        this.reviewScrambleNumber = number;
+        void this.move(7);
+    }
+
     async move(step: number): Promise<void> {
         if (this.steps[step - 1]?.available && !this.busy &&
             !this.scrambler?.generationBusy && !this.scrambler?.scoreSaveBusy) this.step = step;
     }
-    async save(destination?: "standings" | "home", another = false): Promise<void> {
+    async save(destination?: "standings" | "home" | "summary", another = false): Promise<void> {
         const complete = !!destination;
-        if (!this.date || this.busy || (this.step >= 2 && this.step <= 7 && !this.scrambler?.nightInputsReady)) return;
+        if (!this.date || this.busy || this.saved?.completedUtc || (this.step >= 2 && this.step <= 7 && !this.scrambler?.nightInputsReady)) return;
         if (this.scrambler?.scoreSaveBusy) return;
         if (this.step === 5 && !this.scrambler?.canPrepareNightDraw()) {
             this.error = 'Select enough eligible players for at least two teams or revise the team configuration.';
@@ -165,12 +211,11 @@ export class KingQueenNightWizardComponent implements OnInit {
             const saved = await firstValueFrom(this.http.put<KingQueenNight>(this.api + '/' + this.date,
                 { version: this.saved?.version ?? null, step: next, configuration:settings ? JSON.stringify(settings) : null, complete }));
             this.nights = [saved, ...this.nights.filter(row => row.date.slice(0,10) !== this.date)];
-            this.dates = [...new Set([this.date, ...this.dates])].sort().reverse();
             if (another) this.scrambler?.startAnotherNightDraw();
             this.step = saved.step;
             if (this.step === 2 && !another) void this.scrambler?.reviewNightAttendance(this.date);
         });
-        if (destination && this.saved?.completedUtc) await this.finishAt(destination);
+        if (destination && destination !== "summary" && this.saved?.completedUtc) await this.finishAt(destination);
     }
     private async loadScrambles(): Promise<void> {
         this.scrambles = await firstValueFrom(this.http.get<SavedNightScramble[]>(this.api + '/' + this.date + '/scrambles'));

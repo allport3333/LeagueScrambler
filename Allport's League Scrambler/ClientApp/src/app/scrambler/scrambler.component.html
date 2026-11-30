@@ -1,7 +1,7 @@
   @if (workspaceSection === 'scrambler' && !nightStep) {
     <h2 class="workspace-section-header scrambler-setup-heading">Scrambler Setup</h2>
     @if (isActionAllowed && selectedLeagueDto?.eventTypeId === 1 && supportsKingQueen) {
-      <p class="text-center"><a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']">Run King Queen Night</a></p>
+      <p class="text-center"><a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']">Start or Resume King Queen Night</a></p>
     }
   }
   @if (workspaceSection === 'scrambler' && initialRosterLoading) {
@@ -256,7 +256,7 @@ class="apply-top-button scramble-button"
 [matTooltipDisabled]="maleStandings && maleStandings.length > 0">
 Apply Top Players (Male Standings)
 </button></div><p class="workspace-help">Apply top-player preferences after player selection. Standings remain loaded for balancing.</p></div></section>
-@if (selectedTopPlayers.length && (!nightStep || nightStep === 4 || nightStep === 5)) {
+@if (selectedTopPlayers.length && (!nightStep || nightStep === 5)) {
   <section class="top-players-summary" aria-labelledby="top-players-heading">
     <header>
       <h2 id="top-players-heading">Top Players</h2>
@@ -342,10 +342,8 @@ Apply Top Players (Male Standings)
     @else {
       <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
       @if (nightConfigurationEstimate; as plan) {
-        <p>{{ plan.teams }} teams · {{ plan.matchups }} matchups · {{ plan.assigned }} assigned · {{ plan.byes }} player byes</p>
-        <p>{{ plan.men }} male · {{ plan.assigned - plan.men }} female.
-          {{ completeRandom ? 'Random assignment is enabled.' : 'The draw balances available genders and pairs teams with similar compositions when possible.' }}
-        </p>
+        <p class="night-facts"><span><b>{{ plan.assigned }}</b> players</span>  <span><b>{{ plan.teams }}</b> teams</span>  <span><b>{{ plan.matchups }}</b> matchups</span>  <span><b>{{ plan.byes }}</b> byes</span> </p>
+
       } @else { <p>The current configuration needs an even number of teams with at least two players per team.</p> }
     }
     @if (nightAttendanceError) {
@@ -359,15 +357,20 @@ Apply Top Players (Male Standings)
           <article>
             <h4>{{ option.title }}</h4>
             <p>{{ option.plan.teams }} teams · {{ option.plan.matchups }} matchups</p>
-            <p>{{ option.plan.threes }} three-player teams · {{ option.plan.fours }} four-player teams</p>
-            <p>Up to {{ (option.plan.threes - option.plan.threes % 2) / 2 }} 3 vs 3 and {{ (option.plan.fours - option.plan.fours % 2) / 2 }} 4 vs 4</p>
-            <p>{{ option.plan.assigned }} assigned · {{ option.plan.byes }} byes</p>
-            <p>{{ option.plan.men }} male · {{ option.plan.assigned - option.plan.men }} female@if (!completeRandom && (option.plan.men < option.plan.teams || option.plan.assigned - option.plan.men < option.plan.teams)) { · Some teams will have one gender }</p>
+
+            <p>{{ option.plan.assigned }} players · {{ option.plan.byes }} byes</p>
+            <details><summary>Details</summary>
+              <p>{{ option.plan.threes }} teams of 3 · {{ option.plan.fours }} teams of 4</p>
+              @if (option.plan.threes % 2) { <p>At least one mixed-size matchup.</p> }
+              @if (!completeRandom && (option.plan.men < option.plan.teams || option.plan.assigned - option.plan.men < option.plan.teams)) { <p>Some teams will have one gender.</p> }
+            </details>
             <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
           </article>
         }
       </div>
-      <small>Team sizes follow the Scrambler’s allocation rules. Exact pairings depend on gender balance, priorities, and any teammate restrictions selected later.</small>
+      <details><summary>How matchups are formed</summary>
+        <p>Scrambler V2 pairs teams by similar composition and supports different team sizes in a matchup. Byes are excluded from team positions. Top players, gender balance, and selected teammate restrictions affect the final draw. A restriction that cannot be satisfied is reported during generation.</p>
+      </details>
     }
   </section>
 }
@@ -377,13 +380,26 @@ Apply Top Players (Male Standings)
       <button mat-flat-button color="primary" type="button" [disabled]="!nightAttendance.length || nightAttendanceBusy || !nightInputsReady" (click)="useNightAttendance()">Use Signed In Players for This Draw</button>
       <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy" (click)="reviewNightAttendance(nightDate)">{{ nightAttendanceBusy ? 'Refreshing…' : 'Refresh Sign Ins' }}</button>
     </div>
-    <p>{{ nightAttendance.length }} signed in · {{ selectedList.length }} selected for this draw</p>
+    <p class="night-facts"><span><b>{{ nightAttendance.length }}</b> signed in</span>  <span><b>{{ selectedList.length }}</b> selected</span>  <span><b>{{ nightNotSelectedCount }}</b> not selected</span> </p>
+    <p>Refresh updates attendance. Use Signed In Players replaces the draw roster. Individual adjustments are in Step 5.</p>
     @if (nightAttendanceApplied) { <p role="status">{{ nightAttendanceApplied }} Save and Continue when ready.</p> }
     @if (nightAttendance.length) {
-      <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
+      <div class="night-preparation-actions night-roster-filters">
+        <label>Show players <select [(ngModel)]="nightRosterFilter">
+          <option value="all">All signed in ({{ nightAttendance.length }})</option>
+          <option value="selected">Selected ({{ selectedList.length }})</option>
+          <option value="unselected">Not selected ({{ nightNotSelectedCount }})</option>
+        </select></label>
+        <label>Gender <select [(ngModel)]="nightRosterGender"><option value="all">All</option><option value="male">Male</option><option value="female">Female</option></select></label>
+        <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
+      </div>
+      <p><small>✓ Selected for this draw</small></p>
+      @if (!visibleNightAttendance.length) { <p>No players match these filters.</p> }
       <ul class="night-preparation-grid night-roster night-attendance-roster" tabindex="0" aria-label="Signed-in players">@for (player of visibleNightAttendance; track player.id) {
-        <li><strong>{{ player.firstName }} {{ player.lastName }}</strong>
-          <small>{{ player.isMale ? 'Male' : 'Female' }} @if (player.isSub) { · Substitute } · {{ isPlayerInSelectedList(player) ? 'Selected' : 'Signed in' }}</small>
+        <li [class.night-player-selected]="isPlayerInSelectedList(player)">
+          @if (isPlayerInSelectedList(player)) { <span class="night-roster-check" role="img" aria-label="Selected">✓</span> }
+          <strong>{{ player.firstName }} {{ player.lastName }}</strong>
+          <small>{{ player.isMale ? 'Male' : 'Female' }} @if (player.isSub) { · Substitute }</small>
         </li>
       }</ul>
     }
@@ -404,18 +420,25 @@ Apply Top Players (Male Standings)
       </select>
     </label>
     @if (nightTopSource === 'standings') { <p>Uses the men’s standings, as in King Queen Management.</p> }
-    <div class="night-preparation-actions"><button mat-stroked-button type="button" [disabled]="nightPrioritiesBusy" (click)="previewNightPriorities()">{{ nightPrioritiesBusy ? 'Loading priorities…' : 'Preview Automatic Balancing' }}</button></div>
-    <p>{{ selectedList.length }} selected · {{ malePlayerCount }} male · {{ femalePlayerCount }} female · {{ nightConfigurationEstimate?.teams ?? 0 }} Top positions available</p>
-    @if (displayTopPlayers.length || displayLowPlayers.length) {
-      <details><summary>Current priorities ({{ displayTopPlayers.length }} Top · {{ displayLowPlayers.length }} Low)</summary>
+    <div class="night-preparation-actions"><button mat-stroked-button type="button" [disabled]="nightPrioritiesBusy" (click)="previewNightPriorities()">{{ nightPrioritiesBusy ? 'Loading priorities…' : 'Preview Top Players' }}</button></div>
+    <p>{{ selectedList.length }} selected · {{ nightConfigurationEstimate?.teams ?? 0 }} Top positions available</p>
+    @if (displayTopPlayers.length) {
+      <details #topPlayers [open]="nightTopExpanded" (toggle)="nightTopExpanded = topPlayers.open">
+        <summary>Top Players ({{ displayTopPlayers.length }})</summary>
         <ul class="night-preparation-grid night-roster">
-          @for (player of displayTopPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }} · Top</li> }
-          @for (player of displayLowPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }} · Low</li> }
+          @for (player of displayTopPlayers; track player.id) { <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }} · Top</li> }
+        </ul>
+      </details>
+    }
+    @if (displayLowPlayers.length) {
+      <details><summary>Low players ({{ displayLowPlayers.length }})</summary>
+        <ul class="night-preparation-grid night-roster">
+          @for (player of displayLowPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }
         </ul>
       </details>
     }
     @if (nightTopPreviewed && nightTopProposal.length) {
-      <h3>Proposed Top players</h3>
+      <h3>Proposed Top players</h3><p>{{ nightTopSource === 'stored' ? 'Stored Top players' : 'League standings' }}</p>
       <ol class="night-preparation-grid night-roster">@for (player of nightTopProposal; track player.id) {
         <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }}
           <small>{{ player.isTopPlayer ? 'Already Top' : player.isLowPlayer ? 'Low → Top' : 'New Top' }}</small>
@@ -423,31 +446,71 @@ Apply Top Players (Male Standings)
       }</ol>
       @if (nightTopOverflow) { <p>{{ nightTopOverflow }} additional eligible players will remain in the general pool.</p> }
       @if (displayTopPlayers.length) { <p>Applying this preview replaces the current Top list. Low priorities are kept for players outside the proposed Top list.</p> }
-      <button mat-flat-button color="primary" type="button" (click)="applyNightPriorities()">Apply Balancing</button>
+      <button mat-flat-button color="primary" type="button" class="night-apply-top" (click)="applyNightPriorities()">Apply Top Players</button>
     }
     @if (nightPrioritiesFeedback) { <p role="status">{{ nightPrioritiesFeedback }}</p> }
   </section>
 }
 @if (nightStep === 6) { <ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container> }
 @if (nightStep === 7) {
-  <div class="toolbar">
-    <button mat-flat-button type="button" [disabled]="generationBusy || teamSaveBusy || !selectedList.length || nightDrawContext?.completed" (click)="generateNightDraw(false)">Generate Teams</button>
-    <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || !selectedList.length || nightDrawContext?.completed" (click)="generateNightDraw(true)">Watch the Draw</button>
-  </div>
-  @if (generationFeedback) { <p role="status">{{ generationFeedback }}</p> }
-  @if (generationResult?.repeatedPairs?.length) { <p>{{ generationResult.repeatedPairs.length }} repeated teammate pairs in this proposal.</p> }
+  <section class="night-preparation">
+    @if (nightSavedScrambles.length) {
+      <label>Saved scramble
+        <select [ngModel]="listOfRetrievedScrambleNumbers[0] ?? (isScrambleSaved ? scrambleNumber : null)"
+            (ngModelChange)="reviewNightDraw($event)" [disabled]="scoreEditorLoading || generationBusy || teamSaveBusy">
+          <option [ngValue]="null" disabled>Choose a scramble</option>
+          @for (draw of nightSavedScrambles; track draw.scrambleNumber) {
+            <option [ngValue]="draw.scrambleNumber">Scramble {{ draw.scrambleNumber }} · {{ draw.scoredGames }} of {{ draw.expectedGames }} games scored</option>
+          }
+        </select>
+      </label>
+    }
+    @if (!nightDrawContext?.completed) {
+      <h3>{{ listOfTeams.length ? (isScrambleSaved ? 'Saved assignments' : 'Proposed assignments') : 'Ready to draw' }}</h3>
+      <p class="night-facts"><span><b>{{ selectedList.length }}</b> selected</span>  <span><b>{{ nightConfigurationEstimate?.teams ?? 0 }}</b> teams</span>
+        <span><b>{{ displayTopPlayers.length }}</b> Top players</span>  <span><b>{{ listOfScrambleNumbers.length }}</b> teammate restrictions</span> </p>
+      <div class="night-preparation-actions">
+        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
+        @if (!listOfTeams.length) {
+          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
+        }
+      </div>
+      @if (!listOfTeams.length) { <p>Watch the Draw reveals the generated assignments as they are drawn.</p> }
+    }
+    @if (scoreEditorLoading) { <p role="status">Loading saved teams…</p> }
+    @if (scoreEditorFeedback) { <p role="status">{{ scoreEditorFeedback }}</p> }
+    @if (generationFeedback) { <p role="status">{{ generationFeedback }}</p> }
+    @if (listOfTeams.length) {
+      <div><button mat-stroked-button type="button" (click)="replayNightProposal()">{{ isScrambleSaved ? 'Replay Saved Draw' : 'Replay Draw' }}</button></div>
+      <ul class="night-preparation-grid night-roster">
+        @for (team of listOfTeams; track team.sortingId) {
+          <li><h4>Team {{ team.sortingId }}</h4>
+            @for (player of team.players; track player.id) {
+              <p>{{ player.firstName }} {{ player.lastName }}
+                @if (generationResult?.retainedTopIds?.includes(player.id)) { <small>Top</small> }
+                @else if (player.isLowPlayer) { <small>Low</small> }
+              </p>
+            }
+          </li>
+        }
+      </ul>
+      @if (byePlayers.length) {
+        <p>Byes: @for (player of byePlayers; track player.id) { {{ player.firstName }} {{ player.lastName }}{{ $last ? '' : ', ' }} }</p>
+      }
+    }
+  </section>
 }
 <div class="scrambler-results-shell" [hidden]="workspaceSection !== 'scrambler' || !listOfTeams.length || (nightStep && nightStep !== 7 && nightStep !== 8)">
   <section class="scramble-results-toolbar compact-results" #saveTeamsDiv tabindex="-1">
     <div class="results-heading"><h2>Scramble Results</h2><button mat-button (click)="resultsCollapsed=!resultsCollapsed" [attr.aria-expanded]="!resultsCollapsed">{{ resultsCollapsed ? 'Show Results' : 'Hide Results' }}</button></div>
-    <div [hidden]="resultsCollapsed">@if (scrambleNotice) {
+    <div [hidden]="resultsCollapsed">@if (scrambleNotice && !isScrambleSaved) {
       <p class="scramble-inline-notice" role="status">New scramble generated</p>
       }<p class="results-summary">@if (scrambleNumber && !scrambleSelected) {
       <strong>Scramble {{ scrambleNumber }}</strong>
       }@if (scrambleSelected) {
       <strong>Scramble{{ listOfRetrievedScrambleNumbers.length>1 ? 's' : '' }} {{ listOfRetrievedScrambleNumbers.join(', ') }}</strong>
       }<span>{{ listOfTeams.length }} teams &middot; {{ matchupCount }} matchups</span></p>
-      <div class="compact-results-actions"><button mat-raised-button color="primary" (click)="openMatchups()">View Matchups</button><button mat-stroked-button color="primary" [hidden]="!!nightStep" (click)="openMatchups(true)" [disabled]="!isActionAllowed || teamSaveBusy">Modify Teams</button><button class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams || (isScrambleSaved && !teamEditsPending)">{{ teamSaveBusy ? 'Saving...' : 'Save Scramble' }}</button><button mat-raised-button class="results-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups" [attr.aria-describedby]="!canPrintMatchups ? 'scramble-print-save-help' : null">Print Matchups</button></div>
+      <div class="compact-results-actions"><button mat-raised-button color="primary" (click)="openMatchups()">View Matchups</button><button mat-stroked-button color="primary" [hidden]="!!nightStep" (click)="openMatchups(true)" [disabled]="!isActionAllowed || teamSaveBusy">Modify Teams</button><button [hidden]="nightDrawContext?.completed" class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams || (isScrambleSaved && !teamEditsPending)">{{ teamSaveBusy ? 'Saving...' : 'Save Scramble' }}</button><button mat-raised-button class="results-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups" [attr.aria-describedby]="!canPrintMatchups ? 'scramble-print-save-help' : null">Print Matchups</button></div>
       <details class="compact-print-settings"><summary>Print Settings</summary><div class="results-print-controls"><mat-form-field appearance="outline"><mat-label>Matchups Per Page</mat-label><mat-select [(value)]="selectedMatchupsPerPage" (selectionChange)="onSelectionChange($event)"><mat-option value="2">2 Matchups</mat-option><mat-option value="4">4 Matchups</mat-option><mat-option value="6">6 Matchups</mat-option><mat-option value="landscape-large">Landscape Large (2 matchups per page)</mat-option><mat-option value="landscape-balanced">Landscape Balanced (4 matchups per page, recommended)</mat-option><mat-option value="landscape-compact">Landscape Compact (6 matchups per page)</mat-option></mat-select></mat-form-field><mat-form-field appearance="outline"><mat-label>Number of Rounds</mat-label><mat-select [(value)]="selectedRounds" [disabled]="!!nightStep && isScrambleSaved" (selectionChange)="onRoundsChange($event.value)">@for (round of [1,2,3,4,5,6,7,8,9,10]; track round) {
       <mat-option [value]="round">{{ round }} Rounds</mat-option>
     }</mat-select></mat-form-field></div></details>
@@ -832,7 +895,7 @@ Apply Top Players (Male Standings)
             <!-- New Dropdown Retrieve Scramble Tab -->
             @if (selectedLeague && supportsKingQueen) {
               <mat-tab label="Manage Scores">
-                <mat-card appearance="outlined" class="score-editor-card" [attr.inert]="nightStep && nightDrawContext?.completed ? '' : null" style="margin-top: 20px; margin-bottom: 20px; background-color: var(--hub-surface, #eeeeee)">
+                <mat-card appearance="outlined" class="score-editor-card" style="margin-top: 20px; margin-bottom: 20px; background-color: var(--hub-surface, #eeeeee)">
                   @if (scoreListLoading || scoreEditorLoading) {
                     <app-page-loading label="Loading saved scramble"></app-page-loading>
                   } @else if (scoreListError) {
@@ -875,13 +938,13 @@ Apply Top Players (Male Standings)
                     }@if (scoreEditorFeedback) {
                     <p class="scoring-feedback" role="status">{{ scoreEditorFeedback }}</p>
                     }@if (scoreRefreshRequired) {
-                    <button mat-stroked-button (click)="refreshSavedScoreIds()" [disabled]="scoreSaveBusy">Refresh Saved Records</button>
+                    <button mat-stroked-button (click)="refreshSavedScoreIds()" [disabled]="scoreSaveBusy || nightDrawContext?.completed">Refresh Saved Records</button>
                   }
                   @if (scoringScramble && !scoreEditorLoading) {
                     <div class="d-flex flex-column align-items-center desktop-score-save">
                       <p class="desktop-save-context">Save round scores for every matchup in this scramble.</p>
                       @if (showSaveRoundScores) {
-                        <button mat-raised-button color="primary" class="action-success mb-3" [disabled]="scoreSaveBusy || scoreSubBusy || scoreRefreshRequired || !kingQueenRoundScores.length" (click)="saveKingQueenRoundScores()">{{ scoreSaveBusy ? 'Saving...' : 'Save Round Scores' }}</button>
+                        <button mat-raised-button color="primary" class="action-success mb-3" [disabled]="nightDrawContext?.completed || scoreSaveBusy || scoreSubBusy || scoreRefreshRequired || !kingQueenRoundScores.length" (click)="saveKingQueenRoundScores()">{{ scoreSaveBusy ? 'Saving...' : 'Save Round Scores' }}</button>
                       }
                     </div>
                   }
@@ -897,7 +960,7 @@ Apply Top Players (Male Standings)
                               <section><h4>Team {{ team.sortingId }}</h4>@for (player of team.players; track player) {
                               <div class="desktop-score-player" [class.desktop-player-male]="player.isMale" [class.desktop-player-female]="!player.isMale"><span>{{ player.firstName }} {{ player.lastName }}@if (player.isSub || player.isSubScore) {
                                 <small>Sub</small>
-                                }</span><mat-slide-toggle matTooltip="Mark as Sub Score" [aria-label]="'Team '+team.sortingId+' '+player.firstName+' '+player.lastName+' Sub Score'" [checked]="player.isSubScore" [disabled]="scoreSaveBusy || scoreSubPending[team.kingQueenTeamId+':'+player.id]" (change)="updateIsSubScore(team.kingQueenTeamId,player.id,$event.checked)">Sub</mat-slide-toggle></div>
+                                }</span><mat-slide-toggle matTooltip="Mark as Sub Score" [aria-label]="'Team '+team.sortingId+' '+player.firstName+' '+player.lastName+' Sub Score'" [checked]="player.isSubScore" [disabled]="nightDrawContext?.completed || scoreSaveBusy || scoreSubPending[team.kingQueenTeamId+':'+player.id]" (change)="updateIsSubScore(team.kingQueenTeamId,player.id,$event.checked)">Sub</mat-slide-toggle></div>
                               }</section>@if (side===0 && pair.length>1) {
                               <span class="desktop-score-vs" aria-hidden="true">VS</span>
                             }
@@ -912,7 +975,7 @@ Apply Top Players (Male Standings)
                               <th scope="col">Round {{ round }}</th>
                             }</tr></thead><tbody>@for (team of pair; track team) {
                             <tr [attr.data-team-id]="team.kingQueenTeamId"><th scope="row">{{ team.sortingId }}</th>@for (round of group; track round) {
-                            <td><input class="desktop-round-input" [class.round-score-winner]="getScore(team.kingQueenTeamId,round)?.roundWon" type="number" inputmode="numeric" [attr.aria-label]="'Team '+team.sortingId+' Round '+round+' score'" [value]="getScore(team.kingQueenTeamId,round) ? getScore(team.kingQueenTeamId,round).roundScore : ''" [disabled]="scoreSaveBusy" (input)="updateRoundScore(team.kingQueenTeamId,round,$event.target.value)"></td>
+                            <td><input class="desktop-round-input" [class.round-score-winner]="getScore(team.kingQueenTeamId,round)?.roundWon" type="number" inputmode="numeric" [attr.aria-label]="'Team '+team.sortingId+' Round '+round+' score'" [value]="getScore(team.kingQueenTeamId,round) ? getScore(team.kingQueenTeamId,round).roundScore : ''" [disabled]="scoreSaveBusy || nightDrawContext?.completed" (input)="updateRoundScore(team.kingQueenTeamId,round,$event.target.value)"></td>
                           }</tr>
                         }</tbody></table></div>
                       }
@@ -946,12 +1009,12 @@ Apply Top Players (Male Standings)
                   <section><h4>Team {{ team.sortingId }}</h4>@for (player of team.players; track player) {
                   <div class="mobile-scoring-player" [class.scoring-player-male]="player.isMale" [class.scoring-player-female]="!player.isMale"><span>{{ player.firstName }} {{ player.lastName }}@if (player.isSub || player.isSubScore) {
                     <small>Sub</small>
-                    }</span><mat-slide-toggle [attr.data-player-id]="player.id" [attr.aria-label]="'Team '+team.sortingId+' '+player.firstName+' '+player.lastName+' Sub Score'" [checked]="player.isSubScore" [disabled]="scoreSaveBusy || scoreSubPending[team.kingQueenTeamId+':'+player.id]" (change)="updateIsSubScore(team.kingQueenTeamId,player.id,$event.checked)">Sub Score</mat-slide-toggle></div>
+                    }</span><mat-slide-toggle [attr.data-player-id]="player.id" [attr.aria-label]="'Team '+team.sortingId+' '+player.firstName+' '+player.lastName+' Sub Score'" [checked]="player.isSubScore" [disabled]="nightDrawContext?.completed || scoreSaveBusy || scoreSubPending[team.kingQueenTeamId+':'+player.id]" (change)="updateIsSubScore(team.kingQueenTeamId,player.id,$event.checked)">Sub Score</mat-slide-toggle></div>
                   }</section>
                 }</details>
                 <table class="mobile-score-grid"><thead><tr><th scope="col">Round</th><th scope="col">Team {{ mobileScorePair[0].sortingId }}</th><th scope="col">{{ mobileScorePair[1] ? 'Team '+mobileScorePair[1].sortingId : 'Unavailable' }}</th></tr></thead><tbody>@for (round of scoreRounds; track round) {
                 <tr><th scope="row">{{ round }}</th>@for (team of mobileScorePair; track team) {
-                <td [attr.data-team-id]="team.kingQueenTeamId"><input type="number" inputmode="numeric" class="mobile-round-input" [class.round-score-winner]="getScore(team.kingQueenTeamId,round)?.roundWon" [attr.aria-label]="'Team '+team.sortingId+' Round '+round+' score'" [value]="getScore(team.kingQueenTeamId,round) ? getScore(team.kingQueenTeamId,round).roundScore : ''" [disabled]="scoreSaveBusy" (input)="updateRoundScore(team.kingQueenTeamId,round,$event.target.value)"></td>
+                <td [attr.data-team-id]="team.kingQueenTeamId"><input type="number" inputmode="numeric" class="mobile-round-input" [class.round-score-winner]="getScore(team.kingQueenTeamId,round)?.roundWon" [attr.aria-label]="'Team '+team.sortingId+' Round '+round+' score'" [value]="getScore(team.kingQueenTeamId,round) ? getScore(team.kingQueenTeamId,round).roundScore : ''" [disabled]="scoreSaveBusy || nightDrawContext?.completed" (input)="updateRoundScore(team.kingQueenTeamId,round,$event.target.value)"></td>
                 }@if (mobileScorePair.length<2) {
                 <td class="missing-opponent">No team</td>
               }</tr>
@@ -970,7 +1033,7 @@ Apply Top Players (Male Standings)
           @if (showSaveRoundScores) {
             <div class="mobile-score-save">@if (scoreEditsPending) {
               <p class="score-editor-note">Unsaved round scores</p>
-              }<button class="action-success" mat-raised-button color="primary" type="button" [disabled]="scoreSaveBusy || scoreSubBusy || scoreRefreshRequired || !kingQueenRoundScores.length" (click)="saveKingQueenRoundScores()">{{ scoreSaveBusy ? 'Saving...' : 'Save Round Scores' }}</button><p class="score-editor-note">Saves all teams in this scramble.</p></div>
+              }<button class="action-success" mat-raised-button color="primary" type="button" [disabled]="nightDrawContext?.completed || scoreSaveBusy || scoreSubBusy || scoreRefreshRequired || !kingQueenRoundScores.length" (click)="saveKingQueenRoundScores()">{{ scoreSaveBusy ? 'Saving...' : 'Save Round Scores' }}</button><p class="score-editor-note">Saves all teams in this scramble.</p></div>
             }
           </section>
         }
