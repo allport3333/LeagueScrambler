@@ -26,20 +26,20 @@ namespace Allport_s_League_Scrambler.Controllers
             int Records, string LockedReason, string Version);
 
         [HttpGet]
-        public Task<IActionResult> ReadPreview(int leagueId) => Run(leagueId, null);
+        public Task<IActionResult> ReadPreview(int leagueId, string date = null) => Run(leagueId, null, date);
 
         [HttpPost]
         [SameOrigin]
-        public async Task<IActionResult> Apply(int leagueId, Confirmation confirmation)
+        public async Task<IActionResult> Apply(int leagueId, Confirmation confirmation, [FromQuery] string date = null)
         {
             if (confirmation.Operation is not ("sign-in" or "remove") ||
                 string.IsNullOrEmpty(confirmation.Version) ||
                 (confirmation.Operation == "remove" && confirmation.Text != "REMOVE ALL"))
                 return BadRequest(new { message = "A valid bulk attendance confirmation is required." });
-            return await Run(leagueId, confirmation);
+            return await Run(leagueId, confirmation, date);
         }
 
-        private async Task<IActionResult> Run(int leagueId, Confirmation confirmation)
+        private async Task<IActionResult> Run(int leagueId, Confirmation confirmation, string date)
         {
             await using var context = new DataContext();
             if (!LeagueAccess.CanManage(User, context, leagueId)) return Forbid();
@@ -49,11 +49,13 @@ namespace Allport_s_League_Scrambler.Controllers
 
             await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var now = await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow);
-            await AttendanceSerialization.Acquire(context, leagueId, now.Date);
+            var start = now.Date;
+            if (date != null && !LeagueAttendanceAvailability.TryDate(date, out start))
+                return BadRequest(new { message = "Invalid attendance date." });
+            await AttendanceSerialization.Acquire(context, leagueId, start);
             if ((await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow)).Date != now.Date)
                 return Conflict(new { message = "The attendance date changed. Try again for the new date." });
-            var availability = await LeagueAttendanceAvailability.Read(context, leagueId, now);
-            var start = now.Date;
+            var availability = await LeagueAttendanceAvailability.ForDate(context, leagueId, now, start, true);
             var end = start.AddDays(1);
             var rows = await context.PlayerSignIn.Where(r => r.LeagueId == leagueId && r.DateTime >= start && r.DateTime < end)
                 .OrderBy(r => r.PlayerSignInId).ToListAsync();
@@ -76,12 +78,12 @@ namespace Allport_s_League_Scrambler.Controllers
             var removing = confirmation.Operation == "remove";
             if (removing) context.PlayerSignIn.RemoveRange(rows);
             else context.PlayerSignIn.AddRange(unsigned.Select(id => new PlayerSignIn {
-                LeagueId = leagueId, PlayerId = id, DateTime = now, LockedSignIn = false
+                LeagueId = leagueId, PlayerId = id, DateTime = start.Add(now.TimeOfDay), LockedSignIn = false
             }));
             await context.SaveChangesAsync();
             await transaction.CommitAsync();
             var affected = removing ? rows.Count : unsigned.Count;
-            if (affected > 0) await notifications.Changed(leagueId, now.Date);
+            if (affected > 0) await notifications.Changed(leagueId, start);
             logger.LogInformation("Attendance bulk operation {Operation} by account {AccountId} for league {LeagueId} on {AttendanceDate} changed {Affected} records",
                 confirmation.Operation, User.FindFirstValue(ClaimTypes.NameIdentifier), leagueId, availability.AttendanceDate, affected);
             return Ok(new { affected });

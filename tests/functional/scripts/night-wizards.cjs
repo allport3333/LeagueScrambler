@@ -34,7 +34,7 @@ withPickupTestHost(async origin => {
         await json(api('post','/api/login/login',login));
         const league = await json(api('post','/api/ScrambleData/AddNewLeague/Nightly-'+token+'?format=0'));
         const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'}).format(new Date());
-        const next = new Date(today+'T12:00:00Z'); next.setUTCDate(next.getUTCDate()+7);
+        const next = new Date(today+'T12:00:00Z'); next.setUTCDate(next.getUTCDate()+9);
         const nextDate=next.toISOString().slice(0,10);
         sql("DECLARE @a int,@b int; INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Night A',0,0,"+league.id+",'A'); SET @a=SCOPE_IDENTITY(); "+
             "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Night B',0,0,"+league.id+",'A'); SET @b=SCOPE_IDENTITY(); "+
@@ -42,6 +42,7 @@ withPickupTestHost(async origin => {
             league.id+",1,'"+today+"',@a,@b,'Court 1'),("+league.id+",2,'"+nextDate+"',@a,@b,'Court 1');");
         for(let i=0;i<8;i++) await json(api('post','/api/ScrambleData/AddPlayer/'+league.leagueName,
             {firstName:'Night Player '+i,lastName:token,gender:i<4?'Male':'Female',isMale:i<4}));
+        sql("UPDATE dbo.Player SET IsSub=1 WHERE LastName='"+token+"' AND FirstName='Night Player 7';");
         const folder=mkdtempSync(path.join(tmpdir(),'night-wizards-'));
         console.log('Night wizard screenshots',folder);
         const widths=[390,430,768,1024,1440,1920,2560];
@@ -86,15 +87,26 @@ withPickupTestHost(async origin => {
         await button('Open Next Night').click();
         await step(1);
         await expect(page.getByLabel('Scheduled league night')).toHaveValue(nextDate);
+        await page.goto(origin+'/sign-in?leagueId='+league.id,{waitUntil:'domcontentloaded'});
+        await expect(page.getByLabel('Scheduled league night')).toHaveValue(today);
+        await button('Unlock Sign In').click();
+        await page.getByText('Available Players (8)',{exact:true}).click();
+        await button('Night Player 0 '+token).click();
+        await page.getByRole('dialog').getByRole('button',{name:/^(yes|confirm)$/i}).click();
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 0');
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1);
         await page.setViewportSize({width:1920,height:900});
         await expect(page.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
         await expect(page.locator('app-nav-menu').getByRole('link',{name:'King Queen Management',exact:true})).not.toHaveAttribute('aria-current','page');
         await capture('king-queen-signin',390);
-        await page.getByRole('link',{name:'Open Player Sign In Mode'}).click();
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 0');
+        await page.getByRole('link',{name:'Open Sign In Mode',exact:true}).click();
         await expect(page).toHaveURL(/sign-in\/player.*wizardDate/);
         await page.reload({waitUntil:'domcontentloaded'});
+        await page.getByLabel('Find your name').fill('Night Player 1');
+        await button('Night Player 1 '+token).click();
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 1');
         await button('Exit Sign In Mode').click();
         await expect(page).toHaveURL(new RegExp('king-queen/'+league.id+'/wizard.*date='+today));
         await step(1);
@@ -102,13 +114,16 @@ withPickupTestHost(async origin => {
         await page.getByRole('link',{name:'Open Player Sign In Mode'}).click();
         await button('Exit Sign In Mode').click();
         await expect(page).toHaveURL(/\/sign-in$/);
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 1');
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1);
-        await button('Unlock Sign In').click();
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 1');
         await button('Sign In Everyone').click();
         await button('Confirm Sign In Everyone').click();
+        await expect(page.locator('.signed-in-scroll li').filter({hasText:'Night Player 7'})).toContainText('Substitute');
         await continueWizard(2);
         await expect(page.getByText('Based on 8 signed-in players')).toBeVisible();
+        await expect(page.locator('app-wizard-steps option[value="1"]')).toHaveText('1. Sign In');
         await capture('king-queen-configuration',430); await continueWizard(3);
         await button('Use Signed In Players for This Draw').click();
         await expect(page.locator('.night-facts').filter({hasText:/8 signed in\s*8 selected\s*0 not selected/})).toBeVisible();
@@ -220,22 +235,76 @@ withPickupTestHost(async origin => {
         await button('Continue').click();
         await step(9);
         await button('Start Next King Queen Night').click();
-        await page.getByLabel('League night').fill(nextDate);
+        await expect(page.getByLabel('Scheduled league night')).toHaveValue(nextDate);
+        await expect(page.getByLabel('League night',{exact:true})).toHaveValue(nextDate);
+        for (const width of [390,768,1440,1920,2560]) {
+            await capture('scheduled-night-picker',width);
+            await expect.poll(()=>page.locator('.night-dashboard').evaluate(card => {
+                const bounds = card.getBoundingClientRect();
+                return Math.abs(bounds.left + bounds.width/2 - innerWidth/2);
+            })).toBeLessThan(2);
+        }
         await button('Start King Queen Night').click();
         await step(1);
         assert.deepEqual(await json(api('get',kqRoot+'/'+nextDate+'/scrambles')),[]);
+        const attendance = date => '/api/ScrambleData/GetSignedInPlayers?leagueId='+league.id+'&date='+date;
+        assert.deepEqual(await json(api('get',attendance(nextDate))),[]);
+        await expect(page.getByRole('heading',{name:'Signed-In Players 0'})).toBeVisible();
+        for (const width of [390,768,1440]) {
+            await capture('scheduled-night-signin',width);
+            await expect.poll(()=>page.locator('app-sign-in .sign-in-sheet').evaluate(card => {
+                const bounds = card.getBoundingClientRect();
+                const panel = card.closest('.night-attendance-step').getBoundingClientRect();
+                return Math.abs(bounds.left + bounds.width/2 - panel.left - panel.width/2);
+            })).toBeLessThan(2);
+        }
+        await page.getByRole('link',{name:'Open Sign In Mode',exact:true}).click();
+        await expect(page).toHaveURL(new RegExp('date='+nextDate));
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.getByLabel('Find your name').fill('Night Player 0');
+        await button('Night Player 0 '+token).click();
+        await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 0');
+        await button('Exit Sign In Mode').click();
+        await step(1);
+        await expect(page.getByRole('heading',{name:'Signed-In Players 1'})).toBeVisible();
+        const todayRows = await json(api('get',attendance(today)));
+        assert.equal(todayRows.length,8);
+        const duplicateBody = {leagueId:league.id,playerId:todayRows.find(row=>row.firstName==='Night Player 1').playerId};
+        const datedVisitor = await browser.newContext({ignoreHTTPSErrors:true});
+        const unauthorized = await datedVisitor.request.post(origin+'/api/ScrambleData/SignInPlayer?date='+nextDate,
+            {headers:{Origin:origin},data:duplicateBody});
+        assert.ok([401,403].includes(unauthorized.status()));
+        await datedVisitor.close();
+        const duplicateWrites = await Promise.all([1,2].map(()=>api('post','/api/ScrambleData/SignInPlayer?date='+nextDate,duplicateBody)));
+        assert.deepEqual(duplicateWrites.map(row=>row.status()).sort(),[200,409]);
+        assert.deepEqual(await json(api('get',attendance(today))),todayRows);
+        await page.goto(origin+'/sign-in?leagueId='+league.id+'&date='+nextDate,{waitUntil:'domcontentloaded'});
+        await expect(page.getByRole('heading',{name:'Signed-In Players 2'})).toBeVisible();
+        await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+nextDate,{waitUntil:'domcontentloaded'});
+        await step(1);
         assert.equal((await api('put',kqRoot+'/'+nextDate,{version:null,step:1,complete:false})).status(),409);
         await button('Choose Night').click();
-        await page.getByLabel('Completed night').selectOption(today);
-        await button('Open Completed Night').click();
+        await expect(button('Resume King Queen Night')).toBeVisible();
+        await capture('mixed-night-dashboard',1440);
+        await page.getByRole('button',{name:/Review completed night/}).click();
         await step(9);
         assert.deepEqual(await json(api('get',kqRoot+'/'+today+'/scrambles')),historicalDraws);
         await button('View Standings').click();
         await expect(page).toHaveURL(/standings/);
         await page.goto(origin+'/scrambler?leagueId='+league.id,{waitUntil:'domcontentloaded'});
         await page.getByRole('link',{name:'Start or Resume King Queen Night'}).click();
+        await expect(button('Resume King Queen Night')).toBeVisible();
+        await page.reload({waitUntil:'domcontentloaded'});
+        await button('Resume King Queen Night').click();
         await step(1);
         await expect(page).toHaveURL(new RegExp('date='+nextDate));
+        await expect(page.getByRole('heading',{name:'Signed-In Players 2'})).toBeVisible();
+        await page.getByLabel('Attendance reviewed').check();
+        await continueWizard(2);
+        await expect(page.locator('app-wizard-steps option[value="1"]')).toContainText('✓');
+        await continueWizard(3);
+        await button('Use Signed In Players for This Draw').click();
+        await expect(page.locator('.night-facts').filter({hasText:/2 signed in\s*2 selected/})).toBeVisible();
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(9);
         await button('Go Home').click();
@@ -244,9 +313,48 @@ withPickupTestHost(async origin => {
         assert.ok(team[0].completedUtc && kq.find(row=>row.date.startsWith(today)).completedUtc);
         assert.equal(kq.length,2);
         assert.equal(team.length,1);
+        const sessionListRequest = url => url.pathname === kqRoot;
+        await page.route(sessionListRequest, route => route.fulfill({status:503}));
+        await page.goto(origin+'/king-queen/'+league.id+'/wizard',{waitUntil:'domcontentloaded'});
+        await expect(page.getByText('Could not load King Queen sessions.')).toBeVisible();
+        await capture('night-dashboard-load-error',390);
+        await page.unroute(sessionListRequest);
+        await button('Retry loading nights').click();
+        await expect(button('Resume King Queen Night')).toBeVisible();
+        await expect(page.getByText('Could not load King Queen sessions.')).toHaveCount(0);
+        const scheduleRequest = url => url.pathname === '/api/Login/LeagueAttendanceDates/'+league.id;
+        await page.route(scheduleRequest, route => route.fulfill({status:503}));
+        await page.reload({waitUntil:'domcontentloaded'});
+        await expect(page.getByText(/Could not load the league schedule/)).toBeVisible();
+        await expect(button('Resume King Queen Night')).toBeVisible();
+        await page.unroute(scheduleRequest);
+        await button('Retry schedule').click();
+        await expect(page.getByText(/Could not load the league schedule/)).toHaveCount(0);
+        const extraDate = new Date(nextDate+'T12:00:00Z');
+        extraDate.setUTCDate(extraDate.getUTCDate()+3);
+        const extraDay=extraDate.toISOString().slice(0,10);
+        await json(api('put',kqRoot+'/'+extraDay,{version:null,step:1,complete:false}));
+        await page.reload({waitUntil:'domcontentloaded'});
+        await expect(button('Resume King Queen Night')).toHaveCount(2);
+        await capture('multiple-night-dashboard',768);
+        const otherZone = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',
+            timezoneId:'Pacific/Kiritimati', storageState:await context.storageState()});
+        try {
+            const zoned = await otherZone.newPage();
+            await zoned.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+            await expect(zoned.getByRole('heading',{name:'King Queen Night Completed'})).toBeVisible();
+            await zoned.getByRole('button',{name:'Start Next King Queen Night'}).click();
+            await expect(zoned.getByLabel('Scheduled league night')).toHaveValue(nextDate);
+        } finally { await otherZone.close(); }
         const large = await json(api('post','/api/ScrambleData/AddNewLeague/LargeNight-'+token+'?format=2'));
         for (let i=0;i<61;i++) await json(api('post','/api/ScrambleData/AddPlayer/'+large.leagueName,
             {firstName:'Roster Player '+i,lastName:token,gender:i<31?'Male':'Female',isMale:i<31}));
+        await page.goto(origin+'/king-queen/'+large.id+'/wizard',{waitUntil:'domcontentloaded'});
+        await expect(page.getByText(/No upcoming scheduled King Queen night/)).toBeVisible();
+        await expect(page.getByLabel('League night',{exact:true})).toHaveCount(0);
+        await capture('empty-night-dashboard',390);
+        await button('Choose a Date').click();
+        await expect(page.getByLabel('League night',{exact:true})).toHaveValue('');
         await page.goto(origin+'/king-queen/'+large.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1);
         await button('Unlock Sign In').click();

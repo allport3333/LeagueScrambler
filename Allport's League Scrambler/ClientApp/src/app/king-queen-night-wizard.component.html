@@ -7,41 +7,92 @@
     </div>
   </header>
   @if (error) { <p role="alert">{{ error }}</p> }
-  @if (!date && busy) { <p role="status">Loading King Queen nights…</p> }
-  @if (!date && !busy) {
-    <main class="night-summary">
-      <h2>Start King Queen Night</h2>
-      <p>Choose the date for this session.</p>
-      <label>League night <input type="date" [(ngModel)]="startingDate"></label>
-      <button type="button" class="primary" (click)="startOrResume()" [disabled]="!startingDate">
-        {{ chosenNight?.completedUtc ? 'Review Completed Night' : chosenNight ? 'Resume King Queen Night' : 'Start King Queen Night' }}
-      </button>
-      @if (unfinishedNights.length) {
-        <h3>Resume an unfinished night</h3>
-        <div class="completion-actions">
-          @for (night of unfinishedNights; track night.date) {
-            <button type="button" (click)="selectNight(night.date.slice(0,10))">{{ night.date.slice(0,10) }} · In progress</button>
-          }
+  @if (!date) {
+    @if (sessionLoading) {
+      <p class="night-dashboard-status" role="status">Loading King Queen nights…</p>
+    } @else if (sessionError) {
+      <div class="night-dashboard-status" role="alert">
+        <p>{{ sessionError }}</p>
+        <button type="button" (click)="loadSessions()">Retry loading nights</button>
+      </div>
+    } @else {
+      <div class="night-dashboard">
+        @if (unfinishedNights.length) {
+          <section class="night-dashboard-card night-resume-card" aria-labelledby="resume-night-heading">
+            <h2 id="resume-night-heading">{{ unfinishedNights.length === 1 ? 'Continue Your Night' : 'Continue an Unfinished Night' }}</h2>
+            <div class="night-session-list">
+              @for (night of unfinishedNights; track night.date) {
+                <div class="night-session-row">
+                  <div><strong>{{ night.date.slice(0,10) | date:'fullDate' }}</strong>
+                    <p>In progress · {{ titles[night.step - 1] }}</p></div>
+                  <button class="primary" type="button" (click)="selectNight(night.date.slice(0,10))" [disabled]="busy">
+                    {{ openingDate === night.date.slice(0,10) ? 'Opening…' : 'Resume King Queen Night' }}
+                  </button>
+                </div>
+              }
+            </div>
+          </section>
+        }
+        <div class="night-dashboard-grid">
+          <section class="night-dashboard-card" aria-labelledby="start-night-heading">
+            <h2 id="start-night-heading">Start Another Night</h2>
+            @if (scheduleLoading) { <p role="status">Loading scheduled dates…</p> }
+            @else if (scheduleError) {
+              <p role="alert">{{ scheduleError }}</p>
+              <button type="button" (click)="loadSchedule()">Retry schedule</button>
+            } @else if (eligibleDates[0]; as next) {
+              <p>Next scheduled night<br><strong>{{ next | date:'fullDate' }}</strong></p>
+            } @else {
+              <p>No upcoming scheduled King Queen night is available.</p>
+            }
+            @if (!showStartForm) {
+              <button type="button" [class.primary]="!unfinishedNights.length" (click)="revealStartForm()" [disabled]="busy">Choose a Date</button>
+            } @else {
+              @if (eligibleDates.length) {
+                <label>Scheduled league night <select [(ngModel)]="startingDate" [disabled]="busy">
+                  @if (!eligibleDates.includes(startingDate)) { <option [value]="startingDate">Manual date</option> }
+                  @for (day of eligibleDates; track day) { <option [value]="day">{{ day | date:'fullDate' }}</option> }
+                </select></label>
+              }
+              <label>League night <input type="date" [(ngModel)]="startingDate" [disabled]="busy"></label>
+              @if (startError) { <p role="alert">{{ startError }}</p> }
+              <div class="completion-actions">
+                <button type="button" class="primary" (click)="startOrResume()" [disabled]="!startingDate || busy">
+                  {{ chosenNight?.completedUtc ? 'Review Completed Night' : chosenNight ? 'Resume King Queen Night' : 'Start King Queen Night' }}
+                </button>
+                <button type="button" (click)="showStartForm = false" [disabled]="busy">Cancel</button>
+              </div>
+            }
+          </section>
+          <section class="night-dashboard-card" aria-labelledby="previous-nights-heading">
+            <h2 id="previous-nights-heading">Previous Nights</h2>
+            @if (completedNights.length) {
+              <div class="night-session-list" tabindex="0" aria-label="Completed King Queen nights">
+                @for (night of completedNights; track night.date) {
+                  <div class="night-session-row">
+                    <div><strong>{{ night.date.slice(0,10) | date:'fullDate' }}</strong><p>Completed</p></div>
+                    <button type="button" (click)="selectNight(night.date.slice(0,10))" [disabled]="busy"
+                      [attr.aria-label]="'Review completed night ' + (night.date.slice(0,10) | date:'fullDate')">
+                      {{ openingDate === night.date.slice(0,10) ? 'Opening…' : 'Review' }}
+                    </button>
+                  </div>
+                }
+              </div>
+            } @else { <p>Completed nights will appear here.</p> }
+          </section>
         </div>
-      }
-      @if (completedNights.length) {
-        <h3>Night history</h3>
-        <label>Completed night <select [(ngModel)]="historyDate">
-          <option value="">Choose a date</option>
-          @for (night of completedNights; track night.date) { <option [value]="night.date.slice(0,10)">{{ night.date.slice(0,10) }} · Completed</option> }
-        </select></label>
-        <button type="button" [disabled]="!historyDate" (click)="selectNight(historyDate)">Open Completed Night</button>
-      }
-    </main>
+      </div>
+    }
   }
   @if (date) {
     <div class="night-workspace">
       <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
-      <main>
+      <main [class.night-attendance-step]="step === 1">
         <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
         @if (step === 1) {
-          @if (date === today && !saved?.completedUtc) { <app-sign-in [wizardNight]="{leagueId, date}" (openingPlayerMode)="rememberAttendanceReturn()" /> }
-          @else { <p>Review the selected night’s saved sign-ins in Fetch Signed In Players.</p> }
+          <p class="attendance-intro">{{ date | date:'fullDate' }} · Sign-ins are saved for this league night. Step 3 uses them to build the draw roster.</p>
+          <app-sign-in [wizardNight]="{leagueId, date}" (openingPlayerMode)="rememberAttendanceReturn()" />
+          <label class="attendance-review"><span><input type="checkbox" [(ngModel)]="attendanceReviewed" [disabled]="!scrambler?.nightInputsReady"> Attendance reviewed</span></label>
         }
         @for (nightDate of [date]; track nightDate) {
           <div [hidden]="step === 1 || step === 9">
@@ -77,7 +128,7 @@
             }
             @if (saved?.completedUtc) {
               <div class="completion-actions">
-                <button class="primary" type="button" (click)="showNightPicker()">Start Next King Queen Night</button>
+                <button class="primary" type="button" (click)="showNightPicker(true)">Start Next King Queen Night</button>
                 <button type="button" (click)="finishAt('standings')">View Standings</button>
                 <button type="button" (click)="finishAt('home')">Go Home</button>
                 <a routerLink="/scrambler" [queryParams]="{ leagueId }">King Queen Management</a>

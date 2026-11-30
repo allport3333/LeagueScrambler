@@ -1213,7 +1213,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
         [HttpPost("SignInPlayer")]
         [SameOrigin]
-        public async Task<IActionResult> SignInPlayer([FromBody] PlayerSignIn playerSignIn, [FromServices] LeagueAttendanceNotifications notifications)
+        public async Task<IActionResult> SignInPlayer([FromBody] PlayerSignIn playerSignIn, [FromServices] LeagueAttendanceNotifications notifications, [FromQuery] string date = null)
         {
             // This endpoint stays public so leagues can use the existing
             // kiosk/player sign-in workflow without creating an account.
@@ -1226,7 +1226,12 @@ namespace Allport_s_League_Scrambler.Controllers
             using (var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
             {
                 var now = await LeagueAttendanceAvailability.LocalNow(context, playerSignIn.LeagueId, DateTime.UtcNow);
-                await AttendanceSerialization.Acquire(context, playerSignIn.LeagueId, now.Date);
+                var selected = now.Date;
+                if (date != null && !LeagueAttendanceAvailability.TryDate(date, out selected))
+                    return BadRequest("Invalid attendance date.");
+                if (selected != now.Date && !LeagueAccess.CanManage(User, context, playerSignIn.LeagueId))
+                    return Forbid();
+                await AttendanceSerialization.Acquire(context, playerSignIn.LeagueId, selected);
                 if (!await context.Leagues.AnyAsync(l => l.ID == playerSignIn.LeagueId))
                 {
                     return NotFound("League not found.");
@@ -1241,11 +1246,11 @@ namespace Allport_s_League_Scrambler.Controllers
                     return BadRequest("Player does not belong to the selected league.");
                 }
 
-                var availability = await LeagueAttendanceAvailability.Read(context, playerSignIn.LeagueId, now);
+                var availability = await LeagueAttendanceAvailability.ForDate(context, playerSignIn.LeagueId, now, selected, true);
                 if (availability.Locked)
                     return StatusCode(423, availability.Reason);
 
-                playerSignIn.DateTime = now;
+                playerSignIn.DateTime = selected.Add(now.TimeOfDay);
                 playerSignIn.PlayerSignInId = 0;
                 playerSignIn.LockedSignIn = false;
 
@@ -1267,7 +1272,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 await context.SaveChangesAsync();
                 transaction.Commit();
 
-                await notifications.Changed(playerSignIn.LeagueId, now.Date);
+                await notifications.Changed(playerSignIn.LeagueId, selected);
                 return Ok(new PlayerSignInResult
                 {
                     PlayerSignInId = playerSignIn.PlayerSignInId,
@@ -1546,7 +1551,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
                 // Convert to Eastern Time if needed
                 var easternTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-                var easternDateTime = TimeZoneInfo.ConvertTime(inputDate, easternTimeZone);
+                var easternDateTime = LeagueAttendanceAvailability.TryDate(date, out var localDate)
+                    ? localDate : TimeZoneInfo.ConvertTime(inputDate, easternTimeZone);
 
                 // Use only the date part for comparison
                 var inputDateOnly = easternDateTime.Date;
@@ -1647,6 +1653,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (context.Entry(signInRecord).State == EntityState.Detached) return NoContent();
             if (!isLeagueManager)
             {
+                if (signInRecord.DateTime.Date != now.Date) return Forbid();
                 var availability = await LeagueAttendanceAvailability.Read(context, signInRecord.LeagueId, now);
                 if (availability.Locked) return StatusCode(423, availability.Reason);
             }

@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { Component, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, combineLatest, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
@@ -53,13 +54,29 @@ export class SignInComponent implements OnInit {
     @Output() openingPlayerMode = new EventEmitter<void>();
     @Input() wizardNight?: { leagueId: number; date: string };
     get playerModeParams() {
-        return { leagueId: this.selectedLeague?.id,
+        return { leagueId: this.selectedLeague?.id, date: this.availability?.attendanceDate,
             wizardDate: this.wizardNight?.leagueId === this.selectedLeague?.id ? this.wizardNight.date : undefined };
     }
 
     readonly playerMode = this.route.snapshot.data['playerMode'] === true;
+    private readonly routeDate = this.route.snapshot.queryParamMap.get('date');
+    calendar?: {today: string; dates: string[]};
+    selectedDate = '';
+
+    selectAttendanceDate(date: string): void {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || this.signingIn || this.bulkBusy || this.savingSignInMode) return;
+        this.selectedDate = date;
+        const [path, search] = this.location.path().split('?');
+        const params = new URLSearchParams(search);
+        params.set('leagueId', String(this.selectedLeague.id));
+        params.set('date', date);
+        this.location.replaceState(path, params.toString(), this.location.getState());
+        this.loadAttendance();
+    }
+
     private readonly routeLeagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
     private roster: Player[] = [];
+    substituteIds = new Set<number>();
     private readonly attendanceLeague = new BehaviorSubject<number | null>(null);
     search = '';
     signedInSearch = '';
@@ -109,7 +126,7 @@ export class SignInComponent implements OnInit {
 
     constructor(private playerService: PlayerService, private loginService: LoginService, private authService: AuthService,
         private leagueService: LeagueService, private http: HttpClient, private snackBar: MatSnackBar, private dialog: MatDialog,
-        private destroyRef: DestroyRef, private notifications: TournamentNotifications, private route: ActivatedRoute, private router: Router, public live: AttendanceLive, private zone: NgZone) {
+        private destroyRef: DestroyRef, private notifications: TournamentNotifications, private route: ActivatedRoute, private router: Router, private location: Location, public live: AttendanceLive, private zone: NgZone) {
         this.destroyRef.onDestroy(() => {
             this.signInNotice?.dismiss();
             this.live.stop();
@@ -141,8 +158,7 @@ export class SignInComponent implements OnInit {
         interval(15000).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             if (document.hidden) return;
             this.connectAttendance();
-            const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(new Date());
-            if (this.live.status !== 'Live' || this.availability?.attendanceDate !== today || this.attendanceError)
+            if (this.live.status !== 'Live' || this.attendanceError)
                 this.queueRefresh();
         });
         fromEvent(document, 'visibilitychange').pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -153,7 +169,7 @@ export class SignInComponent implements OnInit {
             }
         });
         this.leagueService.selectedLeague$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(selectedLeague => {
-            if (selectedLeague.leagueId && !this.routeLeagueId) {
+            if (selectedLeague.leagueId && !this.routeLeagueId && (!this.wizardNight || selectedLeague.leagueId === this.wizardNight.leagueId)) {
                 this.selectedLeague = {
                     id: selectedLeague.leagueId,
                     leagueName: selectedLeague.leagueName
@@ -205,7 +221,7 @@ export class SignInComponent implements OnInit {
 
     setSignInMode(mode: LeagueAttendanceMode): void {
         const league = this.selectedLeague;
-        if (!this.canManageAttendance || !league || this.savingSignInMode) return;
+        if (!this.canManageAttendance || !league || this.savingSignInMode || this.availability?.mode === 'dated') return;
         this.savingSignInMode = true;
         this.attendanceRequest?.unsubscribe();
         this.playerService.setSignInMode(mode, league.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -233,7 +249,7 @@ export class SignInComponent implements OnInit {
         this.playerService.GetLeagues().subscribe(
             (result: Leagues[]) => {
                 this.leaguesAvailable = result.filter(league => league.eventTypeId !== 2);
-                const requested = this.leaguesAvailable.find(league => league.id === this.routeLeagueId);
+                const requested = this.leaguesAvailable.find(league => league.id === (this.wizardNight?.leagueId ?? this.routeLeagueId));
                 if (requested) this.onLeagueSelect(requested);
             },
             (error) => console.error('Error fetching leagues:', error)
@@ -323,6 +339,10 @@ export class SignInComponent implements OnInit {
 
     onLeagueSelect(league: Leagues): void {
         this.live.stop();
+        if (this.selectedLeague?.id !== league.id || this.loadedLeague !== league.id) {
+            this.calendar = undefined;
+            this.selectedDate = '';
+        }
         this.selectedLeague = league;
         this.attendanceLeague.next(league.id);
         this.connectAttendance();
@@ -360,8 +380,14 @@ export class SignInComponent implements OnInit {
         this.attendanceRequest?.unsubscribe();
         this.attendanceError = '';
         if (!league) return;
-        this.attendanceLoading = this.loadedLeague !== league.id;
-        this.attendanceRequest = this.playerService.getLeagueAttendanceAvailability(league.id).pipe(
+        this.attendanceLoading = !this.hasCurrentAttendance;
+        this.attendanceRequest = (this.calendar ? of(this.calendar) : this.playerService.getLeagueAttendanceDates(league.id)).pipe(
+            switchMap(calendar => {
+                this.calendar = calendar;
+                const date = this.wizardNight?.date ?? (this.routeLeagueId === league.id ? this.routeDate : null);
+                this.selectedDate ||= date || calendar.dates?.find(day => day >= calendar.today) || calendar.today || '';
+                return this.playerService.getLeagueAttendanceAvailability(league.id, this.selectedDate || undefined);
+            }),
             switchMap(state => forkJoin([
                 of(state),
                 this.playerService.GetPlayersByLeague(league.id),
@@ -374,6 +400,7 @@ export class SignInComponent implements OnInit {
                 this.live.updateDate(league.id, state.attendanceDate);
                 this.roster = players.slice().sort((a, b) => a.firstName.localeCompare(b.firstName)
                     || a.lastName.localeCompare(b.lastName));
+                this.substituteIds = new Set(players.filter(player => player.isSub).map(player => player.id));
                 this.updateAttendance(signedIn ?? []);
                 this.loadedLeague = league.id;
                 this.attendanceLoading = false;
@@ -385,7 +412,7 @@ export class SignInComponent implements OnInit {
         });
     }
 
-    get hasCurrentAttendance(): boolean { return this.selectedLeague?.id === this.loadedLeague; }
+    get hasCurrentAttendance(): boolean { return this.selectedLeague?.id === this.loadedLeague && this.availability?.attendanceDate === (this.selectedDate || this.availability?.attendanceDate); }
 
     private updateAttendance(records: PlayerSignInResult[]): void {
         const signedIn = new Map<number, PlayerSignInResult>();
@@ -423,7 +450,9 @@ export class SignInComponent implements OnInit {
             return;
         }
 
-        const now = new Date(); // Current local time
+        if (!this.hasCurrentAttendance) return;
+        const attendanceDate = this.availability.attendanceDate;
+        const now = new Date();
         const playerSignIn: PlayerSignIn = {
             playerSignInId: 0,
             dateTime: now, // Extract the local date part
@@ -432,20 +461,20 @@ export class SignInComponent implements OnInit {
         };
 
         if (isFromButton) {
-            this.executePlayerSignIn(playerSignIn, player);
+            this.executePlayerSignIn(playerSignIn, player, attendanceDate);
         } else {
             this.openConfirmationDialog(
                 `Sign in ${player.firstName} ${player.lastName}?`,
-                () => this.executePlayerSignIn(playerSignIn, player)
+                () => this.executePlayerSignIn(playerSignIn, player, attendanceDate)
             );
         }
     }
 
-    private executePlayerSignIn(playerSignIn: PlayerSignIn, player: any): void {
-        if (this.signingIn || this.bulkBusy || this.isSignInLocked) return;
+    private executePlayerSignIn(playerSignIn: PlayerSignIn, player: any, attendanceDate: string): void {
+        if (this.signingIn || this.bulkBusy || this.isSignInLocked || attendanceDate !== this.availability?.attendanceDate) return;
         this.signingIn = true;
         this.attendanceRequest?.unsubscribe();
-        this.playerService.signInPlayer(playerSignIn).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
+        this.playerService.signInPlayer(playerSignIn, attendanceDate).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
             (result: PlayerSignInResult) => {
                 this.signingIn = false;
                 if (this.selectedLeague?.id !== result.leagueId) return;
@@ -493,7 +522,7 @@ export class SignInComponent implements OnInit {
         const leagueId = this.selectedLeague?.id;
         if (!leagueId || !this.canManageAttendance || this.bulkBusy || this.signingIn) return;
         this.bulkBusy = true;
-        this.http.get<BulkAttendancePreview>(`/api/LeagueAttendance/${leagueId}/bulk`)
+        this.http.get<BulkAttendancePreview>(`/api/LeagueAttendance/${leagueId}/bulk?date=${encodeURIComponent(this.availability.attendanceDate)}`)
             .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
                 next: preview => {
                     this.bulkBusy = false;
@@ -514,10 +543,10 @@ export class SignInComponent implements OnInit {
     }
 
     confirmBulk(leagueId: number): void {
-        if (this.bulkBusy || leagueId !== this.selectedLeague?.id || this.bulkError) return;
+        if (this.bulkBusy || leagueId !== this.selectedLeague?.id || this.bulkError || this.bulkPreview.date !== this.availability?.attendanceDate) return;
         this.bulkBusy = true;
         this.attendanceRequest?.unsubscribe();
-        this.http.post<{ affected: number }>(`/api/LeagueAttendance/${leagueId}/bulk`, {
+        this.http.post<{ affected: number }>(`/api/LeagueAttendance/${leagueId}/bulk?date=${encodeURIComponent(this.availability.attendanceDate)}`, {
             operation: this.bulkOperation, version: this.bulkPreview.version, text: this.bulkText
         }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
             next: result => {
@@ -637,7 +666,7 @@ export class SignInComponent implements OnInit {
             await this.router.navigate(['/king-queen', leagueId, 'wizard'], {queryParams: {date, attendance: '1'}, replaceUrl: true});
             return;
         }
-        await this.router.navigate(['/sign-in'], { queryParams: this.isLoggedIn ? {} : { leagueId: this.selectedLeague?.id } });
+        await this.router.navigate(['/sign-in'], { queryParams: this.routeDate && this.routeDate !== this.calendar?.today ? {leagueId: this.selectedLeague?.id, date: this.routeDate} : this.isLoggedIn ? {} : { leagueId: this.selectedLeague?.id } });
     }
 
     openDialog(message: string): void {

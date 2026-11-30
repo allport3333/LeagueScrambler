@@ -23,3 +23,27 @@ button:disabled { opacity:.65; }
 .night-statistics dd { margin: .15rem 0 0; font-size: 1.35rem; font-weight: 650; }
 .night-result-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .45rem; }
 .night-result-row p { margin: .15rem 0 0; }
+
+.night-attendance-step footer { justify-content: center; }
+.night-attendance-step h2, .attendance-intro { text-align: center; }
+.attendance-review { width: fit-content; margin: 1rem auto .5rem; }
+.attendance-review span { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.attendance-review input { width: auto; flex: none; margin: 0; }
+
+.night-dashboard, .night-dashboard-status { width: min(100%, 66rem); margin: 1rem auto; }
+.night-dashboard-status { text-align: center; }
+.night-dashboard-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; align-items: stretch; }
+.night-dashboard-card { min-width: 0; padding: 1rem; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .55rem; background: var(--hub-surface,Canvas); text-align: center; }
+.night-dashboard-card h2 { margin-bottom: .65rem; }
+.night-dashboard-card label { margin: .65rem auto; text-align: start; }
+.night-dashboard-card .completion-actions { justify-content: center; margin-bottom: 0; }
+.night-resume-card { width: min(100%, 48rem); margin: 0 auto 1rem; }
+.night-session-list { display: grid; gap: .45rem; max-height: 22rem; overflow-y: auto; }
+.night-session-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem .75rem; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .4rem; text-align: start; }
+.night-session-row p { margin: .18rem 0 0; }
+@media (max-width: 660px) {
+    .night-dashboard-grid { grid-template-columns: minmax(0,1fr); }
+    .night-session-row { flex-wrap: wrap; }
+}
+
+.night-resume-card .night-session-row:only-child { flex-direction: column; align-items: center; text-align: center; }

@@ -91,7 +91,7 @@ withPickupTestHost(async (origin, restartHost) => {
         await page.getByRole('button', { name: 'Clear', exact: true }).click();
         await expect(page.locator('.roster-tile')).toHaveCount(1);
         await search.fill('long name');
-        const writePath = '**/api/ScrambleData/SignInPlayer';
+        const writePath = url => url.pathname === '/api/ScrambleData/SignInPlayer';
         const failWrite = route => route.fulfill({ status: 500 });
         await page.route(writePath, failWrite);
         await tile.click();

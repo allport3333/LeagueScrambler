@@ -113,8 +113,9 @@
     margin: 0 auto 1rem;
 }
 .attendance-summary {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: .45rem;
     margin: .75rem 0;
     text-align: center;
@@ -125,6 +126,8 @@
     background: var(--hub-surface, #fff);
     padding: .55rem .75rem;
 }
+.attendance-summary div { flex: 1 1 min(10rem, 100%); max-width: 12rem; }
+@media (max-width: 480px) { .attendance-summary div { flex-basis: min(7.75rem, 100%); } }
 .attendance-summary dt { font-size: .85rem; color: var(--hub-muted, #52677c); }
 .attendance-summary dd { font-size: 1.3rem; font-weight: 700; margin: 0; }
 .attendance-card { margin-block: .65rem; }
@@ -148,3 +151,8 @@
 @container (min-width: 28rem) {
     .signed-in-panel .signed-in-scroll { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .55rem; }
 }
+
+.attendance-date-controls { align-items: end; max-width: 50rem; margin-inline: auto; }
+.attendance-date-controls label { flex: 0 1 16rem; min-width: 0; max-width: 100%; margin: 0; }
+.attendance-date-controls p { flex-basis: 100%; text-align: center; }
+.sign-in-toolbar a { max-width: 100%; }

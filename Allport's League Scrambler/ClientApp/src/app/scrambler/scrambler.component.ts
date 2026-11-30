@@ -55,6 +55,7 @@ export interface NightScramblerSettings {
     random: boolean;
     lockResults: boolean;
     rounds: number;
+    attendanceReviewed?: boolean;
     topSource?: 'stored' | 'standings';
 }
 
@@ -225,9 +226,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.nightAttendanceBusy = true;
         this.nightAttendanceError = '';
         try {
-            const [year, month, day] = date.split('-').map(Number);
-            this.nightAttendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(
-                this.leagueId, new Date(year, month - 1, day, 12)));
+            this.nightAttendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(this.leagueId, date));
             this.nightAttendanceLoaded = true;
         } catch { this.nightAttendanceError = 'Could not load attendance for this date. Refresh Sign Ins to retry.'; }
         finally { this.nightAttendanceBusy = false; }
@@ -1278,8 +1277,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
 
-        const today = new Date();
-        this.playerService.getSelectedPlayersAsPlayers(this.leagueId, today).subscribe(
+        this.playerService.getDefaultLeagueSignIns(this.leagueId).subscribe(
             (players: Player[]) => {
                 this.hasSignedInPlayersAvailable = Array.isArray(players) && players.length > 0;
             },
@@ -3003,8 +3001,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
         this.selectedList = [];
         this.updateSelectedList();
-        const today = new Date(); // Get current date without time
-        this.playerService.getSelectedPlayersAsPlayers(this.leagueId, today).subscribe(
+        this.playerService.getDefaultLeagueSignIns(this.leagueId).subscribe(
             (fetchedPlayers: Player[]) => {
                 fetchedPlayers.forEach(fetchedPlayer => {
                     let isAdded = false;

@@ -15,12 +15,12 @@ import { PlayerScoresResponse, PlayerScoreGroup, RoundScore } from '../data-mode
 import { PlayerSignIn } from '../data-models/playerSignIn.model';
 import { PlayerSignInResult } from '../data-models/playerSignInResult.model';
 import { Team } from '../data-models/teams.model';
-import { map, catchError, finalize, shareReplay, timeout } from 'rxjs/operators';
+import { map, catchError, finalize, shareReplay, switchMap, timeout } from 'rxjs/operators';
 
 export type LeagueAttendanceMode = 'automatic' | 'open' | 'locked';
 
 export interface LeagueAttendanceAvailability {
-    mode: LeagueAttendanceMode;
+    mode: LeagueAttendanceMode | 'dated';
     locked: boolean;
     reason: string | null;
     period: string;
@@ -80,8 +80,12 @@ export class PlayerService {
         return this.httpClient.get<Player[]>(`${this.baseUrl}api/ScrambleData/GetPlayerByFirstLastName`, { params });
     }
 
-    public getLeagueAttendanceAvailability(leagueId: number): Observable<LeagueAttendanceAvailability> {
-        return this.httpClient.get<LeagueAttendanceAvailability>(`${this.baseUrl}api/Login/LeagueAttendanceAvailability/${leagueId}`);
+    public getLeagueAttendanceAvailability(leagueId: number, date?: string): Observable<LeagueAttendanceAvailability> {
+        return this.httpClient.get<LeagueAttendanceAvailability>(`${this.baseUrl}api/Login/LeagueAttendanceAvailability/${leagueId}`, {params: date ? {date} : {}});
+    }
+
+    public getLeagueAttendanceDates(leagueId: number): Observable<{today: string; dates: string[]}> {
+        return this.httpClient.get<{today: string; dates: string[]}>(this.baseUrl + 'api/Login/LeagueAttendanceDates/' + leagueId);
     }
 
     public getPlayerByPlayerId(): Observable<Player> {
@@ -219,8 +223,13 @@ export class PlayerService {
     }
 
 
-    public getSelectedPlayersAsPlayers(leagueId: number, date: Date): Observable<Player[]> {
-        const formattedDate = `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`; // Format as MM/dd/yyyy
+    public getDefaultLeagueSignIns(leagueId: number): Observable<Player[]> {
+        return this.getLeagueAttendanceDates(leagueId).pipe(switchMap(calendar =>
+            this.getSelectedPlayersAsPlayers(leagueId, calendar.dates.find(day => day >= calendar.today) ?? calendar.today)));
+    }
+
+    public getSelectedPlayersAsPlayers(leagueId: number, date: Date | string): Observable<Player[]> {
+        const formattedDate = typeof date === "string" ? date : `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`; // Format as MM/dd/yyyy
         const url = `${this.baseUrl}api/ScrambleData/GetSignedInPlayersAsPlayers?leagueId=${leagueId}&date=${formattedDate}`;
         return this.httpClient.get<Player[]>(url);
     }
@@ -321,9 +330,9 @@ export class PlayerService {
         return this.httpClient.put<Pick<Leagues, 'format'>>(this.baseUrl + 'api/ScrambleData/UpdateLeagueFormat/' + leagueId, { format });
     }
 
-    public signInPlayer(playerSignIn: PlayerSignIn): Observable<any> {
+    public signInPlayer(playerSignIn: PlayerSignIn, date?: string): Observable<any> {
         console.log('playerSignIn', playerSignIn);
-        return this.httpClient.post<PlayerSignIn>(this.baseUrl + 'api/ScrambleData/SignInPlayer', playerSignIn);
+        return this.httpClient.post<PlayerSignIn>(this.baseUrl + 'api/ScrambleData/SignInPlayer', playerSignIn, {params: date ? {date} : {}});
     }
 
     public deleteSignInPlayer(playerSignInId: number): Observable<void> {

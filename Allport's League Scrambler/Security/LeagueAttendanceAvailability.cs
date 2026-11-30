@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Globalization;
 using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Models;
@@ -22,6 +23,38 @@ namespace Allport_s_League_Scrambler.Security
             return AttendanceRules.EasternNow(utcNow);
         }
 
+        public static bool TryDate(string value, out DateTime date) =>
+            DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) &&
+            date.Year >= 1753 && date.Year < 9999;
+
+        public static async Task<string[]> ScheduledDates(DataContext context, int leagueId)
+        {
+            var format = await context.Leagues.Where(league => league.ID == leagueId)
+                .Select(league => league.Format).FirstOrDefaultAsync();
+            if (format == LeagueFormat.IndividualLadder)
+                return (await LadderCalendar.Read(context, leagueId)).Where(entry => !entry.Canceled)
+                    .Select(entry => entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Distinct().Order().ToArray();
+
+            var dates = await context.LeagueSchedule.Where(game => game.LeagueId == leagueId)
+                .Select(game => game.Date.Date).Distinct().ToListAsync();
+            if (Controllers.ScheduleManagementController.EventsExist(context))
+            {
+                var blocked = await context.LeagueScheduleEvent.Where(entry => entry.LeagueId == leagueId &&
+                    entry.EventType == "NoGames" && (entry.DivisionKey == null || entry.DivisionKey == ""))
+                    .Select(entry => entry.Date.Date).ToListAsync();
+                dates = dates.Except(blocked).ToList();
+            }
+            return dates.Order().Select(date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray();
+        }
+
+        public static async Task<LeagueAttendanceAvailability> ForDate(DataContext context, int leagueId,
+            DateTime now, DateTime date, bool canManage)
+        {
+            if (now.Date == date.Date) return await Read(context, leagueId, now);
+            var day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return new("dated", canManage ? null : "An organizer can update attendance for this date.", day, day);
+        }
+
         public static async Task<LeagueAttendanceAvailability> Read(DataContext context, int leagueId, DateTime now)
         {
             var settings = await context.LeagueSettings.Where(s => s.LeagueId == leagueId &&
@@ -34,7 +67,13 @@ namespace Allport_s_League_Scrambler.Security
                 .AnyAsync(s => s.LeagueId == leagueId && s.SignInLocked);
             var fallback = Resolve(day, saved, legacyLock, now);
             if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.Format == LeagueFormat.IndividualLadder))
-                return fallback;
+            {
+                if (fallback.Mode != "automatic") return fallback;
+                var dates = await ScheduledDates(context, leagueId);
+                if (dates.Length == 0) return fallback;
+                return fallback with { Reason = dates.Contains(fallback.AttendanceDate)
+                    ? null : "Sign in is available on scheduled league nights." };
+            }
 
             var calendar = await LadderCalendar.Read(context, leagueId);
             var prepared = await context.LadderWeeks.Where(week => week.LeagueId == leagueId)

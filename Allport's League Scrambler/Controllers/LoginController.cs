@@ -195,12 +195,27 @@ namespace Allport_s_League_Scrambler.Controllers
         }
 
         [HttpGet("LeagueAttendanceAvailability/{leagueId:int}")]
-        public async Task<IActionResult> GetLeagueAttendanceAvailability(int leagueId)
+        public async Task<IActionResult> GetLeagueAttendanceAvailability(int leagueId, string date = null)
         {
             using var context = new DataContext();
             if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId != 2))
                 return NotFound();
-            return Ok(await LeagueAttendanceAvailability.Read(context, leagueId, await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow)));
+            var now = await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow);
+            if (date == null) return Ok(await LeagueAttendanceAvailability.Read(context, leagueId, now));
+            if (!LeagueAttendanceAvailability.TryDate(date, out var selected)) return BadRequest("Invalid attendance date.");
+            return Ok(await LeagueAttendanceAvailability.ForDate(context, leagueId, now, selected,
+                selected == now.Date || LeagueAccess.CanManage(User, context, leagueId)));
+        }
+
+        [HttpGet("LeagueAttendanceDates/{leagueId:int}")]
+        public async Task<IActionResult> GetLeagueAttendanceDates(int leagueId)
+        {
+            using var context = new DataContext();
+            if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId != 2))
+                return NotFound();
+            var now = await LeagueAttendanceAvailability.LocalNow(context, leagueId, DateTime.UtcNow);
+            return Ok(new { today = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                dates = await LeagueAttendanceAvailability.ScheduledDates(context, leagueId) });
         }
 
         public class LockSignInRequest

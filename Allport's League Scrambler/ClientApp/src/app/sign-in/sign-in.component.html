@@ -77,11 +77,23 @@
   </main>
 } @else {
 <div class="sign-in-sheet">
-  <h2 class="text-center">Sign In Sheet</h2>
-  @if (hasCurrentAttendance && availability) {
+  @if (!wizardNight) { <h2 class="text-center">Sign In Sheet</h2> }
+  @if (!wizardNight && hasCurrentAttendance && availability) {
     <p class="text-center">{{ selectedLeague.leagueName }} &middot; {{ availability.attendanceDate | date:'longDate' }}</p>
   }
 
+  @if (!wizardNight && canManageAttendance && calendar) {
+    <div class="sign-in-toolbar attendance-date-controls">
+      @if (calendar.dates.length) {
+        <label>Scheduled league night <select class="form-control" [ngModel]="selectedDate" (ngModelChange)="selectAttendanceDate($event)" [disabled]="signingIn">
+          @if (!calendar.dates.includes(selectedDate)) { <option [value]="selectedDate">{{ selectedDate | date:'longDate' }}</option> }
+          @for (day of calendar.dates; track day) { <option [value]="day">{{ day | date:'fullDate' }}</option> }
+        </select></label>
+      } @else { <p>No scheduled league nights are available.</p> }
+      <label>Attendance date <input type="date" class="form-control" [ngModel]="selectedDate" (ngModelChange)="selectAttendanceDate($event)" [disabled]="signingIn"></label>
+      @if (calendar.dates.includes(calendar.today)) { <button mat-stroked-button type="button" (click)="selectAttendanceDate(calendar.today)">Sign In Today</button> }
+    </div>
+  }
   <!-- League Selection -->
   @if (!isLoggedIn) {
     <div class="form-group mt-3">
@@ -102,14 +114,14 @@
   }
   @if (hasCurrentAttendance) {
     <div class="sign-in-toolbar">
+      <a mat-flat-button color="primary" routerLink="/sign-in/player" [queryParams]="playerModeParams" (click)="openingPlayerMode.emit()">
+        {{ wizardNight ? 'Open Sign In Mode' : 'Open Player Sign In Mode' }}
+      </a>
       @if (canManageAttendance) {
-        <button mat-raised-button color="primary" (click)="toggleAddPlayerForm()">
+        <button mat-stroked-button type="button" (click)="toggleAddPlayerForm()">
           {{ showAddPlayerForm ? 'Hide Add Player' : 'Add New Player' }}
         </button>
       }
-      <a mat-flat-button color="primary" routerLink="/sign-in/player" [queryParams]="playerModeParams" (click)="openingPlayerMode.emit()">
-        Open Player Sign In Mode
-      </a>
     </div>
 
   <!-- Add Player Form -->
@@ -138,7 +150,10 @@
     </div>
   }
 
-  @if (canManageAttendance && hasCurrentAttendance && availability) {
+  @if (availability?.mode === 'dated') {
+    <p class="text-center">{{ availability.reason || 'Organizer-managed sign-ins are open for this date.' }}</p>
+  }
+  @if (canManageAttendance && hasCurrentAttendance && availability && availability.mode !== 'dated') {
     <section class="text-center mt-3" aria-label="Sign-in availability">
       <p aria-live="polite">
         <strong>{{ isSignInLocked ? 'Sign In Locked' : 'Sign In Open' }}</strong>
@@ -224,7 +239,7 @@
 
 <ng-template #attendanceStatus>
   <span class="attendance-sync" role="status">{{ connectionStatus }}</span>
-  <button mat-button type="button" (click)="queueRefresh()" [disabled]="signingIn || bulkBusy">Refresh Now</button>
+  <button mat-button type="button" (click)="queueRefresh()" [disabled]="signingIn || bulkBusy">{{ wizardNight ? 'Refresh Sign Ins' : 'Refresh Now' }}</button>
 </ng-template>
 
 <ng-template #signedInList>
@@ -238,7 +253,9 @@
   <ul class="signed-in-scroll" tabindex="0" aria-label="Signed-in names">
     @for (player of filteredSignedIn; track player.playerSignInId) {
       <li>
-        <span>{{ player.firstName }} {{ player.lastName }}</span>
+        <span>{{ player.firstName }} {{ player.lastName }}
+          @if (substituteIds.has(player.playerId)) { <small> · Substitute</small> }
+        </span>
         @if (canRemoveFromTilePanel(player)) {
           <button mat-icon-button type="button" [attr.aria-label]="'Remove ' + player.firstName + ' ' + player.lastName + ' from sign-in'"
             [disabled]="isSignInLocked || signingIn || bulkBusy" (click)="unselectPlayer(player)">
