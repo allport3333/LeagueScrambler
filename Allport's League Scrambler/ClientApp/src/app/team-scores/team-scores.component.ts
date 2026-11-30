@@ -17,6 +17,7 @@ interface MatchupEditor {
     division?: string;
     description?: string;
     manual: boolean;
+    customGameCount?: boolean;
     games: ScoreEntry[];
     saving: boolean;
     message?: string;
@@ -113,8 +114,11 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     get pendingMatchups(): MatchupEditor[] {
-        return this.matchups.filter(m => !this.hasSaved(m) &&
-            m.games.some(g => g.team1Score !== null || g.team2Score !== null));
+        return this.matchups.filter(matchup => this.hasPendingScores(matchup));
+    }
+
+    hasPendingScores(matchup: MatchupEditor): boolean {
+        return !this.hasSaved(matchup) && matchup.games.some(game => game.team1Score !== null || game.team2Score !== null);
     }
 
     get completedMatchups(): number {
@@ -138,30 +142,55 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
         return home.scores.length === away.scores.length ? 'Completed' : 'Partially Scored';
     }
 
-    async saveAllMatchups(): Promise<boolean> {
+    entryStatus(matchup: MatchupEditor): string {
+        if (this.hasSaved(matchup)) return this.scoreStatus(matchup);
+        return this.hasPendingScores(matchup) ? 'Unsaved Changes' : 'Not Scored';
+    }
+
+    saveAllMatchups(): Promise<boolean> {
+        return this.saveScheduledMatchups(this.pendingMatchups);
+    }
+
+    private async saveScheduledMatchups(pending: MatchupEditor[], individual?: MatchupEditor): Promise<boolean> {
         if (!this.scheduledNight || this.reviewOnly || this.anySaving() || this.loadError || this.loadingMatchups) return false;
         this.bulkMessage = '';
         this.bulkError = '';
-        const pending = this.pendingMatchups;
         if (!pending.length) return true;
+        if (individual) { individual.error = ''; individual.message = ''; }
         const invalid = pending.filter(matchup => !this.valid(matchup));
         if (invalid.length) {
+            if (individual) {
+                individual.error = 'Enter valid scores for both teams in every game before saving.';
+                return false;
+            }
             this.bulkError = 'Complete the game scores or clear the entries for matchup ' +
                 invalid.map(matchup => this.matchups.indexOf(matchup) + 1).join(', ') + '.';
             return false;
         }
-        this.bulkSaving = true;
+        this.bulkSaving = !individual;
+        if (individual) individual.saving = true;
+        pending.forEach(matchup => matchup.error = '');
         try {
             const result = await firstValueFrom(this.statisticsService.recordNightMatchupScores(
                 pending.map(matchup => this.scorePayload(matchup))));
+            if (individual) {
+                const belongsToMatchup = row => this.isPair(individual, row.teamId, row.opponentsTeamId);
+                this.savedScores = this.savedScores.filter(row => !belongsToMatchup(row))
+                    .concat(result.scores.filter(belongsToMatchup));
+                individual.message = 'Scores saved.';
+                return true;
+            }
             this.savedScores = result.scores;
             this.bulkMessage = result.matchupsSaved === 1 ? '1 matchup saved.' : result.matchupsSaved + ' matchups saved.';
             return true;
         } catch (error) {
-            this.bulkError = error?.error?.message || 'Scores could not be confirmed. Check the saved results before retrying.';
+            const message = error?.error?.message || 'Scores could not be confirmed. Check the saved results before retrying.';
+            if (individual) individual.error = message;
+            else this.bulkError = message;
             return false;
         } finally {
             this.bulkSaving = false;
+            if (individual) individual.saving = false;
         }
     }
 
@@ -241,9 +270,33 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
             games: Array.from({ length: this.numberOfGames }, () => ({ team1Score: null, team2Score: null })) };
     }
     addManualMatchup() { this.matchups.push(this.newEditor(true)); }
+    async changeDefaultGames(count: number, select: MatSelect): Promise<void> {
+        if (!this.scheduledNight) {
+            this.numberOfGames = count;
+            return;
+        }
+        const eligible = this.matchups.filter(matchup => !matchup.customGameCount && !this.hasSaved(matchup));
+        if (eligible.some(matchup => this.removesEnteredScores(matchup, count)) &&
+            !await this.confirmAction({title: 'Change the default game count?',
+                message: 'This removes entered scores from the extra games in matchups using the default count.',
+                action: 'Change game count', tone: 'danger'})) {
+            select.writeValue(this.numberOfGames);
+            return;
+        }
+        if (this.anySaving()) {
+            select.writeValue(this.numberOfGames);
+            return;
+        }
+        this.numberOfGames = count;
+        eligible.forEach(matchup => this.setGameCount(matchup, count));
+    }
+
+    private removesEnteredScores(matchup: MatchupEditor, count: number): boolean {
+        return matchup.games.slice(count).some(game => game.team1Score !== null || game.team2Score !== null);
+    }
+
     async resizeGames(matchup: MatchupEditor, count: number, select: MatSelect) {
-        if (count < matchup.games.length && matchup.games.slice(count)
-            .some(g => g.team1Score !== null || g.team2Score !== null)) {
+        if (this.removesEnteredScores(matchup, count)) {
             const confirmed = await this.confirmAction({
                 title: 'Remove games', message: 'The extra games contain unsaved scores.',
                 action: 'Remove extra games', tone: 'danger'
@@ -254,6 +307,11 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
                 return;
             }
         }
+        matchup.customGameCount = true;
+        this.setGameCount(matchup, count);
+    }
+
+    private setGameCount(matchup: MatchupEditor, count: number): void {
         matchup.games = matchup.games.slice(0, count);
         while (matchup.games.length < count) matchup.games.push({ team1Score: null, team2Score: null });
     }
@@ -285,6 +343,10 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     saveMatchup(matchup: MatchupEditor) {
+        if (this.scheduledNight) {
+            if (this.hasPendingScores(matchup)) void this.saveScheduledMatchups([matchup], matchup);
+            return;
+        }
         if (this.reviewOnly || !this.valid(matchup) || this.hasSaved(matchup) || matchup.saving || this.loadError || this.loadingMatchups) return;
         const version = this.requestVersion;
         matchup.saving = true; matchup.error = ''; matchup.message = '';

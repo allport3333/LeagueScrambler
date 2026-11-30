@@ -35,7 +35,7 @@
 
 }
 <ng-template #matchupEditor>
-  <section class="matchup-entry" aria-label="Team score entry">
+  <section class="matchup-entry" [class.night-score-entry]="scheduledNight && !reviewOnly" aria-label="Team score entry">
     @if (!scheduledNight && leagueID) {
       <a class="no-print" mat-stroked-button [routerLink]="['/league-play', leagueID, 'wizard']">Run League Night</a>
     }
@@ -61,9 +61,9 @@
         </mat-form-field>
       </div> }
       <div class="score-toolbar-field">
-        <span id="games-per-matchup-label">Games per matchup</span>
+        <span id="games-per-matchup-label">{{ scheduledNight ? "Default games per matchup" : "Games per matchup" }}</span>
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-select [disabled]="anySaving()" aria-labelledby="games-per-matchup-label" [(ngModel)]="numberOfGames">
+          <mat-select #defaultCount [disabled]="anySaving() || loadingMatchups" aria-labelledby="games-per-matchup-label" [value]="numberOfGames" (selectionChange)="changeDefaultGames($event.value, defaultCount)">
             @for (count of [1,2,3,4,5,6,7,8,9,10]; track count) {
               <mat-option [value]="count">{{ count }}</mat-option>
             }
@@ -71,9 +71,13 @@
         </mat-form-field>
       </div>
         @if (scheduledNight) {
+          <div class="night-score-actions">
           <button mat-flat-button color="primary" type="button" (click)="saveAllMatchups()" [disabled]="anySaving() || !pendingMatchups.length || loadingMatchups || !!loadError">{{ bulkSaving ? 'Saving matchups…' : 'Save All Matchups' }}</button>
+          <button mat-stroked-button type="button" (click)="reloadDate()" [disabled]="anySaving() || loadingMatchups">Reload Scores</button>
+          </div>
+        } @else {
+          <button mat-button type="button" (click)="reloadDate()" [disabled]="anySaving() || loadingMatchups">Reload date</button>
         }
-        <button mat-button type="button" (click)="reloadDate()" [disabled]="anySaving() || loadingMatchups">Reload date</button>
       </div> }
       @if (bulkMessage && !reviewOnly) { <p class="night-score-feedback score-success" role="status">{{ bulkMessage }}</p> }
       @if (bulkError && !reviewOnly) { <p class="night-score-feedback score-error" role="alert">{{ bulkError }}</p> }
@@ -131,6 +135,10 @@
         @for (matchup of matchups; track matchup; let index = $index) {
           <mat-card appearance="outlined" class="matchup-card" [attr.data-matchup-index]="index">
             <header class="scorecard-header">
+              @if (scheduledNight && !reviewOnly) {
+                <h3>Matchup {{ index + 1 }}@if (matchup.division) { · {{ matchup.division }} }</h3>
+                <span class="night-matchup-status">{{ entryStatus(matchup) }}</span>
+              } @else {
               <div>
                 <h3>{{ matchup.manual ? 'Manual matchup' : 'Scheduled matchup' }} {{ index + 1 }}</h3>
                 @if (matchup.division || matchup.description) {
@@ -140,18 +148,28 @@
               @if (reviewOnly && !hasSaved(matchup)) {
               <p>{{ teamName(matchup.team1Id) }} vs {{ teamName(matchup.team2Id) }} · Awaiting scores</p>
             }
-            @if (!reviewOnly && !hasSaved(matchup)) {
-                <mat-form-field appearance="outline" class="game-count" subscriptSizing="dynamic">
+              }
+              @if (!scheduledNight && !reviewOnly && !hasSaved(matchup)) { <ng-container *ngTemplateOutlet="gameCount; context: {$implicit: matchup}"></ng-container> }
+            </header>
+            @if (scheduledNight && !reviewOnly) {
+              <div class="score-columns team-names">
+                <span class="night-matchup-versus">VS</span>
+                <strong>{{ teamName(matchup.team1Id) }}</strong>
+                <strong>{{ teamName(matchup.team2Id) }}</strong>
+              </div>
+            }
+            @if (scheduledNight && !reviewOnly && !hasSaved(matchup)) { <ng-container *ngTemplateOutlet="gameCount; context: {$implicit: matchup}"></ng-container> }
+            <ng-template #gameCount let-matchup>
+              <mat-form-field appearance="outline" class="game-count" subscriptSizing="dynamic">
                   <mat-label>Number of games</mat-label>
                   <mat-select #countPicker [value]="matchup.games.length"
-                      (selectionChange)="resizeGames(matchup, $event.value, countPicker)" [disabled]="matchup.saving || bulkSaving">
+                      (selectionChange)="resizeGames(matchup, $event.value, countPicker)" [disabled]="scheduledNight ? anySaving() : matchup.saving">
                     @for (count of [1,2,3,4,5,6,7,8,9,10]; track count) {
                       <mat-option [value]="count">{{ count }}</mat-option>
                     }
                   </mat-select>
                 </mat-form-field>
-              }
-            </header>
+            </ng-template>
             @if (matchup.manual && !hasSaved(matchup)) {
               <div class="score-columns team-pair">
                 <span aria-hidden="true"></span>
@@ -174,7 +192,7 @@
               </div>
             }
             @if (!reviewOnly && !hasSaved(matchup)) {
-              @if (!matchup.manual) {
+              @if (!matchup.manual && !scheduledNight) {
                 <div class="score-columns team-names">
                   <span aria-hidden="true"></span>
                   <strong>{{ teamName(matchup.team1Id) }}</strong>
@@ -185,11 +203,11 @@
                 <div class="score-columns game-row">
                   <span class="game-label">Game {{ gameIndex + 1 }}</span>
                   <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                    <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team1Score" [disabled]="matchup.saving || bulkSaving"
+                    <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team1Score" (ngModelChange)="matchup.error = ''" [disabled]="scheduledNight ? anySaving() : matchup.saving"
                       [attr.aria-label]="(matchup.team1Id ? teamName(matchup.team1Id) : 'Team 1') + ' game ' + (gameIndex + 1) + ' score'" required>
                     </mat-form-field>
                     <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team2Score" [disabled]="matchup.saving || bulkSaving"
+                      <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1" [(ngModel)]="game.team2Score" (ngModelChange)="matchup.error = ''" [disabled]="scheduledNight ? anySaving() : matchup.saving"
                         [attr.aria-label]="(matchup.team2Id ? teamName(matchup.team2Id) : 'Team 2') + ' game ' + (gameIndex + 1) + ' score'" required>
                       </mat-form-field>
                     </div>
@@ -202,7 +220,7 @@
                 }
                 @if (hasSaved(matchup)) {
                   <section class="saved-results" aria-label="Saved Matchup Results">
-                    <h4>Saved Matchup Results</h4><p class="score-success" role="status">Saved</p>
+                    <h4>Saved Matchup Results</h4>@if (!scheduledNight || reviewOnly) { <p class="score-success" role="status">Saved</p> }
                     <p class="historical-score-note">Individual historical scores are shown because game pairings are unavailable.</p>
                     @for (result of savedTeamResults(matchup); track result.teamId) {
                       <div class="saved-team-results"><h5>{{ result.name }}</h5><ul>@for (score of result.scores; track score) {
@@ -218,6 +236,12 @@
             }
             @if (matchup.error) {
               <p role="alert" class="score-error">{{ matchup.error }}</p>
+            }
+            @if (scheduledNight && !reviewOnly) {
+              <div class="night-matchup-footer">
+                <button mat-flat-button color="primary" type="button" (click)="saveMatchup(matchup)"
+                  [disabled]="anySaving() || !hasPendingScores(matchup)">{{ matchup.saving ? 'Saving…' : 'Save Matchup' }}</button>
+              </div>
             }
           </mat-card>
         }

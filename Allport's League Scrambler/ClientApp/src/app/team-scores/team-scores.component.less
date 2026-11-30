@@ -72,3 +72,25 @@ summary { cursor: pointer; padding: 8px 0; }
 .night-matchup-progress { margin: .45rem 0 0; font-size: .8rem; }
 .night-score-toolbar { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; }
 .night-score-toolbar button { min-height: 44px; }
+
+.night-score-entry { width: min(100%, 64rem); box-sizing: border-box; container-type: inline-size; }
+.night-score-entry .night-score-toolbar { align-items: flex-end; gap: .6rem 1rem; margin-bottom: .85rem; }
+.night-score-toolbar .score-toolbar-field { width: min(100%, 12rem); }
+.night-score-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .45rem; }
+.night-score-entry .scorecard-collection { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: stretch; }
+.night-score-entry .matchup-card { max-width: none; padding: .8rem; gap: .45rem; }
+.night-score-entry .scorecard-header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem; border-bottom: 0; }
+.night-score-entry .score-columns { grid-template-columns: minmax(0,1fr) 3rem minmax(0,1fr); width: min(100%, 26rem); margin-inline: auto; text-align: center; }
+.night-score-entry .score-columns > :first-child { grid-column: 2; grid-row: 1; }
+.night-score-entry .score-columns > :nth-child(2) { grid-column: 1; grid-row: 1; }
+.night-score-entry .score-columns > :nth-child(3) { grid-column: 3; grid-row: 1; }
+.night-score-entry .team-names { align-items: center; padding-block: .35rem; }
+.night-score-entry .team-names strong { font-size: 1rem; }
+.night-score-entry .game-row mat-form-field { max-width: 6rem; }
+.night-score-entry .game-count { width: min(100%, 9rem); align-self: center; }
+.night-matchup-footer { display: flex; justify-content: center; margin-top: auto; padding-top: .3rem; }
+.night-matchup-footer button { min-height: 44px; }
+.night-score-entry .matchup-card > p { margin: 0; text-align: center; }
+@container (max-width: 40rem) {
+    .night-score-entry .scorecard-collection { grid-template-columns: minmax(0,1fr); }
+}

@@ -83,19 +83,21 @@ namespace Allport_s_League_Scrambler.Controllers
             var teams = context.LeagueTeam.Where(t => t.LeagueID == leagueId && teamIds.Contains(t.Id)).ToList();
             if (teams.Count != teamIds.Count) return BadRequest("Both teams must belong to the selected league.");
 
+            var teamNames = teams.ToDictionary(team => team.Id, team => team.TeamName);
             var end = day.AddDays(1);
             foreach (var dto in matchups)
             {
+                var matchupName = teamNames[dto.Team1Id] + " vs " + teamNames[dto.Team2Id];
                 if (dto.ScheduleId.HasValue && !context.LeagueSchedule.Any(s => s.Id == dto.ScheduleId.Value
                     && s.LeagueId == leagueId && s.Date >= day && s.Date < end
                     && s.Team1Id == dto.Team1Id && s.Team2Id == dto.Team2Id))
-                    return BadRequest(new { message = "A scheduled matchup has changed. Reload the selected date." });
+                    return BadRequest(new { message = "The scheduled matchup " + matchupName + " has changed. Reload scores before trying again." });
 
                 // Any stored row, including a historical partial series, prevents a second series.
                 if (context.LeagueTeamScore.Any(s => s.Date >= day && s.Date < end
                     && ((s.LeagueTeamId == dto.Team1Id && s.OpponentsLeagueTeamId == dto.Team2Id)
                      || (s.LeagueTeamId == dto.Team2Id && s.OpponentsLeagueTeamId == dto.Team1Id))))
-                    return Conflict(new { message = "Scores already exist for a submitted matchup. Reload to inspect the saved records; nothing was replaced." });
+                    return Conflict(new { message = "Scores already exist for " + matchupName + ". Reload scores to inspect the saved records." });
 
                 foreach (var game in dto.Games)
                 {
