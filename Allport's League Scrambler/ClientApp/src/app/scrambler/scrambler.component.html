@@ -409,40 +409,34 @@ Apply Top Players (Male Standings)
   </section>
 }
 @if (nightStep === 3) {
-  <section class="night-preparation">
+  <section class="night-preparation night-attendance-review">
+    <p>Review this night’s attendance. Adjust who plays in Step 5.</p>
+    @if (nightAttendanceBusy) { <p role="status">Loading attendance…</p> }
+    <dl class="night-review-counts" aria-label="Attendance and draw counts">
+      <div><dt>Signed In</dt><dd>{{ nightAttendanceLoaded ? nightAttendance.length : '–' }}</dd></div>
+      <div><dt>Ready for Draw</dt><dd>{{ nightAttendanceLoaded ? nightReadyCount : '–' }}</dd></div>
+    </dl>
     <div class="night-preparation-actions">
-      <button mat-flat-button color="primary" type="button" [disabled]="!nightAttendance.length || nightAttendanceBusy || !nightInputsReady" (click)="useNightAttendance()">Use Signed In Players for This Draw</button>
-      <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy" (click)="reviewNightAttendance(nightDate)">{{ nightAttendanceBusy ? 'Refreshing…' : 'Refresh Sign Ins' }}</button>
+      <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy || !nightInputsReady" (click)="reviewNightAttendance(nightDate)">Refresh Attendance</button>
+      @if (nightRosterDiffers) {
+        <button mat-button type="button" [disabled]="nightAttendanceBusy" (click)="useNightAttendance()">Reset to Signed In Roster</button>
+      }
     </div>
-    <p class="night-facts"><span><b>{{ nightAttendance.length }}</b> signed in</span>  <span><b>{{ selectedList.length }}</b> selected</span>  <span><b>{{ nightNotSelectedCount }}</b> not selected</span> </p>
-    <p>Refresh updates attendance. Use Signed In Players replaces the draw roster. Individual adjustments are in Step 5.</p>
-    @if (nightAttendanceApplied) { <p role="status">{{ nightAttendanceApplied }} Save and Continue when ready.</p> }
-    @if (nightAttendance.length) {
-      <div class="night-preparation-actions night-roster-filters">
-        <label>Show players <select [(ngModel)]="nightRosterFilter">
-          <option value="all">All signed in ({{ nightAttendance.length }})</option>
-          <option value="selected">Selected ({{ selectedList.length }})</option>
-          <option value="unselected">Not selected ({{ nightNotSelectedCount }})</option>
-        </select></label>
-        <label>Gender <select [(ngModel)]="nightRosterGender"><option value="all">All</option><option value="male">Male</option><option value="female">Female</option></select></label>
-        <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
-      </div>
-      <p><small>✓ Selected for this draw</small></p>
-      @if (!visibleNightAttendance.length) { <p>No players match these filters.</p> }
-      <ul class="night-preparation-grid night-roster night-attendance-roster" tabindex="0" aria-label="Signed-in players">@for (player of visibleNightAttendance; track player.id) {
-        <li [class.night-player-selected]="isPlayerInSelectedList(player)">
-          @if (isPlayerInSelectedList(player)) { <span class="night-roster-check" role="img" aria-label="Selected">✓</span> }
-          <strong>{{ player.firstName }} {{ player.lastName }}</strong>
-          <small>{{ player.isMale ? 'Male' : 'Female' }} @if (player.isSub) { · Substitute }</small>
-        </li>
-      }</ul>
-    }
-    @if (nightUnconfirmedPlayers.length) {
-      <details><summary>{{ nightUnconfirmedPlayers.length }} selected without a recorded sign-in</summary>
-        <ul class="night-preparation-grid night-roster">@for (player of nightUnconfirmedPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }</ul>
-      </details>
-    }
+    @if (nightRosterDiffers) { <p>The draw roster has different players from the signed-in roster.</p> }
+    @if (nightAttendanceApplied) { <p role="status">{{ nightAttendanceApplied }}</p> }
     @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
+    @if (nightAttendance.length) {
+      <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
+      <ul class="night-preparation-grid night-roster night-attendance-roster" tabindex="0" aria-label="Signed-in players">
+        @for (player of visibleNightAttendance; track player.id) {
+          <li><strong>{{ player.firstName }} {{ player.lastName }}</strong>
+            <small>{{ player.isMale ? 'Male' : 'Female' }} @if (player.isSub) { · Substitute }</small>
+          </li>
+        } @empty { <li>No players match this search.</li> }
+      </ul>
+    } @else if (nightAttendanceLoaded) {
+      <p>No players have signed in for this night.</p>
+    }
   </section>
 }
 @if (nightStep === 4) {

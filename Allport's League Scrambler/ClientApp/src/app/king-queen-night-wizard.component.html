@@ -87,7 +87,7 @@
   @if (date) {
     <div class="night-workspace">
       <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
-      <main [class.night-attendance-step]="step === 1" [class.night-configuration-step]="step === 2">
+      <main [class.night-attendance-step]="step === 1" [class.night-configuration-step]="step === 2" [class.night-review-step]="step === 3">
         <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
         @if (step === 1) {
           <p class="attendance-intro">{{ date | date:'fullDate' }} · Sign-ins are saved for this league night. Step 3 uses them to build the draw roster.</p>
@@ -144,7 +144,7 @@
               <button type="button" (click)="save('standings')" [disabled]="busy || !completeScores">Complete and View Standings</button>
               <button type="button" (click)="save('home')" [disabled]="busy || !completeScores">Complete and Go Home</button>
             } @else {
-              <button type="button" class="primary" (click)="save()" [disabled]="busy || scrambler?.scoreSaveBusy || (step >= 2 && step <= 7 && !scrambler?.nightInputsReady)">{{ busy ? 'Saving…' : step >= 2 && step <= 7 && !scrambler?.nightInputsReady ? 'Loading settings…' : step === 7 ? 'Continue to Scores' : 'Save and Continue' }}</button>
+              <button type="button" class="primary" (click)="save()" [disabled]="busy || scrambler?.scoreSaveBusy || (step === 3 && !scrambler?.nightReviewReady) || (step >= 2 && step <= 7 && !scrambler?.nightInputsReady)">{{ busy ? 'Saving…' : step >= 2 && step <= 7 && !scrambler?.nightInputsReady ? 'Loading settings…' : step === 7 ? 'Continue to Scores' : 'Save and Continue' }}</button>
             }
           } @else if (step < 9) { <button type="button" (click)="move(step + 1)">{{ step === 7 ? 'Continue to Scores' : 'Continue' }}</button> }
         </footer>

@@ -47,7 +47,7 @@ export class KingQueenNightWizardComponent implements OnInit {
     get eligibleDates() { return this.scheduledDates.filter(date => date >= this.today && date > this.afterDate &&
         !this.completedNights.some(night => night.date.slice(0,10) === date)); }
     private readonly api = '/api/leagues/' + this.leagueId + '/night-workflows/kq';
-    readonly titles = ['Sign In', 'Team Configuration', 'Fetch Signed In Players', 'Automatic Player Balancing',
+    readonly titles = ['Sign In', 'Team Configuration', 'Review Signed In Players', 'Automatic Player Balancing',
         'Select Players and Adjust Priorities', 'Scramble Options', 'Generate Teams and Watch the Draw', 'Manage Scores', 'Complete Night'];
     private nights: KingQueenNight[] = [];
     startingDate = '';
@@ -87,6 +87,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         settings.maximumCourts ??= null;
         settings.targetPlaying ??= null;
         settings.noByes ??= false;
+        settings.participantsEstablished ??= settings.players.length > 0;
         return JSON.stringify(this.scrambler.captureNightSettings()) !== JSON.stringify(settings);
     }
     get completeScores(): boolean { return this.scrambles.length > 0 && this.scrambles.every(row => row.expectedGames > 0 && row.expectedGames === row.scoredGames); }
@@ -241,7 +242,7 @@ export class KingQueenNightWizardComponent implements OnInit {
     async save(destination?: "standings" | "home" | "summary", another = false): Promise<void> {
         const complete = !!destination;
         if (!this.date || this.busy || this.saved?.completedUtc || (this.step >= 2 && this.step <= 7 && !this.scrambler?.nightInputsReady)) return;
-        if (this.scrambler?.scoreSaveBusy) return;
+        if (this.scrambler?.scoreSaveBusy || this.step === 3 && !this.scrambler?.nightReviewReady) return;
         if (this.step === 2 && !this.scrambler?.hasNightCourtLimit) {
             this.error = 'Enter the number of available courts before continuing.';
             return;

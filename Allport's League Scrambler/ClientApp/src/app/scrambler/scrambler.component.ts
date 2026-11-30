@@ -59,6 +59,7 @@ export interface NightScramblerSettings {
     maximumCourts?: number | null;
     targetPlaying?: number | null;
     noByes?: boolean;
+    participantsEstablished?: boolean;
     topSource?: 'stored' | 'standings';
 }
 
@@ -111,8 +112,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightAttendanceBusy = false;
     nightAttendanceApplied = '';
     nightRosterSearch = '';
-    nightRosterFilter = 'all';
-    nightRosterGender = 'all';
     nightTopExpanded = true;
     nightTopSource: 'stored' | 'standings' = 'stored';
     nightPrioritiesBusy = false;
@@ -130,10 +129,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.nightSavedScrambles.some(saved => saved.scrambleNumber === scramble.scrambleNumber)) : this.queriedScrambles;
     }
 
-    get nightUnconfirmedPlayers(): Player[] {
-        return this.nightAttendanceLoaded ? this.selectedList.filter(player => !this.nightAttendance.some(row => row.id === player.id)) : [];
-    }
-
     captureNightSettings(): NightScramblerSettings {
         return { mode: this.teamConfigurationMode, size: this.rememberedTeamSize, count: this.rememberedTeamCount,
             players: this.queriedPlayers.map(player => ({id: player.id, isMale: player.isMale, top: !!player.isTopPlayer,
@@ -141,11 +136,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     this.selectedList.some(selected => selected.id === player.id)),
             top: this.displayTopPlayers.map(player => player.id), low: this.displayLowPlayers.map(player => player.id),
             history: this.listOfScrambleNumbers.slice(), prioritize: this.prioritizePreviousTeammates,
-            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightTopSource, maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes };
+            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightTopSource, maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished };
     }
 
     private restoreNightSettings(settings: NightScramblerSettings): void {
-        this.nightParticipantsEstablished = settings.players.length > 0;
+        this.nightParticipantsEstablished = settings.participantsEstablished ?? settings.players.length > 0;
         this.nightTopSource = settings.topSource ?? 'stored';
         this.nightMaximumCourts = settings.maximumCourts ?? null;
         this.teamConfigurationMode = settings.mode;
@@ -178,15 +173,19 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
     get visibleNightAttendance(): Player[] {
         const search = this.nightRosterSearch.trim().toLowerCase();
-        const roster = this.nightRosterFilter === 'selected' ? this.selectedList : this.nightAttendance;
-        return roster.filter(player =>
-            (this.nightRosterFilter !== 'unselected' || !this.isPlayerInSelectedList(player)) &&
-            (this.nightRosterGender === 'all' || player.isMale === (this.nightRosterGender === 'male')) &&
+        return this.nightAttendance.filter(player =>
             (player.firstName + ' ' + player.lastName).toLowerCase().includes(search));
     }
 
-    get nightNotSelectedCount(): number {
-        return this.nightAttendance.filter(player => !this.isPlayerInSelectedList(player)).length;
+    get nightReviewReady(): boolean { return this.nightParticipantsEstablished && !this.nightAttendanceBusy; }
+
+    get nightReadyCount(): number { return this.selectedList.filter(player => !player.isByePlayer).length; }
+
+    get nightRosterDiffers(): boolean {
+        const eligible = this.eligibleNightSignIns();
+        return this.nightAttendanceLoaded && this.nightParticipantsEstablished &&
+            (eligible.length !== this.selectedList.length ||
+             eligible.some(player => !this.isPlayerInSelectedList(player)));
     }
 
     get nightUsesSelectedRoster(): boolean { return this.nightParticipantsEstablished || this.selectedList.length > 0; }
@@ -299,9 +298,21 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.nightAttendanceBusy = true;
         this.nightAttendanceError = '';
         try {
-            this.nightAttendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(this.leagueId, date));
+            const attendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(this.leagueId, date));
+            if (this.scoreDestroyed) return;
+            if (this.nightAttendanceLoaded && this.nightParticipantsEstablished) {
+                const before = new Set(this.nightAttendance.map(player => player.id));
+                const after = new Set(attendance.map(player => player.id));
+                const added = attendance.filter(player => !before.has(player.id)).length;
+                const removed = this.nightAttendance.filter(player => !after.has(player.id)).length;
+                this.nightAttendanceApplied = added || removed
+                    ? 'Attendance changed. ' + added + ' added, ' + removed + ' removed. Review the draw roster in Step 5.'
+                    : '';
+            }
+            this.nightAttendance = attendance;
             this.nightAttendanceLoaded = true;
-        } catch { this.nightAttendanceError = 'Could not load attendance for this date. Refresh Sign Ins to retry.'; }
+            if (this.nightStep === 3 && !this.nightParticipantsEstablished) this.setNightParticipantPool();
+        } catch { this.nightAttendanceError = 'Could not load attendance for this date. Refresh Attendance to retry.'; }
         finally { this.nightAttendanceBusy = false; }
     }
 
@@ -310,15 +321,24 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     async useNightAttendance(): Promise<void> {
-        if (this.selectedList.length && !await this.confirmAction({title:'Replace participants?',
-            message:'Use the reviewed sign-ins as participants for the next draw. Previously saved scrambles are kept.',
-            action:'Use signed-in players'})) return;
+        if (!this.nightAttendanceLoaded || this.nightAttendanceBusy) return;
+        if (!await this.confirmAction({title:'Reset the draw roster?',
+            message:'This replaces participation choices for the upcoming draw with the current eligible sign-ins. Attendance and saved scrambles are kept.',
+            action:'Reset draw roster'})) return;
+        this.setNightParticipantPool();
+        this.nightAttendanceApplied = 'Draw roster reset to the current sign-ins.';
+    }
+
+    private eligibleNightSignIns(): Player[] {
         const ids = new Set(this.nightAttendance.map(player => player.id));
-        this.selectedList = this.queriedPlayers.filter(player => ids.has(player.id));
+        return this.queriedPlayers.filter(player => ids.has(player.id));
+    }
+
+    private setNightParticipantPool(): void {
+        this.selectedList = this.eligibleNightSignIns();
         this.nightParticipantsEstablished = true;
         this.addPlayer(undefined);
         this.updateSelectedList();
-        this.nightAttendanceApplied = this.selectedList.length + ' players selected for this draw.';
     }
 
     async previewNightPriorities(): Promise<void> {
@@ -748,6 +768,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
     ngOnChanges(changes: SimpleChanges): void {
         if (changes.nightStep || changes.nightReviewNumber) queueMicrotask(() => this.showNightDrawOnEntry());
+        if (changes.nightStep && this.nightStep === 3 && this.nightInputsReady)
+            void this.reviewNightAttendance(this.nightDate);
         if (changes.nightStep && this.nightStep === 4) this.nightTopExpanded = true;
         if (changes.nightStep && this.nightStep === 4) {
             this.nightTopPreviewed = false;

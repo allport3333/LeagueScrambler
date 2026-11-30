@@ -24,8 +24,8 @@ button:disabled { opacity:.65; }
 .night-result-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .45rem; }
 .night-result-row p { margin: .15rem 0 0; }
 
-.night-attendance-step footer, .night-configuration-step footer { justify-content: center; }
-.night-attendance-step h2, .night-configuration-step h2, .attendance-intro { text-align: center; }
+.night-attendance-step footer, .night-configuration-step footer, .night-review-step footer { justify-content: center; }
+.night-attendance-step h2, .night-configuration-step h2, .night-review-step h2, .attendance-intro { text-align: center; }
 .attendance-review { width: fit-content; margin: 1rem auto .5rem; }
 .attendance-review span { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
 .attendance-review input { width: auto; flex: none; margin: 0; }
