@@ -1,7 +1,7 @@
-import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, inject, viewChild } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
-import { StandingsImageData, renderStandingsImage } from './standings-image';
+import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderStandingsImage } from './standings-image';
 
 @Component({
     selector: 'app-standings-share-dialog',
@@ -9,21 +9,21 @@ import { StandingsImageData, renderStandingsImage } from './standings-image';
     template: `
         <h2 mat-dialog-title>Share Standings</h2>
         <mat-dialog-content>
-            @if (imageUrl) {
-                <div class="preview-tools" role="group" aria-label="Preview size">
-                    <button mat-button type="button" [attr.aria-pressed]="!actualSize" (click)="actualSize = false">Fit to Window</button>
-                    <button mat-button type="button" [attr.aria-pressed]="actualSize" (click)="actualSize = true">Actual Size</button>
-                </div>
-                <div class="preview" [class.actual-size]="actualSize" tabindex="0" role="region" aria-label="Standings image preview">
-                    <img [src]="imageUrl" [style.width.px]="imageWidth" [alt]="data.title + ', ' + data.rows.length + ' ranked players'">
-                </div>
-            } @else if (!message) {
-                <p role="status">Preparing standings image…</p>
-            }
+            <div class="preview-tools" role="group" aria-label="Preview size">
+                <button mat-button type="button" [attr.aria-pressed]="!readableSize" (click)="setReadableSize(false)">Fit Entire Standings</button>
+                <button mat-button type="button" [attr.aria-pressed]="readableSize" (click)="setReadableSize(true)">Readable Size</button>
+            </div>
+            <div #preview class="preview" [class.readable-size]="readableSize" tabindex="0" role="region" aria-label="Standings image preview">
+                @if (imageUrl) {
+                    <img [src]="imageUrl" [style.--readable-width.px]="imageWidth" [alt]="imageDescription">
+                } @else if (!message) {
+                    <p role="status">Preparing standings image…</p>
+                }
+            </div>
             @if (message) { <p class="feedback" role="status">{{ message }}</p> }
         </mat-dialog-content>
         <mat-dialog-actions align="center">
-            @if (imageUrl) {
+            @if (blob) {
                 <a mat-flat-button color="primary" [href]="imageUrl" [download]="filename">Download Image</a>
                 <button mat-stroked-button type="button" [disabled]="copying" (click)="copyImage()">Copy Image</button>
             }
@@ -31,40 +31,111 @@ import { StandingsImageData, renderStandingsImage } from './standings-image';
         </mat-dialog-actions>
     `,
     styles: `
+        :host { display: flex; flex-direction: column; height: 100%; }
         h2, .feedback { text-align: center; }
-        mat-dialog-content { max-height: 70dvh; }
-        .preview-tools { display: flex; flex-wrap: wrap; justify-content: center; margin-bottom: .5rem; }
+        h2 { padding-block: .4rem; }
+        mat-dialog-content { display: flex; flex: 1; min-height: 0; max-height: none; flex-direction: column; padding: 0 .65rem; }
+        .preview-tools { display: flex; flex-wrap: wrap; justify-content: center; margin-bottom: .35rem; }
         .preview-tools [aria-pressed="true"] { background: var(--hub-section, #e6eef8); }
-        .preview { display: flex; overflow: auto; max-height: 56dvh; background: var(--hub-section, #eef3f9); border-radius: .4rem; }
-        .preview img { display: block; margin: auto; max-width: 100%; max-height: 56dvh; object-fit: contain; height: auto; }
-        .preview.actual-size img { flex: none; margin: 0; max-width: none; max-height: none; }
-        mat-dialog-actions { flex-wrap: wrap; gap: .35rem; }
+        .preview { display: flex; flex: 1; min-height: 0; overflow: hidden; background: var(--hub-section, #eef3f9); border-radius: .4rem; }
+        .preview p { margin: auto; }
+        .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+        .preview.readable-size { overflow: auto; }
+        .preview.readable-size img { flex: none; width: var(--readable-width); height: auto; margin: auto; }
+        .feedback { margin: .25rem; }
+        mat-dialog-actions { flex-wrap: wrap; gap: .35rem; padding: .4rem; }
     `
 })
-export class StandingsShareDialogComponent implements OnInit, OnDestroy {
-    readonly data = inject<StandingsImageData>(MAT_DIALOG_DATA);
-    readonly filename = (this.data.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'standings') + '.png';
+export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
+    private data = inject<StandingsImageData>(MAT_DIALOG_DATA);
+    private readonly preview = viewChild.required<ElementRef<HTMLElement>>('preview');
+    private readonly changeDetector = inject(ChangeDetectorRef);
+    private observer?: ResizeObserver;
+    private timer?: ReturnType<typeof setTimeout>;
+    private metrics?: ReturnType<typeof measureStandingsImage>;
+    private targetPanels = 0;
+    private renderVersion = 0;
+    private closed = false;
+    blob?: Blob;
     imageUrl = '';
     imageWidth = 0;
-    actualSize = false;
+    imageDescription = '';
+    readableSize = false;
     copying = false;
     message = '';
-    private blob?: Blob;
-    private closed = false;
-    private readonly changeDetector = inject(ChangeDetectorRef);
 
-    async ngOnInit(): Promise<void> {
+    get filename(): string {
+        return (this.data.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'standings') + '.png';
+    }
+
+    ngAfterViewInit(): void {
+        this.observer = new ResizeObserver(this.scheduleLayout);
+        this.observer.observe(this.preview().nativeElement);
+        window.addEventListener('resize', this.scheduleLayout);
+        window.visualViewport?.addEventListener('resize', this.scheduleLayout);
+        this.scheduleLayout();
+    }
+
+    setData(data: StandingsImageData): void {
+        if (JSON.stringify(data) === JSON.stringify(this.data)) return;
+        this.data = data;
+        this.metrics = undefined;
+        this.targetPanels = 0;
+        this.renderVersion++;
+        this.blob = undefined;
+        this.message = '';
+        this.scheduleLayout();
+        this.changeDetector.markForCheck();
+    }
+
+    setReadableSize(readable: boolean): void {
+        this.readableSize = readable;
+        this.scheduleLayout();
+    }
+
+    private readonly scheduleLayout = (): void => {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => void this.updateLayout(), 100);
+    };
+
+    private async updateLayout(): Promise<void> {
+        const frame = this.preview().nativeElement.getBoundingClientRect();
+        if (!frame.width || !frame.height) return;
+        let version = this.renderVersion;
         try {
-            const {blob, width} = await renderStandingsImage(this.data);
-            if (this.closed) return;
+            const data = this.data;
+            if (!data.rows.length) {
+                this.clearImage();
+                this.message = 'No standings are available for this selection.';
+                return;
+            }
+            this.metrics ??= measureStandingsImage(data);
+            const viewport = window.visualViewport;
+            const layout = fitStandingsImage(this.metrics, Math.min(frame.width, viewport?.width ?? innerWidth),
+                Math.min(frame.height, viewport?.height ?? innerHeight), this.readableSize);
+            if (layout.panelCount === this.targetPanels) return;
+            this.targetPanels = layout.panelCount;
+            version = ++this.renderVersion;
+            const blob = await renderStandingsImage(data, this.metrics, layout);
+            if (this.closed || version !== this.renderVersion) return;
+            this.clearImage();
+            this.imageWidth = layout.width;
+            this.imageDescription = data.title + ', ' + data.rows.length + ' ranked players';
             this.blob = blob;
-            this.imageWidth = width;
             this.imageUrl = URL.createObjectURL(blob);
         } catch {
-            this.message = 'The standings image could not be prepared in this browser.';
+            if (version === this.renderVersion) {
+                this.targetPanels = 0;
+                this.message = 'The standings image could not be prepared in this browser.';
+            }
         } finally {
-            if (!this.closed) this.changeDetector.markForCheck();
+            if (!this.closed && version === this.renderVersion) this.changeDetector.markForCheck();
         }
+    }
+
+    private clearImage(): void {
+        if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
+        this.imageUrl = '';
     }
 
     async copyImage(): Promise<void> {
@@ -84,6 +155,10 @@ export class StandingsShareDialogComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.closed = true;
-        if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
+        this.observer?.disconnect();
+        window.removeEventListener('resize', this.scheduleLayout);
+        window.visualViewport?.removeEventListener('resize', this.scheduleLayout);
+        clearTimeout(this.timer);
+        this.clearImage();
     }
 }

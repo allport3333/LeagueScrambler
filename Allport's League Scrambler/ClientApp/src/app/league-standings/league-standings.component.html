@@ -101,7 +101,7 @@
 
                 <!-- OVERALL TAB (always shown) -->
                 <mat-tab label="Overall">
-                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[0] ?? returnGenderIndex" (selectedIndexChange)="standingsGenderByDivision[0] = $event" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
+                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[0] ?? returnGenderIndex" (selectedIndexChange)="selectStandingsGender(0, $event)" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
 
                         <mat-tab label="Men's Standings">
                             <ng-container *ngTemplateOutlet="mobileStandings; context: { $implicit: maleStandings, group: 'overall-men' }"></ng-container>
@@ -250,7 +250,7 @@
 
                 <!-- DIVISION TABS (only assigned divisions show up here) -->
                 <mat-tab *ngFor="let div of divisions" [label]="div.leagueDivisionCode">
-                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[div.leagueDivisionId] ?? returnGenderIndex" (selectedIndexChange)="standingsGenderByDivision[div.leagueDivisionId] = $event" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
+                    <mat-tab-group [selectedIndex]="standingsGenderByDivision[div.leagueDivisionId] ?? returnGenderIndex" (selectedIndexChange)="selectStandingsGender(div.leagueDivisionId, $event)" class="compact-tabs" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="true">
 
                         <mat-tab label="Men's Standings"
                                  *ngIf="divisionMaleStandings[div.leagueDivisionId] && divisionMaleStandings[div.leagueDivisionId].length > 0">

@@ -13,18 +13,17 @@ export interface StandingsImageData {
     adjustment: string;
 }
 
-export async function renderStandingsImage(data: StandingsImageData): Promise<{blob: Blob; width: number}> {
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
+const fontSize = 14;
+const regular = fontSize + 'px Arial, sans-serif';
+const bold = 'bold ' + regular;
+const padding = 16;
+const gap = 14;
+const rowHeight = 25;
+const headerY = 89;
+
+export function measureStandingsImage(data: StandingsImageData) {
+    const context = document.createElement('canvas').getContext('2d');
     if (!context) throw new Error('Canvas is unavailable.');
-    const regular = '14px Arial, sans-serif';
-    const bold = 'bold 14px Arial, sans-serif';
-    const padding = 16;
-    const gap = 14;
-    const rowHeight = 25;
-    const headerY = 89;
-    const panelCount = data.rows.length > 1 ? 2 : 1;
-    const panelRows = Math.ceil(data.rows.length / panelCount);
     context.font = bold;
     const widths = data.columns.map((label, column) => {
         let width = context.measureText(label).width;
@@ -32,7 +31,6 @@ export async function renderStandingsImage(data: StandingsImageData): Promise<{b
         return Math.ceil(width) + (column === 1 ? 24 : 14);
     });
     const panelWidth = widths.reduce((sum, width) => sum + width, 0);
-    const gridWidth = panelWidth * panelCount + gap * (panelCount - 1);
     context.font = 'bold 28px Arial, sans-serif';
     const titleWidth = Math.ceil(context.measureText(data.title).width);
     context.font = regular;
@@ -45,9 +43,50 @@ export async function renderStandingsImage(data: StandingsImageData): Promise<{b
         hasAdjustment ? data.adjustment + ': adjusted substitute score' : '',
         hasDropped ? 'Bold red: dropped score' : ''
     ].filter(Boolean).join('  |  ');
-    const width = Math.max(gridWidth, titleWidth, subtitleWidth, Math.ceil(context.measureText(legend).width)) + padding * 2;
-    const gridBottom = headerY + (panelRows + 1) * rowHeight;
-    const height = gridBottom + padding + (legend ? 25 : 0);
+    const textWidth = Math.max(titleWidth, subtitleWidth, Math.ceil(context.measureText(legend).width));
+    return {widths, panelWidth, legend, textWidth, rows: data.rows.length};
+}
+
+type StandingsImageMetrics = ReturnType<typeof measureStandingsImage>;
+
+export function fitStandingsImage(metrics: StandingsImageMetrics, availableWidth: number, availableHeight: number, readableSize = false) {
+    const dimensions = (panelCount: number) => {
+        const panelRows = Math.ceil(metrics.rows / panelCount);
+        const gridWidth = metrics.panelWidth * panelCount + gap * (panelCount - 1);
+        const width = Math.max(gridWidth, metrics.textWidth) + padding * 2;
+        const gridBottom = headerY + (panelRows + 1) * rowHeight;
+        const height = gridBottom + padding + (metrics.legend ? 25 : 0);
+        return {panelCount, gridWidth, gridBottom, width, height,
+            scale: Math.min(availableWidth / width, availableHeight / height)};
+    };
+    const single = dimensions(1);
+    const comfortableScale = 11 / fontSize;
+    if (readableSize || single.scale >= comfortableScale) return single;
+
+    const candidates = [single];
+    let bestScale = single.scale;
+    for (let sections = 2; sections <= metrics.rows; sections++) {
+        const candidate = dimensions(sections);
+        // The width only grows as sections are added.
+        if (availableWidth / candidate.width < bestScale) break;
+        candidates.push(candidate);
+        bestScale = Math.max(bestScale, candidate.scale);
+    }
+
+    // Keep the standings continuous when splitting gives only a small improvement.
+    const meaningfulScale = Math.min(comfortableScale, bestScale / 1.15);
+    return candidates.find(candidate => candidate.scale >= meaningfulScale) ?? single;
+}
+
+type StandingsImageLayout = ReturnType<typeof fitStandingsImage>;
+
+export async function renderStandingsImage(data: StandingsImageData, metrics: StandingsImageMetrics,
+    layout: StandingsImageLayout): Promise<Blob> {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas is unavailable.');
+    const {width, height, gridWidth, gridBottom, panelCount} = layout;
+    const {widths, panelWidth, legend} = metrics;
     const scale = Math.max(1, 3000 / width);
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
@@ -81,11 +120,14 @@ export async function renderStandingsImage(data: StandingsImageData): Promise<{b
             x += cellWidth;
         });
     };
+    let firstRow = 0;
     for (let panel = 0; panel < panelCount; panel++) {
         const x = (width - gridWidth) / 2 + panel * (panelWidth + gap);
         drawRow(data.columns.map(text => ({text})), x, headerY, -1);
-        data.rows.slice(panel * panelRows, (panel + 1) * panelRows).forEach((cells, index) =>
+        const rowsInPanel = Math.floor(data.rows.length / panelCount) + (panel < data.rows.length % panelCount ? 1 : 0);
+        data.rows.slice(firstRow, firstRow + rowsInPanel).forEach((cells, index) =>
             drawRow(cells, x, headerY + (index + 1) * rowHeight, index));
+        firstRow += rowsInPanel;
     }
     if (legend) {
         context.font = regular;
@@ -98,7 +140,6 @@ export async function renderStandingsImage(data: StandingsImageData): Promise<{b
         if (result) resolve(result);
         else reject(new Error('PNG encoding failed.'));
     }, 'image/png'));
-    const imageWidth = canvas.width;
     canvas.width = canvas.height = 0;
-    return {blob, width: imageWidth};
+    return blob;
 }

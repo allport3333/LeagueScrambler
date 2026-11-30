@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
-import { MatDialog } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
@@ -101,6 +101,7 @@ export class LeagueStandingsComponent implements OnInit {
     returnGenderIndex = 0;
     readonly standingsGenderByDivision: Record<number, number> = {};
     private readonly shareDialog = inject(MatDialog);
+    private shareDialogRef?: MatDialogRef<StandingsShareDialogComponent>;
     private returnModeApplied = false;
     private returnTabsApplied = false;
     private navigationLeagueResolved = false;
@@ -124,19 +125,36 @@ export class LeagueStandingsComponent implements OnInit {
     }
 
     shareStandings(): void {
-        const players = this.sharePlayers;
-        if (this.playerLoading || this.standingsError || !players.length) return;
+        if (this.playerLoading || this.standingsError || !this.sharePlayers.length || this.shareDialogRef) return;
+        const ref = this.shareDialog.open(StandingsShareDialogComponent, {
+            data: this.getStandingsImageData(), width: '98dvw', maxWidth: '98dvw', height: '94dvh',
+            maxHeight: '94dvh', ariaLabel: 'Share Standings'
+        });
+        this.shareDialogRef = ref;
+        ref.afterClosed().subscribe(() => { this.shareDialogRef = undefined; });
+    }
+
+    selectStandingsGender(divisionId: number, index: number): void {
+        this.standingsGenderByDivision[divisionId] = index;
+        if (this.selectedDivisionId === divisionId) this.updateSharedStandings();
+    }
+
+    private updateSharedStandings(): void {
+        this.shareDialogRef?.componentInstance?.setData(this.getStandingsImageData());
+    }
+
+    private getStandingsImageData(): StandingsImageData {
         const period = this.standingsType === 'round' ? 'Round' : 'Matchup';
         const includeWins = this.standingsType === 'round' || !!this.lastResult?.matchupWins;
         const division = this.divisions.find(item => item.leagueDivisionId === this.selectedDivisionId);
         const adjustment = this.subAdjustmentLabel();
-        const data: StandingsImageData = {
+        return {
             title: [this.leagueName, this.shareWomen ? 'Queen Standings' : 'King Standings'].filter(Boolean).join(' '),
             subtitle: [division?.leagueDivisionCode || 'Overall', 'By ' + period].join(' · '),
             columns: ['Rank', 'Name', 'K/Q Score', ...this.standingsRounds.map(round => period + ' ' + round),
                 'Total Points', ...(includeWins ? ['Total Wins'] : [])],
             adjustment,
-            rows: players.map((player, index) => {
+            rows: this.sharePlayers.map((player, index) => {
                 const totals = player as PlayerScoreGroup & {totalScoreBeforeReduction?: number; totalWins?: number};
                 return [
                     {text: String(index + 1)}, {text: player.playerName}, {text: String(player.totalScore ?? '')},
@@ -151,9 +169,6 @@ export class LeagueStandingsComponent implements OnInit {
                 ];
             })
         };
-        this.shareDialog.open(StandingsShareDialogComponent, {
-            data, width: '96vw', maxWidth: '1500px', maxHeight: '95dvh', ariaLabel: 'Share Standings'
-        });
     }
     profileQuery(player: PlayerScoreGroup): any {
         return {leagueId:this.selectedLeagueId,tab:'kq',fromStandings:'1',standingsMode:this.standingsType,
@@ -632,12 +647,11 @@ export class LeagueStandingsComponent implements OnInit {
         if (this.selectedDivisionId === 0) {
             this.sortOverallMale(column);
             this.sortOverallFemale(column);
-            return;
+        } else {
+            this.sortSelectedDivisionMale(column);
+            this.sortSelectedDivisionFemale(column);
         }
-
-        // Division
-        this.sortSelectedDivisionMale(column);
-        this.sortSelectedDivisionFemale(column);
+        this.updateSharedStandings();
     }
 
     private sortOverallMale(column: string) {

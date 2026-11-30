@@ -9,14 +9,14 @@ const assets = path.resolve(__dirname, "../../../Allport's League Scrambler/Clie
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'standings-share-'));
 const league = {id: 101, leagueName: 'Wall Warriors'};
 const score = (roundId, value, substitute = false) => ({roundId, score: value, isSubScore: substitute, hasSavedScore: true});
-const player = (index, isMale) => ({
+const player = (index, isMale, periods = 10) => ({
     playerId: (isMale ? 100 : 200) + index,
     playerName: index === 0 ? (isMale ? 'Alexander Montgomery Longname' : 'Elizabeth Alexandra Longname') :
         (isMale ? 'King Player ' : 'Queen Player ') + index,
     isMale,
     leagueDivisionId: index % 2 === 0 ? 11 : 12,
     leagueDivisionCode: index % 2 === 0 ? 'Gold' : 'Silver',
-    scores: Array.from({length: isMale && index === 0 ? 9 : 10}, (_, i) =>
+    scores: Array.from({length: isMale && index === 0 ? periods - 1 : periods}, (_, i) =>
         score(i + 1, i === 0 ? 0 : i === 1 ? 19.5 : 50 - index + i, i === 1))
 });
 const fixture = {maxRounds: 10, playerScores: [
@@ -25,9 +25,12 @@ const fixture = {maxRounds: 10, playerScores: [
 ]};
 
 (async () => {
+    let response = fixture;
+    let leagueLabel = league.leagueName;
+    let standingsMode = 'round';
     const browser = await chromium.launch({channel: 'chrome'});
     try {
-        const context = await browser.newContext({viewport: {width: 1440, height: 900}, serviceWorkers: 'block'});
+        const context = await browser.newContext({viewport: {width: 2200, height: 780}, serviceWorkers: 'block'});
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin});
         await context.route('**/*', route => {
             const url = new URL(route.request().url());
@@ -43,11 +46,11 @@ const fixture = {maxRounds: 10, playerScores: [
             else if (api.endsWith('/getusersrole')) json = {role: 'Player'};
             else if (api.endsWith('/getusersplayer')) json = {playerId: 100};
             else if (api.endsWith('/isadminpasswordauthorized')) json = false;
-            else if (api.includes('/getuserleagues') || api.endsWith('/getleagues')) json = [league];
+            else if (api.includes('/getuserleagues') || api.endsWith('/getleagues')) json = [{...league, leagueName: leagueLabel}];
             else if (api.endsWith('/getsettingvalue')) json = {settingValue: {
-                numberOfSubsAllowed: '0', dropLowest: '1', subScorePercent: '50', standingsType: 'round'
+                numberOfSubsAllowed: '0', dropLowest: '1', subScorePercent: '50', standingsType: standingsMode
             }[url.searchParams.get('settingName')]};
-            else if (api.includes('/getbyleague')) json = fixture;
+            else if (api.includes('/getbyleague')) json = response;
             return route.fulfill({json});
         });
         const page = await context.newPage();
@@ -89,15 +92,19 @@ const fixture = {maxRounds: 10, playerScores: [
         assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
         assert.ok(bytes.readUInt32BE(16) >= 3000);
         assert.ok(bytes.readUInt32BE(20) >= 650);
+        const landscapeUrl = await image.getAttribute('src');
+        await page.evaluate(() => { window.standingsInk.length = 0; });
+        await page.setViewportSize({width: 390, height: 844});
+        await expect(image).not.toHaveAttribute('src', landscapeUrl, {timeout: 15000});
+        assert.equal(await page.evaluate(() => window.standingsInk.filter(cell => cell.text === 'Rank').length), 1);
+        await page.screenshot({path: path.join(output, 'mobile-preview.png')});
+        await dialog.getByRole('button', {name: 'Readable Size'}).click();
+        const region = dialog.getByRole('region', {name: 'Standings image preview'});
+        await expect.poll(() => region.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
         await dialog.getByRole('button', {name: 'Copy Image'}).click();
         await expect(dialog.getByRole('status')).toHaveText('Standings image copied.');
         assert.equal(await page.evaluate(async () => (await navigator.clipboard.read())[0].types.includes('image/png')), true);
 
-        await page.setViewportSize({width: 390, height: 844});
-        await page.screenshot({path: path.join(output, 'mobile-preview.png')});
-        await dialog.getByRole('button', {name: 'Actual Size'}).click();
-        const region = dialog.getByRole('region', {name: 'Standings image preview'});
-        assert.equal(await region.evaluate(element => element.scrollWidth > element.clientWidth), true);
         await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'write', {value: async () => { throw new Error(); }}));
         await dialog.getByRole('button', {name: 'Copy Image'}).click();
         await expect(dialog.getByRole('status')).toHaveText('Could not copy the image. You can still download it.');
@@ -118,6 +125,73 @@ const fixture = {maxRounds: 10, playerScores: [
         await open.click();
         await expect(dialog.getByRole('img', {name: 'Wall Warriors Queen Standings, 23 ranked players'})).toBeVisible();
         assert.ok(await page.evaluate(() => window.standingsInk.some(cell => cell.text === 'Matchup 10')));
+        await dialog.getByRole('button', {name: 'Close'}).click();
+
+        for (const scenario of [
+            {players: 20, periods: 25, width: 1280, height: 720, sections: 1},
+            {players: 60, periods: 5, width: 2560, height: 900, sections: 3},
+            {players: 60, periods: 25, width: 3840, height: 2160, sections: 1}
+        ]) {
+            const {players, periods, width, height, sections} = scenario;
+            response = {maxRounds: periods, playerScores: Array.from({length: players}, (_, i) => player(i, true, periods))};
+            await page.setViewportSize({width, height});
+            await page.goto(origin + '/standings?leagueId=101');
+            await open.click();
+            const preview = dialog.getByRole('img', {name: 'Wall Warriors King Standings, ' + players + ' ranked players'});
+            await expect(preview).toBeVisible();
+            await expect.poll(() => page.evaluate(() => window.standingsInk.filter(cell => cell.text === 'Rank').length)).toBe(sections);
+            const cells = await page.evaluate(() => window.standingsInk);
+            assert.equal(cells.filter(cell => cell.text === 'Round ' + periods).length, sections);
+            assert.ok(response.playerScores.every(row => cells.some(cell => cell.text === row.playerName)));
+            await page.screenshot({path: path.join(output, players + '-players-' + periods + '-periods.png')});
+            if (players === 60 && periods === 5) {
+                const broad = await preview.getAttribute('src');
+                await page.evaluate(() => { window.standingsInk.length = 0; });
+                await page.setViewportSize({width: 600, height: 1000});
+                await expect(preview).not.toHaveAttribute('src', broad);
+                assert.equal(await page.evaluate(() => window.standingsInk.filter(cell => cell.text === 'Rank').length), 1);
+                const cdp = await context.newCDPSession(page);
+                await cdp.send('Emulation.setPageScaleFactor', {pageScaleFactor: 1.4});
+                await expect.poll(() => page.evaluate(() => window.visualViewport.scale)).toBeCloseTo(1.4);
+                await expect(preview).toBeVisible();
+                await cdp.send('Emulation.setPageScaleFactor', {pageScaleFactor: 1});
+                await cdp.detach();
+                const beforeRefresh = await preview.getAttribute('src');
+                response = {maxRounds: 25, playerScores: Array.from({length: players}, (_, i) => player(i, true, 25))};
+                await page.evaluate(() => { window.standingsInk.length = 0; document.dispatchEvent(new Event('visibilitychange')); });
+                await expect(preview).not.toHaveAttribute('src', beforeRefresh);
+                assert.ok(await page.evaluate(() => window.standingsInk.some(cell => cell.text === 'Round 25')));
+            }
+            await dialog.getByRole('button', {name: 'Close'}).click();
+        }
+        leagueLabel = 'WW Winter 2026';
+        standingsMode = 'matchup';
+        response = {maxRounds: 12, playerScores: Array.from({length: 46}, (_, i) => player(i, true, 12))};
+        await page.setViewportSize({width: 1920, height: 1440});
+        await page.goto(origin + '/standings?leagueId=101');
+        await open.click();
+        const winterImage = dialog.getByRole('img', {name: 'WW Winter 2026 King Standings, 46 ranked players'});
+        await expect(winterImage).toBeVisible();
+        const winterInk = await page.evaluate(() => window.standingsInk);
+        assert.equal(winterInk.filter(cell => cell.text === 'Matchup 12').length, 1);
+        assert.deepEqual(winterInk.filter(cell => cell.x === winterInk.find(cell => cell.text === 'Rank').x &&
+            /^[0-9]+$/.test(cell.text)).map(cell => Number(cell.text)), Array.from({length: 46}, (_, i) => i + 1));
+        const winterDownload = page.waitForEvent('download');
+        await dialog.getByRole('link', {name: 'Download Image'}).click();
+        const winterPng = path.join(output, 'ww-winter-2026-king-standings.png');
+        await (await winterDownload).saveAs(winterPng);
+        const winterBytes = fs.readFileSync(winterPng);
+        assert.ok(winterBytes.readUInt32BE(16) >= 3000);
+        assert.ok(winterBytes.readUInt32BE(20) >= 2000);
+        for (const width of [390, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: width < 768 ? 844 : 1100});
+            await expect(winterImage).toBeVisible();
+            await page.screenshot({path: path.join(output, 'winter-fit-' + width + '.png')});
+            await dialog.getByRole('button', {name: 'Readable Size'}).click();
+            await expect.poll(() => region.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+            await page.screenshot({path: path.join(output, 'winter-readable-' + width + '.png')});
+            await dialog.getByRole('button', {name: 'Fit Entire Standings'}).click();
+        }
         console.log('Standings image verification passed. PNG and Chrome screenshots:', output);
     } finally {
         await browser.close();
