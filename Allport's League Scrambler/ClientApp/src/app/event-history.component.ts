@@ -1,5 +1,6 @@
+import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -9,12 +10,44 @@ import { Leagues } from './data-models/leagues.model';
 import { eventDestination, isHistoricalEvent } from './event-selection';
 import { LeagueService } from './services/league.service';
 
+interface ImportedSeason {
+    slug: string; name: string; year: number; firstDate?: string; lastDate?: string; hasPlayers: boolean; hasTeams: boolean;
+}
+
 @Component({
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [FormsModule, DatePipe, RouterLink],
     template: `
       <section class="history">
         <h1>Past {{ tournaments ? 'Tournaments' : 'Leagues' }}</h1>
+        @if (!tournaments) {
+          <div class="filters league-filters"><label>Search past leagues <input type="search" [(ngModel)]="query"></label></div>
+          <section aria-labelledby="imported-seasons">
+            <h2 id="imported-seasons">Imported Seasons</h2>
+            @if (archivesError()) {
+              <p role="alert">Could not load imported seasons.</p>
+            } @else if (archives() === null) {
+              <p role="status">Loading imported seasons…</p>
+            } @else {
+              <ul class="archive-cards">
+                @for (season of filteredArchives; track season.slug) {
+                  <li>
+                    <div><strong>{{ season.name }}</strong>
+                      <p>Historical archive · {{ seasonType(season) }}</p>
+                      @if (season.firstDate) {
+                        <p>{{ season.firstDate + 'T12:00:00Z' | date:'mediumDate':'UTC' }}
+                          @if (season.lastDate && season.lastDate !== season.firstDate) { – {{ season.lastDate + 'T12:00:00Z' | date:'mediumDate':'UTC' }} }
+                        </p>
+                      }
+                    </div>
+                    <a [routerLink]="['/historical-seasons', season.slug]" [attr.aria-label]="'Open ' + season.name">View season</a>
+                  </li>
+                } @empty { <li>No matching imported seasons.</li> }
+              </ul>
+            }
+          </section>
+          <h2>Completed and Inactive Leagues</h2>
+        }
         @if (authenticated === false) {
           <p class="text-center"><a routerLink="/login">Sign in</a> to see events you can access.</p>
         } @else if (error) {
@@ -23,10 +56,8 @@ import { LeagueService } from './services/league.service';
           <p role="status">Loading events&hellip;</p>
         } @else {
           <div class="filters">
-            <label>Search {{ tournaments ? 'tournaments' : 'leagues' }}
-              <input type="search" [(ngModel)]="query">
-            </label>
             @if (tournaments) {
+              <label>Search tournaments <input type="search" [(ngModel)]="query"></label>
               <label>Sort by <select [(ngModel)]="sort"><option value="newest">Newest date</option>
                 <option value="oldest">Oldest date</option><option value="name">Name</option></select></label>
             }
@@ -35,7 +66,7 @@ import { LeagueService } from './services/league.service';
             @for (event of events; track event.id) {
               <li>
                 <div><strong>{{ event.leagueName }}</strong><br>
-                  <small>{{ event.isActive === false ? 'Inactive' : 'Active' }}
+                  <small>{{ event.isActive === false ? 'Inactive' : (tournaments ? 'Active' : 'Completed') }}
                     @if (tournaments) { &middot; {{ event.eventDate ? (event.eventDate | date:'mediumDate') : 'Undated' }} }
                     @else if (event.season) { &middot; {{ event.season }} }
                   </small>
@@ -49,7 +80,13 @@ import { LeagueService } from './services/league.service';
     `,
     styles: `
       .history { width: min(100% - 1rem, 52rem); margin: 1.5rem auto; }
-      h1 { text-align: center; }
+      h1, h2 { text-align: center; }
+      h2 { font-size: 1.15rem; margin-block: 1.1rem .65rem; }
+      .archive-cards { display: grid; gap: .6rem; }
+      .archive-cards li { border: 1px solid var(--hub-border, #718197); border-radius: .4rem; }
+      .archive-cards p { margin: .15rem 0 0; }
+      .archive-cards a { flex: none; }
+      .league-filters { justify-content: center; }
       .filters { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
       label { display: grid; min-width: 0; }
       input, select { padding: .4rem; color: var(--hub-text, #263849); background: var(--hub-surface, #fff);
@@ -66,6 +103,8 @@ export class EventHistoryComponent {
     private readonly router = inject(Router);
     private readonly destroy = inject(DestroyRef);
     readonly tournaments = inject(ActivatedRoute).snapshot.data['tournaments'] === true;
+    readonly archives = signal<ImportedSeason[] | null>(null);
+    readonly archivesError = signal(false);
     private available: Leagues[] = [];
     private now = new Date();
     query = '';
@@ -75,6 +114,11 @@ export class EventHistoryComponent {
     authenticated: boolean | null = null;
 
     constructor() {
+        const http = inject(HttpClient);
+        if (!this.tournaments) http.get<ImportedSeason[]>('/api/historical-seasons').pipe(takeUntilDestroyed(this.destroy)).subscribe({
+            next: seasons => this.archives.set(Array.isArray(seasons) ? seasons : []),
+            error: () => this.archivesError.set(true)
+        });
         inject(AuthService).authenticationState$.pipe(switchMap(authenticated => {
             this.authenticated = authenticated;
             this.error = false;
@@ -96,6 +140,16 @@ export class EventHistoryComponent {
             next: () => { this.loading = false; },
             error: () => { this.loading = false; this.error = true; }
         });
+    }
+
+    get filteredArchives(): ImportedSeason[] {
+        const query = this.query.trim().toLocaleLowerCase();
+        return (this.archives() ?? []).filter(season => season.name.toLocaleLowerCase().includes(query));
+    }
+
+    seasonType(season: ImportedSeason): string {
+        if (season.hasPlayers && season.hasTeams) return 'King & Queen and team standings';
+        return season.hasPlayers ? 'King & Queen standings' : season.hasTeams ? 'Team standings' : 'Season records';
     }
 
     get events(): Leagues[] {

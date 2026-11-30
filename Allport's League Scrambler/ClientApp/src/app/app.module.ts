@@ -228,6 +228,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'historical-seasons/:slug', component: HistoricalSeasonsComponent },
             { path: 'historical-seasons', component: HistoricalSeasonsComponent },
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },
+            { path: 'past-leagues/player/:playerId', loadComponent: () => import('./historical-player.component').then(m => m.HistoricalPlayerComponent) },
             { path: 'past-leagues', loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
             { path: 'past-tournaments', data: { tournaments: true }, loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },
             { path: 'league-dashboard', component: LeagueDashboardComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },

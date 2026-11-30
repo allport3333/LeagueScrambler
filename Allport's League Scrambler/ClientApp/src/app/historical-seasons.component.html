@@ -1,5 +1,6 @@
 <main class="history">
   <header>
+    <a mat-button routerLink="/past-leagues">Back to Past Leagues</a>
     <h1>Historical Seasons</h1>
     @if (seasons().length) {
       <label>Season
@@ -36,7 +37,7 @@
             <tbody>
               @for (player of players; track player.rank) {
                 <tr><td>{{ player.rank }}</td><th scope="row">
-                  @if (player.playerId) { <a [routerLink]="['/player-stats-tabs', player.playerId]">{{ player.name }}</a> }
+                  @if (player.playerId) { <a [routerLink]="['/past-leagues/player', player.playerId]" [queryParams]="{season: current.slug}">{{ player.name }}</a> }
                   @else { {{ player.name }} }
                 </th><td class="archive-primary">{{ player.score }}</td>
                 @for (score of player.weeks; track $index) { <td>{{ score }}</td> }

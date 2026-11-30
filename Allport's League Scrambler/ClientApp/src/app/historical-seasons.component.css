@@ -17,6 +17,7 @@ summary { cursor: pointer; }
 .archive-division h4 { color: #192e48; }
 .archive-fixture ol { margin: 0; padding: .4rem 1.8rem .7rem; text-align: start; }
 .archive-events { display: inline-block; text-align: start; }
+.historical-player-season { max-width: 54rem; margin: 0 auto .75rem; }
 @media (max-width: 700px) {
     .archive-card { padding: .65rem; }
     .archive-grid { grid-template-columns: 1fr; }

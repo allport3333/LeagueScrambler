@@ -1,8 +1,8 @@
 # Historical season archive
 
-Open **Historical Seasons** from King & Queen or League Dashboard standings, or visit
+Open **Past Leagues** from King & Queen or League Dashboard standings, select the imported season, or visit
 `/historical-seasons/wall-warriors-fall-2026`. The archive is read-only in the app.
-Player profiles show entries only for verified links. The standings exports use the shared PNG renderer.
+Verified player links open historical weekly results in Past Leagues. Current player statistics keep their existing league context. The standings exports use the shared PNG renderer.
 
 ## Development import
 
@@ -35,6 +35,19 @@ The other original King ranks are reconstructed from the three supplied rank
 changes and the original relative ordering. The team report lists 215 wins and
 205 losses in aggregate. The archive preserves the official standings as supplied
 without reconciling them to unsupplied game results.
+
+## Reviewed Fall 2026 identity links
+The development-only resolution command previews reviewed aliases and existing profile IDs.
+Apply verifies a new backup, adds the audit table with migration 016, and
+records each link or minimal profile creation in the same transaction.
+
+```powershell
+node tools/historical-seasons/resolve-fall-2026.cjs
+node tools/historical-seasons/resolve-fall-2026.cjs --apply
+```
+
+A repeat run reports that the profiles are already linked. Neither current
+profile names nor archived display names are changed.
 
 After starting an app build that includes the archive routes, run:
 

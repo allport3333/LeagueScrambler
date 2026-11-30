@@ -16,8 +16,21 @@ namespace Allport_s_League_Scrambler.Controllers
     {
         [HttpGet]
         public IActionResult Index() => Ok(Read(
-            "SELECT Slug, Name, SeasonYear FROM dbo.HistoricalSeason ORDER BY SeasonYear DESC, Name",
-            row => new { slug = row.GetString(0), name = row.GetString(1), year = row.GetInt32(2) }));
+            @"SELECT s.Slug, s.Name, s.SeasonYear, dates.FirstDate, dates.LastDate,
+                CASE WHEN JSON_QUERY(s.Payload,'$.players[0]') IS NOT NULL THEN 1 ELSE 0 END,
+                CASE WHEN JSON_QUERY(s.Payload,'$.teams[0]') IS NOT NULL THEN 1 ELSE 0 END
+              FROM dbo.HistoricalSeason s
+              OUTER APPLY (
+                SELECT MIN(d.Day) FirstDate, MAX(d.Day) LastDate
+                FROM (
+                    SELECT JSON_VALUE(value,'$.date') Day FROM OPENJSON(s.Payload,'$.fixtures')
+                    UNION ALL
+                    SELECT JSON_VALUE(value,'$.date') Day FROM OPENJSON(s.Payload,'$.events')
+                ) d
+              ) dates ORDER BY s.SeasonYear DESC, s.Name",
+            row => new { slug = row.GetString(0), name = row.GetString(1), year = row.GetInt32(2),
+                firstDate = row.IsDBNull(3) ? null : row.GetString(3), lastDate = row.IsDBNull(4) ? null : row.GetString(4),
+                hasPlayers = row.GetInt32(5) != 0, hasTeams = row.GetInt32(6) != 0 }));
 
         [HttpGet("{slug}")]
         public IActionResult Season(string slug)
@@ -38,6 +51,14 @@ namespace Allport_s_League_Scrambler.Controllers
             WHERE p.PlayerId = @value ORDER BY s.SeasonYear DESC, s.Name",
             row => new { slug = row.GetString(0), name = row.GetString(1), division = row.GetString(2),
                 rank = row.GetInt32(3), score = row.GetDecimal(4), total = row.GetDecimal(5) }, playerId));
+
+        [HttpGet("players/{playerId:int}/results")]
+        public IActionResult PlayerResults(int playerId) => Ok(Read(@"
+            SELECT s.Slug, s.Name, p.value FROM dbo.HistoricalSeason s
+            CROSS APPLY OPENJSON(s.Payload,'$.players') p
+            WHERE TRY_CONVERT(int,JSON_VALUE(p.value,'$.playerId')) = @value
+            ORDER BY s.SeasonYear DESC, s.Name",
+            row => new { slug = row.GetString(0), seasonName = row.GetString(1), result = JObject.Parse(row.GetString(2)) }, playerId));
 
         private static List<T> Read<T>(string query, Func<DbDataReader, T> project, object value = null)
         {

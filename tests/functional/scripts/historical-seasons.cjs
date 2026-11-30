@@ -23,6 +23,16 @@ const archivePath = '/historical-seasons/' + expected.slug;
         assert.deepEqual(season.teams, expected.teams);
         assert.deepEqual(season.fixtures, expected.fixtures);
         assert.deepEqual(season.events, expected.events);
+        const reviewedLinks = {
+            'Michael Thornton': 5245, 'Tom Oery': 6268, 'Jonathan Zink': 4182, 'Michael Smith': 4054,
+            'Stefanie Schultz': 6305, 'Crissey Walton': 1021, 'Erika Neuser': 11, 'Severine Bottner': 1028, 'Steve West': 4169
+        };
+        for (const [name, id] of Object.entries(reviewedLinks)) {
+            assert.equal(season.players.find(row => row.name === name).playerId, id, name);
+        }
+        assert.equal(new Set(season.players.map(row => row.playerId)).size, 56);
+        assert.ok(season.players.every(row => row.identity === 'linked' && row.playerId > 0));
+        const noah = season.players.find(row => row.name === 'Noah Michon');
         const linked = season.players.find(row => row.playerId);
         assert.ok(linked);
         const profileArchive = await context.request.get(origin + '/api/historical-seasons/players/' + linked.playerId);
@@ -39,7 +49,16 @@ const archivePath = '/historical-seasons/' + expected.slug;
                 return draw.call(this, text, ...args);
             };
         });
-        await page.goto(origin + '/historical-seasons');
+        await page.goto(origin + '/past-leagues');
+        await expect(page.getByRole('heading', {name: 'Imported Seasons'})).toBeVisible();
+        await expect(page.getByText('Historical archive · King & Queen and team standings')).toBeVisible();
+        const search = page.getByRole('searchbox', {name: 'Search past leagues'});
+        await search.fill('no matching season');
+        await expect(page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'})).toHaveCount(0);
+        await search.fill('Wall Warriors');
+        await page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'}).click();
+        await expect(page).toHaveURL(origin + archivePath);
+        await page.screenshot({path: path.join(output, 'archive-entry-1440.png')});
         await expect(page.getByRole('combobox', {name: 'Season'})).toHaveValue(expected.slug);
         const nav = page.getByRole('navigation', {name: 'Historical season views'});
         const playerGrid = page.getByRole('region', {name: 'Historical player standings'});
@@ -86,7 +105,21 @@ const archivePath = '/historical-seasons/' + expected.slug;
         await expect(page.locator('tr.corrected')).toHaveCount(3);
         await expect(page.locator('tr.corrected').filter({hasText: 'Tom Oery'})).toContainText('662');
         await playerGrid.getByRole('link', {name: linked.name, exact: true}).click();
-        await expect(page.getByRole('heading', {name: 'Historical Results'})).toBeVisible();
+        await expect(page.getByRole('heading', {name: linked.name, exact: true})).toBeVisible();
+        await expect(page.getByRole('region', {name: 'Historical weekly scores'}).locator('tbody td')).toHaveText(linked.weeks.map(String));
+        await page.screenshot({path: path.join(output, 'historical-player-390.png')});
+        await page.getByRole('link', {name: 'View Player Profile'}).click();
+        await expect(page).toHaveURL(new RegExp('/player-stats-tabs/' + linked.playerId));
+        await expect(page.getByRole('heading', {name: linked.name, exact: true})).toBeVisible();
+        await expect(page.getByRole('heading', {name: 'Historical Results'})).toHaveCount(0);
+        await page.goto(origin + '/past-leagues/player/' + noah.playerId + '?season=' + expected.slug);
+        await expect(page.getByRole('heading', {name: 'Noah Michon', exact: true})).toBeVisible();
+        await expect(page.getByRole('region', {name: 'Historical weekly scores'}).locator('tbody td')).toHaveText(noah.weeks.map(String));
+        await page.getByRole('link', {name: 'Back to Past Leagues'}).click();
+        await expect(page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'})).toBeVisible();
+        await page.screenshot({path: path.join(output, 'past-leagues-390.png')});
+        await page.setViewportSize({width: 1440, height: 900});
+        await page.screenshot({path: path.join(output, 'past-leagues-1440.png')});
         console.log('Historical Chrome verification and PNGs:', output);
     } finally {
         await browser.close();
