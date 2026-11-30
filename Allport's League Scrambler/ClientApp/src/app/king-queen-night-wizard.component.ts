@@ -247,6 +247,14 @@ export class KingQueenNightWizardComponent implements OnInit {
             this.error = 'Enter the number of available courts before continuing.';
             return;
         }
+        if ((this.step === 5 || this.step === 6) && this.scrambler?.nightRosterNeedsReview) {
+            this.error = 'Review the current attendance in Step 5 before continuing.';
+            return;
+        }
+        if (this.step !== 5 && this.scrambler?.nightAttendanceEdit) {
+            this.error = 'Save or review the pending attendance changes in Step 5.';
+            return;
+        }
         if (this.step === 5 && !this.scrambler?.canPrepareNightDraw()) {
             this.error = this.scrambler?.nightCapacityError || 'Select enough eligible players for at least two teams.';
             return;
@@ -268,15 +276,22 @@ export class KingQueenNightWizardComponent implements OnInit {
                 }
             }
             const next = another ? 2 : Math.min(this.step + 1, 9);
-            const saved = await this.persistNightConfiguration(next, complete);
+            const saved = await this.persistNightConfiguration(next, complete, another);
             if (another) this.scrambler?.startAnotherNightDraw();
             this.step = saved.step;
             if (this.step === 2 && !another) void this.scrambler?.reviewNightAttendance(this.date);
         });
         if (destination && destination !== "summary" && this.saved?.completedUtc) await this.finishAt(destination);
     }
+    async saveNightAttendance(): Promise<void> {
+        if (this.busy || this.step !== 5 || !this.scrambler?.nightAttendanceEdit || this.scrambler.nightRosterNeedsReview) return;
+        await this.run(async () => {
+            await this.persistNightConfiguration(this.saved?.step ?? this.step, false);
+        });
+    }
+
     readonly persistTopPlayers = async (): Promise<boolean> => {
-        if (this.busy || this.step !== 4 || this.saved?.completedUtc) return false;
+        if (this.busy || this.step !== 4 || this.saved?.completedUtc || this.scrambler?.nightAttendanceEdit) return false;
         let saved = false;
         await this.run(async () => {
             await this.persistNightConfiguration(this.saved?.step ?? this.step, false);
@@ -285,13 +300,23 @@ export class KingQueenNightWizardComponent implements OnInit {
         return saved;
     };
 
-    private async persistNightConfiguration(step: number, complete: boolean): Promise<KingQueenNight> {
+    private async persistNightConfiguration(step: number, complete: boolean, another = false): Promise<KingQueenNight> {
         const settings = this.scrambler?.nightInputsReady ? this.scrambler.captureNightSettings() : this.initialSettings;
+        const attendance = this.step === 5 ? this.scrambler?.nightAttendanceEdit : undefined;
         const configuration = settings ? {...settings, attendanceReviewed: this.attendanceReviewed} : undefined;
+        if (configuration && attendance) {
+            const signedOut = new Set(attendance.signOut);
+            configuration.reviewedAttendance = [...attendance.expected.filter(id => !signedOut.has(id)), ...attendance.signIn].sort((a,b) => a-b);
+        }
+        if (configuration && another) {
+            configuration.participantsEstablished = false;
+            configuration.reviewedAttendance = undefined;
+        }
         const saved = await firstValueFrom(this.http.put<KingQueenNight>(this.api + '/' + this.date,
-            { version: this.saved?.version ?? null, step, configuration: configuration ? JSON.stringify(configuration) : null, complete }));
+            { version: this.saved?.version ?? null, step, configuration: configuration ? JSON.stringify(configuration) : null, complete, attendance }));
         this.initialSettings = configuration;
         this.nights = [saved, ...this.nights.filter(row => row.date.slice(0,10) !== this.date)];
+        if (attendance) await this.scrambler?.confirmNightRosterSaved(configuration.reviewedAttendance);
         return saved;
     }
 

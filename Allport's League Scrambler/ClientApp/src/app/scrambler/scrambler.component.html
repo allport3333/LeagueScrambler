@@ -351,6 +351,7 @@ Apply Top Players (Male Standings)
   <section class="night-preparation">
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
     @else {
+      @if (nightRosterNeedsReview) { <p role="status">Review the saved selections against current attendance in Step 5.</p> }
       <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
       @let plan = nightConfigurationEstimate;
       <dl class="night-config-stats" aria-label="Current team configuration">
@@ -453,6 +454,30 @@ Apply Top Players (Male Standings)
     }
   </section>
 }
+@if (nightStep === 5) {
+  <section class="night-preparation night-attendance-review">
+    <p class="night-facts night-selection-summary">
+      <span>Registered <b>{{ queriedPlayers.length }}</b></span>
+      <span>Signed In <b>{{ nightAttendanceLoaded ? nightAttendance.length : '–' }}</b></span>
+      <span>{{ nightRosterNeedsReview ? "Saved Draft Selections" : nightAttendanceEdit ? "Pending Draw Selection" : "Selected for Draw" }} <b>{{ nightParticipantCount }}</b></span>
+    </p>
+    @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
+    @if (nightRosterNeedsReview) {
+      <p role="alert">Attendance changed or this draw was saved before attendance was synchronized.</p>
+      <div class="night-preparation-actions"><button mat-stroked-button type="button" (click)="reconcileNightRoster()" [disabled]="nightSaving || nightAttendanceBusy">Review With Current Attendance</button></div>
+    } @else {
+      <p>Participation checkboxes update attendance when saved. Use “Sit out this draw” to keep a player signed in.</p>
+      <div class="night-preparation-actions"><button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)" [disabled]="nightSaving || nightAttendanceBusy">Refresh Attendance</button></div>
+    }
+    @if (nightAttendanceEdit; as edit) {
+      <p role="status">Pending attendance: {{ edit.signIn.length }} to sign in, {{ edit.signOut.length }} to sign out.</p>
+    }
+  </section>
+}
+@if (nightStep === 6) {
+  <p class="night-selection-summary">{{ nightConfigurationRoster.length }} selected players</p>
+  @if (nightRosterNeedsReview || nightAttendanceEdit) { <p role="alert">Review and save the roster in Step 5 before generating teams.</p> }
+}
 @if (nightStep === 5 && nightCapacityError) {
   <p class="night-preparation" role="status">{{ nightCapacityError }}</p>
 }
@@ -476,9 +501,9 @@ Apply Top Players (Male Standings)
         <span><b>{{ displayTopPlayers.length }}</b> Top players</span>  <span><b>{{ listOfScrambleNumbers.length }}</b> teammate restrictions</span> </p>
       @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
       <div class="night-preparation-actions">
-        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
+        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || nightRosterNeedsReview || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
         @if (!listOfTeams.length) {
-          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
+          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || nightRosterNeedsReview || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
         }
       </div>
       @if (!listOfTeams.length) { <p>Watch the Draw reveals the generated assignments as they are drawn.</p> }
@@ -540,7 +565,7 @@ Apply Top Players (Male Standings)
   Reset Players
 </button>
 <mat-menu #resetMenu="matMenu">
-  <button mat-menu-item (click)="requestResetAll()">
+  <button mat-menu-item [disabled]="!!nightStep" (click)="requestResetAll()">
     <span>Reset All Players</span>
   </button>
   <button mat-menu-item (click)="requestResetPreferences('top')">
@@ -570,11 +595,11 @@ Apply Top Players (Male Standings)
                         Player List <mat-icon iconPositionEnd aria-hidden="true">{{ hidePlayers ? 'expand_more' : 'expand_less' }}</mat-icon>
                       </button>
                     </h3>
-                    <mat-card appearance="outlined" id="playerListHidden" class="roster-panel" [hidden]="hidePlayers">
+                    <mat-card appearance="outlined" id="playerListHidden" class="roster-panel" [hidden]="hidePlayers" [attr.inert]="nightStep === 5 && nightSaving ? '' : null">
                       <div class="roster-toolbar">
                         <div class="roster-selection-actions">
-                          <button mat-raised-button type="button" color="primary" (click)="selectAllPlayers()">Select All</button>
-                          <button mat-raised-button type="button" color="warn" (click)="deselectAllPlayers()">Deselect All</button>
+                          <button mat-raised-button type="button" color="primary" [disabled]="!!nightStep && (nightSaving || !nightReviewReady || nightRosterNeedsReview)" (click)="selectAllPlayers()">Select All</button>
+                          <button mat-raised-button type="button" color="warn" [disabled]="!!nightStep && (nightSaving || !nightReviewReady || nightRosterNeedsReview)" (click)="deselectAllPlayers()">Deselect All</button>
                         </div>
                         <div class="roster-guidance">
                           <button mat-button type="button" class="roster-requirements-button" (click)="togglePlayersVisibility()"
@@ -608,7 +633,7 @@ Apply Top Players (Male Standings)
                           }
                         </div>
                       </div>
-                    <mat-selection-list class="league-roster" dense [(ngModel)]="selectedList" (ngModelChange)="addPlayer($event)">
+                    <mat-selection-list class="league-roster" dense [ngModel]="selectedList" (ngModelChange)="changeRosterSelection($event)">
                       <div>
                         <!-- Male Players -->
                         <div style="display: flex; flex-direction: column;">
@@ -619,6 +644,7 @@ Apply Top Players (Male Standings)
                                 <mat-list-option
                                   class="roster-player roster-player-male"
                                   [value]="player1"
+                                  [disabled]="nightStep === 5 && (nightSaving || !nightReviewReady || nightRosterNeedsReview)"
                                   [disableRipple]="true"
                                   togglePosition="before"
                                   (click)="onOptionClick(player1)">
@@ -626,6 +652,9 @@ Apply Top Players (Male Standings)
                                     <div class="desktop-player-controls">
                                       <span class="desktop-player-name">{{ player1.firstName }} {{ player1.lastName }}</span>
                                       <div class="desktop-player-actions">
+                                      @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                        <button mat-icon-button type="button" class="player-icon-action" aria-label="Sit out this draw" matTooltip="Sit out this draw" (click)="excludeNightPlayer(player1); $event.stopPropagation()"><mat-icon>event_busy</mat-icon></button>
+                                      }
                                       <!-- Top Player Button -->
                                       @if (!player1.isTopPlayer) {
                                         <button mat-icon-button type="button" class="player-icon-action" (click)="addPlayerToTopPlayerList(player1); $event.stopPropagation()" aria-label="Set Top Player" matTooltip="Set Top Player">
@@ -707,6 +736,9 @@ Apply Top Players (Male Standings)
                                         @if (player1.isLowPlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'removeLowPlayer')">Remove Low Player</button>
                                         }
+                                        @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                          <button mat-menu-item type="button" (click)="excludeNightPlayer(player1)">Sit out this draw</button>
+                                        }
                                         @if (!player1.isByePlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'setByePlayer')">Set Bye Player</button>
                                         }
@@ -732,6 +764,7 @@ Apply Top Players (Male Standings)
                                 <mat-list-option
                                   class="roster-player roster-player-female"
                                   [value]="player1"
+                                  [disabled]="nightStep === 5 && (nightSaving || !nightReviewReady || nightRosterNeedsReview)"
                                   [disableRipple]="true"
                                   togglePosition="before"
                                   (click)="onOptionClick(player1)">
@@ -739,6 +772,9 @@ Apply Top Players (Male Standings)
                                     <div class="desktop-player-controls">
                                       <span class="desktop-player-name">{{ player1.firstName }} {{ player1.lastName }}</span>
                                       <div class="desktop-player-actions">
+                                      @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                        <button mat-icon-button type="button" class="player-icon-action" aria-label="Sit out this draw" matTooltip="Sit out this draw" (click)="excludeNightPlayer(player1); $event.stopPropagation()"><mat-icon>event_busy</mat-icon></button>
+                                      }
                                       <!-- Top Player Button -->
                                       @if (!player1.isTopPlayer) {
                                         <button mat-icon-button type="button" class="player-icon-action" (click)="addPlayerToTopPlayerList(player1); $event.stopPropagation()" aria-label="Set Top Player" matTooltip="Set Top Player">
@@ -819,6 +855,9 @@ Apply Top Players (Male Standings)
                                         }
                                         @if (player1.isLowPlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'removeLowPlayer')">Remove Low Player</button>
+                                        }
+                                        @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                          <button mat-menu-item type="button" (click)="excludeNightPlayer(player1)">Sit out this draw</button>
                                         }
                                         @if (!player1.isByePlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'setByePlayer')">Set Bye Player</button>

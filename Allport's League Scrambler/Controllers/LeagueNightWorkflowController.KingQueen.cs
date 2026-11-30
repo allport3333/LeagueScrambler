@@ -4,6 +4,9 @@ using System.Data;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
+using Allport_s_League_Scrambler.Hubs;
+using Microsoft.Extensions.Logging;
 using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Models;
 using Allport_s_League_Scrambler.Security;
@@ -18,7 +21,9 @@ namespace Allport_s_League_Scrambler.Controllers
         private const string KingQueen = "kq";
         private const string KingQueenUrl = "/api/leagues/{leagueId:int}/night-workflows/kq";
 
-        public record KingQueenProgress(Guid? Version, int Step, string Configuration, bool Complete);
+        public record KingQueenAttendanceEdit(int[] Expected, int[] SignIn, int[] SignOut);
+        public record KingQueenProgress(Guid? Version, int Step, string Configuration, bool Complete, KingQueenAttendanceEdit Attendance);
+        public record NightRoster(int[] Selected, int[] ReviewedAttendance);
         public record KingQueenDraw(Guid RequestId, Guid Version, int ExpectedRounds, int[][] Teams, int[] Byes,
             int[] AvoidScrambles, bool AllowRepeats);
 
@@ -44,7 +49,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
         [HttpPut(KingQueenUrl + "/{date}")]
         [SameOrigin]
-        public IActionResult SaveKingQueen(int leagueId, string date, KingQueenProgress progress)
+        public async Task<IActionResult> SaveKingQueen(int leagueId, string date, KingQueenProgress progress,
+            [FromServices] LeagueAttendanceNotifications notifications, [FromServices] ILogger<LeagueNightWorkflowController> logger)
         {
             if (!TryNightDate(date, out var day) || progress == null || progress.Step < 1 || progress.Step > 9 ||
                 progress.Configuration?.Length > 50000) return BadRequest();
@@ -57,7 +63,41 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!IsKingQueenLeague(db, leagueId)) return NotFound();
             var night = db.LeagueNightWorkflows.Find(leagueId, KingQueen, day);
             if (night?.Version != progress.Version) return Conflict(new { message = "This night changed. Reload before continuing." });
-            if (night?.CompletedUtc != null) return Ok(night);
+            if (night?.CompletedUtc != null)
+                return progress.Attendance == null ? Ok(night) : Conflict(new { message = "Attendance for a completed King Queen night is protected." });
+
+            var attendanceChanged = progress.Attendance != null;
+            if (!TryReadNightRoster(progress.Configuration, out var roster))
+                return BadRequest(new { message = "Review the draw roster before saving." });
+            if (attendanceChanged || progress.Step is 6 or 7 && roster?.ReviewedAttendance != null)
+            {
+                await AttendanceSerialization.Acquire(db, leagueId, day);
+                var records = NightAttendance(db, leagueId, day).ToList();
+                var actual = records.Select(row => row.PlayerId).ToHashSet();
+                if (progress.Attendance is { } edit)
+                {
+                    if (night == null || night.Step < 5 || progress.Step is not (5 or 6 or 7) || !ValidAttendanceEdit(edit, actual))
+                        return Conflict(new { message = "Attendance changed since you opened Step 5. Refresh attendance and review your pending choices." });
+                    var changes = edit.SignIn.Concat(edit.SignOut).ToArray();
+                    if (db.PlayersLeagues.Where(row => row.LeagueID == leagueId && changes.Contains(row.PlayerID))
+                        .Select(row => row.PlayerID).Distinct().Count() != changes.Length)
+                        return BadRequest(new { message = "Every attendance change must concern a registered league player." });
+                    var now = await LeagueAttendanceAvailability.LocalNow(db, leagueId, DateTime.UtcNow);
+                    var availability = await LeagueAttendanceAvailability.ForDate(db, leagueId, now, day, true);
+                    if (availability.Locked || records.Any(row => row.LockedSignIn && edit.SignOut.Contains(row.PlayerId)))
+                        return StatusCode(423, new { message = "Attendance is locked for this night. Use the Sign In Sheet to review its availability." });
+
+                    db.PlayerSignIn.RemoveRange(records.Where(row => edit.SignOut.Contains(row.PlayerId)));
+                    db.PlayerSignIn.AddRange(edit.SignIn.Select(id => new PlayerSignIn
+                        { LeagueId = leagueId, PlayerId = id, DateTime = day.Add(now.TimeOfDay) }));
+                    actual.ExceptWith(edit.SignOut);
+                    actual.UnionWith(edit.SignIn);
+                }
+                if (!IsReviewedNightRoster(roster, actual))
+                    return Conflict(new { message = "The saved draw roster and current attendance differ. Review Step 5 before continuing." });
+            }
+            else if (progress.Step is 6 or 7)
+                return Conflict(new { message = "Review attendance in Step 5 before continuing." });
             if (progress.Complete)
             {
                 var scrambles = KingQueenScrambles(db, leagueId, day);
@@ -75,12 +115,37 @@ namespace Allport_s_League_Scrambler.Controllers
             if (progress.Complete) night.CompletedUtc = DateTimeOffset.UtcNow;
             db.SaveChanges();
             transaction.Commit();
+            if (attendanceChanged)
+            {
+                logger.LogInformation("Organizer {Organizer} changed attendance for league {LeagueId} on {Date}: signed in {SignIn}, signed out {SignOut}",
+                    User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, leagueId, day,
+                    string.Join(",", progress.Attendance.SignIn), string.Join(",", progress.Attendance.SignOut));
+                await notifications.Changed(leagueId, day);
+            }
             return Ok(night);
+        }
+
+        [HttpGet(KingQueenUrl + "/{date}/roster")]
+        public async Task<IActionResult> CheckKingQueenRoster(int leagueId, string date, Guid version)
+        {
+            if (!TryNightDate(date, out var day)) return BadRequest();
+            using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            using var transaction = db.Database.BeginTransaction(IsolationLevel.Serializable);
+            LockKingQueen(db, leagueId);
+            await AttendanceSerialization.Acquire(db, leagueId, day);
+            var night = db.LeagueNightWorkflows.Find(leagueId, KingQueen, day);
+            if (night?.Version != version || night.CompletedUtc != null ||
+                !TryReadNightRoster(night.Configuration, out var roster) ||
+                !IsReviewedNightRoster(roster, NightAttendance(db, leagueId, day).Select(row => row.PlayerId).ToHashSet()))
+                return Conflict(new { message = "Attendance or the draw changed. Refresh and review Step 5 before generating." });
+            transaction.Commit();
+            return NoContent();
         }
 
         [HttpPost(KingQueenUrl + "/{date}/scrambles")]
         [SameOrigin]
-        public IActionResult SaveKingQueenDraw(int leagueId, string date, KingQueenDraw draw)
+        public async Task<IActionResult> SaveKingQueenDraw(int leagueId, string date, KingQueenDraw draw)
         {
             if (!TryNightDate(date, out var day) || draw == null || draw.RequestId == Guid.Empty ||
                 draw.ExpectedRounds < 1 || draw.ExpectedRounds > 10 || draw.Teams == null ||
@@ -106,6 +171,11 @@ namespace Allport_s_League_Scrambler.Controllers
                 .Select(row => row.PlayerID).Distinct().Count() != participants.Length)
                 return BadRequest(new { message = "Every participant must belong to this league." });
 
+            await AttendanceSerialization.Acquire(db, leagueId, day);
+            if (!TryReadNightRoster(night.Configuration, out var roster) ||
+                !IsReviewedNightRoster(roster, NightAttendance(db, leagueId, day).Select(row => row.PlayerId).ToHashSet()))
+                return Conflict(new { message = "Attendance changed. Review Step 5 before saving another draw." });
+
             if (!ReadNightCourtLimit(night.Configuration, out var limit) || limit is not int maximumCourts)
                 return Conflict(new { message = "Save a valid maximum court count in Team Configuration before saving a draw." });
             if (draw.Teams.Length / 2 > maximumCourts)
@@ -127,11 +197,11 @@ namespace Allport_s_League_Scrambler.Controllers
             }
 
             var number = (db.KingQueenTeam.Where(team => team.LeagueID == leagueId).Max(team => (int?)team.ScrambleNumber) ?? 0) + 1;
-            foreach (var roster in draw.Teams)
+            foreach (var teamRoster in draw.Teams)
             {
                 db.KingQueenTeam.Add(new KingQueenTeam {
                     LeagueID = leagueId, DateOfTeam = day, ScrambleNumber = number, ScrambleWithScoresToBeSaved = true,
-                    KingQueenPlayers = roster.Select(playerId => new KingQueenPlayer { PlayerId = playerId }).ToList()
+                    KingQueenPlayers = teamRoster.Select(playerId => new KingQueenPlayer { PlayerId = playerId }).ToList()
                 });
                 // The existing score editor pairs teams by saved ID order.
                 db.SaveChanges();
@@ -148,6 +218,44 @@ namespace Allport_s_League_Scrambler.Controllers
             db.SaveChanges();
             transaction.Commit();
             return Ok(DrawResponse(db, leagueId, number, night.Version));
+        }
+
+        private static IQueryable<PlayerSignIn> NightAttendance(DataContext db, int leagueId, DateTime date)
+        {
+            var end = date.AddDays(1);
+            return db.PlayerSignIn.Where(row => row.LeagueId == leagueId && row.DateTime >= date && row.DateTime < end);
+        }
+
+        private static bool ValidAttendanceEdit(KingQueenAttendanceEdit edit, HashSet<int> actual) =>
+            edit.Expected != null && edit.SignIn != null && edit.SignOut != null &&
+            edit.SignIn.Length + edit.SignOut.Length is > 0 and <= 400 &&
+            actual.SetEquals(edit.Expected) && edit.SignIn.All(id => !actual.Contains(id)) &&
+            edit.SignOut.All(actual.Contains) &&
+            edit.SignIn.Concat(edit.SignOut).Distinct().Count() == edit.SignIn.Length + edit.SignOut.Length;
+
+        private static bool IsReviewedNightRoster(NightRoster roster, HashSet<int> actual) =>
+            roster?.ReviewedAttendance != null && actual.SetEquals(roster.ReviewedAttendance) &&
+            roster.Selected.All(actual.Contains);
+
+        private static bool TryReadNightRoster(string configuration, out NightRoster roster)
+        {
+            roster = null;
+            if (string.IsNullOrWhiteSpace(configuration)) return true;
+            try
+            {
+                using var document = JsonDocument.Parse(configuration);
+                var settings = document.RootElement;
+                var selected = settings.TryGetProperty("players", out var players)
+                    ? players.EnumerateArray().Select(player => player.GetProperty("id").GetInt32()).ToArray() : Array.Empty<int>();
+                var reviewed = settings.TryGetProperty("reviewedAttendance", out var attendance)
+                    ? attendance.EnumerateArray().Select(id => id.GetInt32()).ToArray() : null;
+                roster = new NightRoster(selected, reviewed);
+                return selected.Distinct().Count() == selected.Length;
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            {
+                return false;
+            }
         }
 
         private static bool ReadNightCourtLimit(string configuration, out int? maximumCourts)

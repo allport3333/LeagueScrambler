@@ -96,7 +96,7 @@
         }
         @for (nightDate of [date]; track nightDate) {
           <div [hidden]="step === 1 || step === 9">
-            <app-scrambler-component [nightDate]="nightDate" [nightStep]="step" [nightDrawContext]="drawContext"
+            <app-scrambler-component [nightDate]="nightDate" [nightStep]="step" [nightSaving]="busy" [nightDrawContext]="drawContext"
                 [nightInitialSettings]="initialSettings" [saveNightTopPlayers]="persistTopPlayers" [nightReviewNumber]="reviewScrambleNumber" [nightSavedScrambles]="scrambles"
                 (nightDrawSaved)="drawSaved($event)" (nightScoresSaved)="refreshScrambles()" />
           </div>
@@ -137,6 +137,9 @@
           </section>
         }
         <footer>
+          @if (step === 5 && scrambler?.nightAttendanceEdit) {
+            <button type="button" (click)="saveNightAttendance()" [disabled]="busy || scrambler?.nightRosterNeedsReview">Save Attendance Changes</button>
+          }
           @if (step > (saved?.completedUtc ? 7 : 1)) { <button type="button" (click)="move(step - 1)" [disabled]="busy || scrambler?.nightPrioritiesBusy">Back</button> }
           @if (!saved?.completedUtc) {
             @if (step === 9) {
