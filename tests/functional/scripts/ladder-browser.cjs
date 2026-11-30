@@ -308,7 +308,7 @@ withPickupTestHost(async (origin, restart) => {
                 for (let game=2;game<=6;game++) previouslySaved.add('1:'+game);
 
                 await enter(3,1);
-                await page.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
+                await page.getByRole('link',{name:'Ladder Workspace',exact:true}).click();
                 const discard = page.getByRole('alertdialog');
                 await expect(discard).toBeVisible();
                 await discard.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -597,14 +597,14 @@ withPickupTestHost(async (origin, restart) => {
         await managerPage.goto(origin+'/?leagueId='+id);
         await expect(managerPage.locator('.current-standing-table')).toHaveCount(4);
         await expect(managerPage.getByRole('heading',{name:/Your Court/})).toHaveCount(0);
-        await expect(managerPage.getByRole('link',{name:'Ladder Wizard',exact:true})).toBeVisible();
+        await expect(managerPage.getByRole('link',{name:'Ladder Workspace',exact:true})).toBeVisible();
         await expect(managerPage.getByRole('link',{name:'Ladder Management',exact:true})).toBeVisible();
-        await managerPage.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
+        await managerPage.getByRole('link',{name:'Ladder Workspace',exact:true}).click();
         await expect(managerPage.locator('.wizard-layout')).toBeVisible();
         await managerPage.goto(origin+'/ladder/'+id);
         await expect(managerPage.getByRole('tab',{name:'Games',exact:true})).toBeVisible();
         await manager.close();
-        await expect(home.getByRole('link',{name:'Ladder Wizard',exact:true})).toHaveCount(0);
+        await expect(home.getByRole('link',{name:'Ladder Workspace',exact:true})).toHaveCount(0);
         await expect(home.locator('.wizard-layout')).toHaveCount(0);
         assert.equal((await member.request.put(origin+root+'/'+assignedWeek.id+'/scores',{headers:{Origin:origin},data:{
             version:'00000000-0000-0000-0000-000000000000',scores:[{court:1,game:1,first:15,second:11}]

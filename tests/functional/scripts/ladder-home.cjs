@@ -71,7 +71,7 @@ function details(week) {
             await expect(courtOne.locator('th[scope=col]')).toHaveText(['Player','Roster Slot','Latest Night','Season Total','Weeks','Last Movement','Up','Down','Sub %']);
             await expect(courtOne.getByRole('link',{name:'Player 7',exact:true})).toHaveCount(published?1:0);
             await expect(page.locator('.current-standing-table tbody tr')).toHaveCount(24);
-            await expect(page.getByRole('link',{name:'Ladder Wizard',exact:true})).toHaveCount(0);
+            await expect(page.getByRole('link',{name:'Ladder Workspace',exact:true})).toHaveCount(0);
             await expect(page.getByRole('link',{name:'Ladder Management',exact:true})).toHaveCount(0);
             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
             fs.mkdirSync(process.env.LEAGUE_TEST_OUT,{recursive:true});

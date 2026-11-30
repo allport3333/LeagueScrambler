@@ -98,7 +98,8 @@ export class LeagueTeamStandingsComponent implements OnChanges, OnDestroy {
             const teams = this.divisions[division];
             if (!teams.length) continue;
             const header = this.getDivisionHeaderClass(division);
-            groups.push({start: rows.length, label: division, background: divisionColors[header],
+            const label = /^(Gold|Silver|Bronze)$/i.test(division) ? division + ' Division' : division;
+            groups.push({start: rows.length, label, background: divisionColors[header],
                 foreground: color('--hub-text', '#192e48')});
             for (const team of teams) {
                 rows.push([team.rank, team.teamName, team.wins, team.losses, team.totalPoints]

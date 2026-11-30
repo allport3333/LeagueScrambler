@@ -241,7 +241,7 @@ export class KingQueenNightWizardComponent implements OnInit {
     async canLeave(): Promise<boolean> {
         if (this.busy || this.scrambler?.nightPrioritiesBusy || this.scrambler && !await this.scrambler.tryLeaveNight()) return false;
         return !this.dirty || this.confirm({title:'Leave with unsaved settings?', message:'The latest saved settings will be restored when you return.',
-            action:'Leave wizard',tone:'danger'});
+            action:'Leave workspace',tone:'danger'});
     }
     reviewScramble(number: number): void {
         this.rememberReviewedDraw(number);

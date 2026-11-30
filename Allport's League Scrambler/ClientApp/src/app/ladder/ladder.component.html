@@ -1,7 +1,7 @@
 <section class="ladder-shell" [class.player-facing]="home || playerView">
   <header class="ladder-hero" [class.wizard-hero]="guided || view !== 'Courts'" [class.home-header]="isPlayerLanding" [class.management-header]="!guided && !home && !playerView">
     <div>
-      @if (!isPlayerLanding) { <p class="eyebrow">{{ guided ? (initialSetup ? 'Ladder Setup Wizard' : 'Weekly Ladder Wizard') : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</p> }
+      @if (!isPlayerLanding) { <p class="eyebrow">{{ guided ? 'Ladder Workspace' : canManage ? 'Ladder Management' : 'Individual Ladder League' }}</p> }
       <h1>{{ leagueName || 'Individual Ladder League' }}</h1>
       <app-event-facility [eventId]="leagueId" [compact]="isPlayerLanding || !guided && !playerView" />
       @if (guided && details) {
@@ -765,7 +765,7 @@
 
 <ng-template #wizardWorkspace>
   @if (loaded && !canManage) {
-    <section class="ladder-panel"><h2>Ladder Wizard access</h2><p>This workflow is available to organizers who manage this league.</p></section>
+    <section class="ladder-panel"><h2>Ladder Workspace access</h2><p>This workflow is available to organizers who manage this league.</p></section>
   }
   @if (loaded && canManage) {
     <div class="wizard-layout">

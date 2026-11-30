@@ -1,6 +1,6 @@
 <section class="night-wizard">
   <header>
-    <div><h1>League Play Wizard</h1><p>{{ leagueName }} @if (night) { · {{ night.date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
+    <div><h1>League Play Workspace</h1><p>{{ leagueName }} @if (night) { · {{ night.date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
     <a routerLink="/team-scores" [queryParams]="{ leagueId }">Teams &amp; Scores</a>
   </header>
   @if (error) { <p role="alert">{{ error }}</p> }

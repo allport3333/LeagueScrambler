@@ -1,6 +1,6 @@
 <section class="night-wizard">
   <header>
-    <div><h1>King Queen Wizard</h1><p>{{ leagueName }} @if (date) { · {{ date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
+    <div><h1>King Queen Workspace</h1><p>{{ leagueName }} @if (date) { · {{ date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
     <div class="completion-actions">
       @if (date) { <button type="button" [disabled]="busy" (click)="showNightPicker()">Choose Night</button> }
       @if (step !== 9 || !saved?.completedUtc || !date) { <a routerLink="/scrambler" [queryParams]="{ leagueId, date: date || undefined }">King Queen Management</a> }

@@ -44,9 +44,9 @@
           }
           @if (!managementNightBusy && !initialRosterLoading) {
             <a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']"
-              [queryParams]="managementNightChoice ? {date: managementNightChoice} : {}">Open Wizard</a>
+              [queryParams]="managementNightChoice ? {date: managementNightChoice} : {}">Open King Queen Workspace</a>
           } @else {
-            <button mat-stroked-button type="button" disabled>Open Wizard</button>
+            <button mat-stroked-button type="button" disabled>Open King Queen Workspace</button>
           }
           <button mat-button type="button" [disabled]="managementNightBusy"
             (click)="managementNightManualDate = !managementNightManualDate">{{ managementNightManualDate ? 'Show Scheduled Nights' : 'Choose Another Date' }}</button>

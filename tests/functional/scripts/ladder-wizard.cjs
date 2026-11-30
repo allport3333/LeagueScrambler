@@ -70,7 +70,7 @@ withPickupTestHost(async (origin,restart) => {
         assert.equal(savedDates.length,9);
         assert.deepEqual(savedDates.slice(0,2),[date,nextDate]);
         await page.goto(origin+'/ladder/'+id);
-        await page.getByRole('link',{name:'Start Ladder Wizard'}).click();
+        await page.getByRole('link',{name:'Start Ladder Workspace'}).click();
         await expect(page).toHaveURL(new RegExp('/ladder/'+id+'/wizard(?:\\?|$)'));
         await stage('League Details');
         await button('Continue').click();
@@ -211,7 +211,7 @@ withPickupTestHost(async (origin,restart) => {
                         await page.getByRole('link',{name:'Return to Ladder Management'}).click();
                         await expect(page.getByText('Scores in progress',{exact:true})).toBeVisible();
                         await expect(page.getByRole('link',{name:'Resume Week 1'})).toBeVisible();
-                        await page.getByRole('link',{name:'Ladder Wizard',exact:true}).click();
+                        await page.getByRole('link',{name:'Ladder Workspace',exact:true}).click();
                         await stage('Enter Scores');
                         await page.reload();
                         await stage('Enter Scores');

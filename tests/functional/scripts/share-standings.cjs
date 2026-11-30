@@ -196,7 +196,7 @@ const fixture = {maxRounds: 10, playerScores: [
         }
         await dialog.getByRole('button', {name: 'Close'}).click();
 
-        teamStandings = Array.from({length: 36}, (_, i) => ({
+        teamStandings = Array.from({length: 16}, (_, i) => ({
             teamId: i + 1, teamName: i === 0 ? 'Winter Warriors with a Long Team Name' : 'Winter Team ' + i,
             division: i % 2 === 0 ? 'Silver' : 'Gold', wins: i % 10, losses: 12 - (i % 10), totalPoints: 110.5 + i
         }));
@@ -211,17 +211,22 @@ const fixture = {maxRounds: 10, playerScores: [
             rows: Array.from(table.tBodies[0].rows, row => Array.from(row.cells, cell => cell.textContent.trim()))
         })));
         assert.deepEqual(tables.map(table => table.division), ['Gold', 'Silver']);
-        assert.equal(tables.flatMap(table => table.rows).length, 36);
+        assert.equal(tables.flatMap(table => table.rows).length, 16);
         const buttonRect = await shareTeamStandings.boundingBox();
         const gridRect = await sectionGrid.boundingBox();
         assert.ok(buttonRect.y >= gridRect.y + gridRect.height);
         assert.ok(Math.abs(buttonRect.x + buttonRect.width / 2 - gridRect.x - gridRect.width / 2) < 2);
 
         await shareTeamStandings.click();
-        const teamImage = dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 36 ranked teams'});
+        const teamImage = dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 16 ranked teams'});
         await expect(teamImage).toBeVisible();
         const teamInk = await page.evaluate(() => window.standingsInk);
-        assert.ok(teamInk.findIndex(cell => cell.text === 'Gold') < teamInk.findIndex(cell => cell.text === 'Silver'));
+        const goldHeading = teamInk.find(cell => cell.text === 'Gold Division');
+        const silverHeading = teamInk.find(cell => cell.text === 'Silver Division');
+        assert.ok(goldHeading.x < silverHeading.x);
+        assert.equal(goldHeading.y, silverHeading.y);
+        assert.equal(teamInk.filter(cell => cell.text === 'WW Winter 2026 League Standings').length, 1);
+        const boardUrl = await teamImage.getAttribute('src');
         for (const column of ['Rank', 'Team Name', 'Wins', 'Losses', 'Total Points']) {
             assert.ok(teamInk.some(cell => cell.text === column), column);
         }
@@ -239,19 +244,43 @@ const fixture = {maxRounds: 10, playerScores: [
         for (const width of [1440, 768, 390]) {
             await page.setViewportSize({width, height: 900});
             await expect(teamImage).toBeVisible();
-            await expect.poll(() => teamImage.evaluate(image => image.naturalHeight > image.naturalWidth)).toBe(width < 1000);
+            await expect(teamImage).toHaveAttribute('src', boardUrl);
             await page.screenshot({path: path.join(output, 'team-standings-preview-' + width + '.png')});
         }
         await dialog.getByRole('button', {name: 'Readable Size'}).click();
         await expect.poll(() => region.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+        await expect(teamImage).toHaveAttribute('src', boardUrl);
+        await page.screenshot({path: path.join(output, 'team-standings-readable-390.png')});
         await dialog.getByRole('button', {name: 'Fit Entire Standings'}).click();
         await expect.poll(() => region.evaluate(element => element.scrollWidth === element.clientWidth)).toBe(true);
         await dialog.getByRole('button', {name: 'Copy Image'}).click();
         await expect(dialog.getByRole('status')).toHaveText('Standings image copied.');
+        const clipboardSize = await page.evaluate(async () => {
+            const [item] = await navigator.clipboard.read();
+            const bitmap = await createImageBitmap(await item.getType('image/png'));
+            return [bitmap.width, bitmap.height];
+        });
+        const teamBytes = fs.readFileSync(teamPng);
+        assert.deepEqual(clipboardSize, [teamBytes.readUInt32BE(16), teamBytes.readUInt32BE(20)]);
         await dialog.getByRole('button', {name: 'Close'}).click();
         await expect(shareTeamStandings).toBeFocused();
 
-        teamStandings = teamStandings.slice(0, 3).map(team => ({...team, division: null}));
+        const originalTeams = teamStandings;
+        teamStandings = originalTeams.filter((team, i) => team.division === 'Gold' || i < 5)
+            .concat({teamId: 101, teamName: 'Bronze Team', division: 'Bronze', wins: 3, losses: 9, totalPoints: 95});
+        await page.setViewportSize({width: 1440, height: 900});
+        await page.goto(origin + '/league-dashboard?leagueId=101');
+        await shareTeamStandings.click();
+        await expect(dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 12 ranked teams'})).toBeVisible();
+        const unevenInk = await page.evaluate(() => window.standingsInk);
+        assert.deepEqual(unevenInk.filter(cell => /^(Bronze|Gold|Silver) Division$/.test(cell.text)).map(cell => cell.text),
+            ['Bronze Division', 'Gold Division', 'Silver Division']);
+        assert.equal(unevenInk.filter(cell => cell.text === 'Rank').length, 3);
+        assert.ok(teamStandings.every(team => unevenInk.filter(cell => cell.text === team.teamName).length === 1));
+        await page.screenshot({path: path.join(output, 'team-standings-uneven.png')});
+        await dialog.getByRole('button', {name: 'Close'}).click();
+
+        teamStandings = originalTeams.slice(0, 3).map(team => ({...team, division: null}));
         await page.goto(origin + '/league-dashboard?leagueId=101');
         await shareTeamStandings.click();
         await expect(dialog.getByRole('img', {name: 'WW Winter 2026 League Standings, 3 ranked teams'})).toBeVisible();

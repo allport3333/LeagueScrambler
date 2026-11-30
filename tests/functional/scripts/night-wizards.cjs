@@ -83,10 +83,10 @@ withPickupTestHost(async origin => {
         const kqRoot='/api/leagues/'+league.id+'/night-workflows/kq';
         await page.goto(origin+'/league-play/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1).catch(async error=>{console.error(page.url(),(await page.locator('body').innerText()).slice(0,1500)); throw error;});
-        await expect(page.getByRole('link',{name:'King Queen Wizard',exact:true})).toBeVisible();
+        await expect(page.getByRole('link',{name:'King Queen Workspace',exact:true})).toBeVisible();
         await expect(page.getByRole('link',{name:'King Queen Management',exact:true})).toBeVisible();
         await expect(page.locator('.desktop-navigation > a, .desktop-navigation > button')).toHaveText(
-            ['Home','League Dashboard','League Play Wizard','King Queen Wizard','King Queen Management','King & Queen','Players','Sign In Sheet','League Management']
+            ['Home','League Dashboard','League Play Workspace','King Queen Workspace','King Queen Management','King & Queen','Players','Sign In Sheet','League Management']
                 .map(label => new RegExp(label.replace('&', '[&]'))));
         await capture('team-night',390);
         await continueWizard(2);
@@ -122,7 +122,7 @@ withPickupTestHost(async origin => {
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1);
         await page.setViewportSize({width:1920,height:900});
-        await expect(page.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(page.getByRole('link',{name:'King Queen Workspace',exact:true})).toHaveAttribute('aria-current','page');
         await expect(page.locator('app-nav-menu').getByRole('link',{name:'King Queen Management',exact:true})).not.toHaveAttribute('aria-current','page');
         await capture('king-queen-signin',390);
         await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 0');
@@ -387,7 +387,7 @@ withPickupTestHost(async origin => {
         await button('View Standings').click();
         await expect(page).toHaveURL(/standings/);
         await page.goto(origin+'/scrambler?leagueId='+league.id,{waitUntil:'domcontentloaded'});
-        await page.getByRole('link',{name:'Open Wizard'}).click();
+        await page.getByRole('link',{name:'Open King Queen Workspace'}).click();
         await step(1);
         await page.reload({waitUntil:'domcontentloaded'});
         await step(1);
@@ -871,9 +871,10 @@ withPickupTestHost(async origin => {
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         const desktopNav = page.locator('.desktop-navigation');
         const activeNav = desktopNav.locator('.active');
-        const teamWizardLink = desktopNav.getByRole('link',{name:'League Play Wizard',exact:true});
+        const teamWizardLink = desktopNav.getByRole('link',{name:'League Play Workspace',exact:true});
         await expect(activeNav).toHaveCount(1);
-        await expect(activeNav).toContainText('King Queen Wizard');
+        await expect(activeNav).toContainText('King Queen Workspace');
+        await expect(page.getByRole('heading',{name:'King Queen Workspace',exact:true})).toBeVisible();
         await expect(teamWizardLink).toHaveCSS('box-shadow','none');
         const clickNav = async name => {
             const link = desktopNav.getByRole('link',{name,exact:true});
@@ -881,10 +882,10 @@ withPickupTestHost(async origin => {
             await expect(link).toHaveAttribute('aria-current','page');
             await expect(desktopNav.locator('.active')).toHaveCount(1);
         };
-        for (const name of ['Home','League Dashboard','League Play Wizard','King Queen Wizard','King Queen Management','King & Queen','Players','Sign In Sheet','League Management']) await clickNav(name);
-        await clickNav('King Queen Wizard');
+        for (const name of ['Home','League Dashboard','League Play Workspace','King Queen Workspace','King Queen Management','King & Queen','Players','Sign In Sheet','League Management']) await clickNav(name);
+        await clickNav('King Queen Workspace');
         await page.reload({waitUntil:'domcontentloaded'});
-        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'King Queen Workspace',exact:true})).toHaveAttribute('aria-current','page');
         await capture('nav-active-desktop',1920);
         await desktopNav.getByRole('link',{name:'League Dashboard',exact:true}).focus();
         await page.keyboard.press('Tab');
@@ -894,11 +895,12 @@ withPickupTestHost(async origin => {
         await capture('nav-keyboard-focus',1920);
         await page.keyboard.press('Enter');
         await expect(teamWizardLink).toHaveAttribute('aria-current','page');
+        await expect(page.getByRole('heading',{name:'League Play Workspace',exact:true})).toBeVisible();
         await page.setViewportSize({width:390,height:900});
         await button('Open navigation').click();
         const drawer = page.getByRole('navigation',{name:'Mobile navigation'});
-        await expect(drawer.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveAttribute('aria-current','page');
-        const mobileKingQueen = drawer.getByRole('link',{name:'King Queen Wizard',exact:true});
+        await expect(drawer.getByRole('link',{name:'League Play Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        const mobileKingQueen = drawer.getByRole('link',{name:'King Queen Workspace',exact:true});
         await expect(mobileKingQueen).toHaveCSS('box-shadow','none');
         await expect.poll(()=>drawer.evaluate(nav=>nav.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
         await capture('nav-active-mobile',390);
@@ -909,20 +911,27 @@ withPickupTestHost(async origin => {
         await button('Close navigation').click();
         await page.setViewportSize({width:1920,height:900});
         await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
-        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveAttribute('aria-current','page');
-        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveCount(0);
+        await expect(desktopNav.getByRole('link',{name:'League Play Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'King Queen Workspace',exact:true})).toHaveCount(0);
         await page.goto(origin+'/king-queen/'+large.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
-        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
-        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveCount(0);
+        await expect(desktopNav.getByRole('link',{name:'King Queen Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'League Play Workspace',exact:true})).toHaveCount(0);
         const ladderNavLeague = await json(api('post','/api/ScrambleData/AddNewLeague/LadderNav-'+token+'?format=3'));
         await page.goto(origin+'/ladder/'+ladderNavLeague.id+'/wizard',{waitUntil:'domcontentloaded'});
-        await expect(desktopNav.getByRole('link',{name:'Ladder Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'Ladder Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(page.locator('.ladder-hero .eyebrow')).toHaveText('Ladder Workspace');
         await page.goto(origin+'/ladder/'+ladderNavLeague.id,{waitUntil:'domcontentloaded'});
         await expect(desktopNav.getByRole('link',{name:'Ladder Management',exact:true})).toHaveAttribute('aria-current','page');
         const tournamentNavLeague = await json(api('post','/api/ScrambleData/AddNewLeague/TournamentNav-'+token+'?eventTypeId=2&eventDate='+today));
         await page.goto(origin+'/tournament/'+tournamentNavLeague.id,{waitUntil:'domcontentloaded'});
         await expect(desktopNav.getByRole('link',{name:'Tournament Workspace',exact:true})).toHaveAttribute('aria-current','page');
-        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveCount(0);
+        await expect(page.locator('.workspace-label')).toHaveText('Tournament Workspace');
+        await page.setViewportSize({width:390,height:900});
+        await button('Open navigation').click();
+        await expect(drawer.getByRole('link',{name:'Tournament Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        await button('Close navigation').click();
+        await page.setViewportSize({width:1920,height:900});
+        await expect(desktopNav.getByRole('link',{name:'League Play Workspace',exact:true})).toHaveCount(0);
         const shared = await json(api('post','/api/ScrambleData/AddNewLeague/SharedKQ-'+token+'?format=0'));
         const sharedApi = '/api/leagues/'+shared.id+'/night-workflows/kq';
         const sharedManagement = origin+'/scrambler?leagueId='+shared.id;
@@ -999,7 +1008,7 @@ withPickupTestHost(async origin => {
         await expect(nightStatus).toContainText('Completed');
         const originalSharedDraws = await json(api('get',sharedApi+'/'+sharedDates[0]+'/scrambles'));
         assert.equal(originalSharedDraws.length,2);
-        await leagueNightPanel.getByRole('link',{name:'Open Wizard'}).click();
+        await leagueNightPanel.getByRole('link',{name:'Open King Queen Workspace'}).click();
         await step(9);
         await expect(page.getByText('King Queen Night Completed',{exact:true})).toBeVisible();
         await expect(page.getByText('This night was started in King Queen Management.')).toBeVisible();
@@ -1017,7 +1026,7 @@ withPickupTestHost(async origin => {
         await expect(selectedNight).toHaveValue(sharedDates[1]);
         await expect(page.getByLabel('Maximum Courts Available')).toHaveValue('2');
         await generateManaged();
-        await leagueNightPanel.getByRole('link',{name:'Open Wizard'}).click();
+        await leagueNightPanel.getByRole('link',{name:'Open King Queen Workspace'}).click();
         await step(8);
         await scoreSharedDraw(false);
         await continueWizard(9);

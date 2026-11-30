@@ -53,7 +53,7 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
     private observer?: ResizeObserver;
     private timer?: ReturnType<typeof setTimeout>;
     private metrics?: ReturnType<typeof measureStandingsImage>;
-    private targetPanels = 0;
+    private targetColumns = 0;
     private renderVersion = 0;
     private closed = false;
     blob?: Blob;
@@ -80,7 +80,7 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
         if (JSON.stringify(data) === JSON.stringify(this.data)) return;
         this.data = data;
         this.metrics = undefined;
-        this.targetPanels = 0;
+        this.targetColumns = 0;
         this.renderVersion++;
         this.blob = undefined;
         this.message = '';
@@ -113,8 +113,8 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
             const viewport = window.visualViewport;
             const layout = fitStandingsImage(this.metrics, Math.min(frame.width, viewport?.width ?? innerWidth),
                 Math.min(frame.height, viewport?.height ?? innerHeight), this.readableSize);
-            if (layout.panelCount === this.targetPanels) return;
-            this.targetPanels = layout.panelCount;
+            if (layout.columns === this.targetColumns) return;
+            this.targetColumns = layout.columns;
             version = ++this.renderVersion;
             const blob = await renderStandingsImage(data, this.metrics, layout);
             if (this.closed || version !== this.renderVersion) return;
@@ -125,7 +125,7 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
             this.imageUrl = URL.createObjectURL(blob);
         } catch {
             if (version === this.renderVersion) {
-                this.targetPanels = 0;
+                this.targetColumns = 0;
                 this.message = 'The standings image could not be prepared in this browser.';
             }
         } finally {

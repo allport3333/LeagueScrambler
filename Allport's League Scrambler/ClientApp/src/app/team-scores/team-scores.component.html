@@ -37,7 +37,7 @@
 <ng-template #matchupEditor>
   <section class="matchup-entry" [class.night-score-entry]="scheduledNight && !reviewOnly" aria-label="Team score entry">
     @if (!scheduledNight && leagueID) {
-      <a class="no-print" mat-stroked-button [routerLink]="['/league-play', leagueID, 'wizard']">Run League Night</a>
+      <a class="no-print" mat-stroked-button [routerLink]="['/league-play', leagueID, 'wizard']">Open League Play Workspace</a>
     }
     @if (!scheduledNight) {
       <h2>Enter Team Scores</h2>

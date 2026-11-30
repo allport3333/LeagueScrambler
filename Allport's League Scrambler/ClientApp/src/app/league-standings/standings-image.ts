@@ -64,26 +64,53 @@ function getPanelRange(rows: number, panels: number, index: number) {
 }
 
 export function fitStandingsImage(metrics: StandingsImageMetrics, availableWidth: number, availableHeight: number, readableSize = false) {
-    const dimensions = (panelCount: number) => {
-        let panelRows = Math.ceil(metrics.rows / panelCount);
-        if (metrics.groups.length) {
-            panelRows = 0;
-            for (let panel = 0; panel < panelCount; panel++) {
-                const {start, end} = getPanelRange(metrics.rows, panelCount, panel);
-                const internalGroups = metrics.groups.filter(group => group.start > start && group.start < end).length;
-                panelRows = Math.max(panelRows, end - start + internalGroups + 1);
-            }
-        }
-        const gridWidth = metrics.panelWidth * panelCount + gap * (panelCount - 1);
+    const dimensions = (columns: number) => {
+        const groups = metrics.groups;
+        const gridWidth = metrics.panelWidth * columns + gap * (columns - 1);
         const width = Math.max(gridWidth, metrics.textWidth) + padding * 2;
-        const gridBottom = headerY + (panelRows + 1) * rowHeight;
+        const panels: {start: number; end: number; x: number; y: number; group?: typeof groups[number]}[] = [];
+        let gridBottom = headerY;
+
+        if (groups.length) {
+            for (let first = 0; first < groups.length; first += columns) {
+                const count = Math.min(columns, groups.length - first);
+                const rowWidth = metrics.panelWidth * count + gap * (count - 1);
+                let longest = 0;
+                for (let column = 0; column < count; column++) {
+                    const index = first + column;
+                    const group = groups[index];
+                    const end = groups[index + 1]?.start ?? metrics.rows;
+                    panels.push({start: group.start, end, group,
+                        x: (width - rowWidth) / 2 + column * (metrics.panelWidth + gap), y: gridBottom});
+                    longest = Math.max(longest, end - group.start);
+                }
+                gridBottom += (longest + 2) * rowHeight;
+                if (first + count < groups.length) gridBottom += gap;
+            }
+        } else {
+            for (let column = 0; column < columns; column++) {
+                panels.push({...getPanelRange(metrics.rows, columns, column),
+                    x: (width - gridWidth) / 2 + column * (metrics.panelWidth + gap), y: headerY});
+            }
+            gridBottom += (Math.ceil(metrics.rows / columns) + 1) * rowHeight;
+        }
+
         const height = gridBottom + padding + (metrics.legend ? 25 : 0);
-        return {panelCount, gridWidth, gridBottom, width, height,
+        return {columns, panels, gridBottom, width, height,
             scale: Math.min(availableWidth / width, availableHeight / height)};
     };
+    if (metrics.groups.length === 2) return dimensions(2);
+    if (metrics.groups.length > 2) {
+        let best = dimensions(1);
+        for (let columns = 2; columns <= metrics.groups.length; columns++) {
+            const candidate = dimensions(columns);
+            if (candidate.scale > best.scale) best = candidate;
+        }
+        return best;
+    }
     const single = dimensions(1);
     const comfortableScale = 11 / fontSize;
-    if (readableSize || single.scale >= comfortableScale) return single;
+    if (metrics.groups.length || readableSize || single.scale >= comfortableScale) return single;
 
     const candidates = [single];
     let bestScale = single.scale;
@@ -107,7 +134,7 @@ export async function renderStandingsImage(data: StandingsImageData, metrics: St
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Canvas is unavailable.');
-    const {width, height, gridWidth, gridBottom, panelCount} = layout;
+    const {width, height, panels, gridBottom} = layout;
     const {widths, panelWidth, legend} = metrics;
     const scale = Math.max(1, 3000 / width);
     canvas.width = Math.ceil(width * scale);
@@ -142,29 +169,25 @@ export async function renderStandingsImage(data: StandingsImageData, metrics: St
             x += cellWidth;
         });
     };
-    let groupIndex = -1;
-    for (let panel = 0; panel < panelCount; panel++) {
-        const x = (width - gridWidth) / 2 + panel * (panelWidth + gap);
-        drawRow(data.columns.map(text => ({text})), x, headerY, -1);
-        const {start, end} = getPanelRange(data.rows.length, panelCount, panel);
-        let y = headerY + rowHeight;
+    const headers = data.columns.map(text => ({text}));
+    for (const {start, end, x, y, group} of panels) {
+        let rowY = y;
+        if (group) {
+            context.fillStyle = group.background;
+            context.fillRect(x, rowY, panelWidth, rowHeight);
+            context.strokeStyle = '#ccd8e4';
+            context.strokeRect(x, rowY, panelWidth, rowHeight);
+            context.fillStyle = group.foreground;
+            context.font = bold;
+            context.textAlign = 'center';
+            context.fillText(group.label, x + panelWidth / 2, rowY + rowHeight / 2);
+            rowY += rowHeight;
+        }
+        drawRow(headers, x, rowY, -1);
+        rowY += rowHeight;
         for (let index = start; index < end; index++) {
-            const startsGroup = metrics.groups[groupIndex + 1]?.start === index;
-            if (startsGroup) groupIndex++;
-            const group = metrics.groups[groupIndex];
-            if (group && (index === start || startsGroup)) {
-                context.fillStyle = group.background;
-                context.fillRect(x, y, panelWidth, rowHeight);
-                context.strokeStyle = '#ccd8e4';
-                context.strokeRect(x, y, panelWidth, rowHeight);
-                context.fillStyle = group.foreground;
-                context.font = bold;
-                context.textAlign = 'left';
-                context.fillText(group.label, x + 10, y + rowHeight / 2);
-                y += rowHeight;
-            }
-            drawRow(data.rows[index], x, y, index - start);
-            y += rowHeight;
+            drawRow(data.rows[index], x, rowY, index - start);
+            rowY += rowHeight;
         }
     }
     if (legend) {

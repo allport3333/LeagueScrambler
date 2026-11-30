@@ -109,13 +109,13 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             supportsKingQueen(this.selectedEvent.format)) {
             const managementIndex = items.findIndex(item => item.route === '/scrambler');
             items.splice(managementIndex, 0, { route: '/king-queen/' + this.selectedLeagueId + '/wizard',
-                label: 'King Queen Wizard', icon: 'checklist' });
+                label: 'King Queen Workspace', icon: 'checklist' });
         }
         if (this.selectedEvent?.eventTypeId === 1 && this.managedLeagueId === this.selectedLeagueId &&
             supportsFixedTeams(this.selectedEvent.format)) {
             const dashboardIndex = items.findIndex(item => item.route === '/league-dashboard');
             items.splice(dashboardIndex + 1, 0, { route: '/league-play/' + this.selectedLeagueId + '/wizard',
-                label: 'League Play Wizard', icon: 'checklist' });
+                label: 'League Play Workspace', icon: 'checklist' });
         }
         if (this.authenticationChecked && !this.loggedIn && this.pickupEnabled) {
             items.push({route: '/pickup/find', label: 'Pickup Games', icon: 'sports_volleyball'});
@@ -124,7 +124,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (this.inPickup) return items.filter(item => item.route === '/' || item.route === '/pickup/find' || item.route === '/facilities');
         if (this.selectedEvent?.format === LeagueFormat.IndividualLadder && this.loggedIn && this.managedLeagueId === this.selectedLeagueId) {
             items.splice(1, 0,
-                {label:'Ladder Wizard', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']},
+                {label:'Ladder Workspace', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']},
                 {label:'Ladder Management', icon:'format_list_numbered', route:['/ladder', this.selectedLeagueId]});
         }
         if (tournament && this.loggedIn) {

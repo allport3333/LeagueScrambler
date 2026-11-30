@@ -36,6 +36,7 @@ interface TournamentDetails {
         .center-return { display: inline-flex; align-items: center; min-height: 44px; color: var(--hub-link, #245587); text-decoration: underline; }
         .workflow { display: grid; grid-template-columns: minmax(145px, 178px) minmax(0, 1fr);
             gap: var(--workspace-padding); padding: var(--workspace-padding); align-items: start; }
+        .workspace-label { margin: 0 0 .25rem; font-weight: 600; }
         .wizard-steps { align-self: stretch; padding-inline-end: .65rem; border-inline-end: 1px solid var(--hub-border, #bcc6d2); }
         .workspace-message { padding-inline: var(--workspace-padding); }
         .step-content { min-width: 0; width: 100%; margin-inline: auto; }
@@ -81,7 +82,8 @@ interface TournamentDetails {
         <main>
           <div class="workspace">
             <header>
-                <h1>{{ name || 'Tournament Center' }}</h1>
+                @if (name) { <p class="workspace-label">Tournament Workspace</p> }
+                <h1>{{ name || 'Tournament Workspace' }}</h1>
                 <div class="header-meta">
                 @if (details.eventDate) { <time [attr.datetime]="details.eventDate">{{ details.eventDate | tournamentDate }}</time> }
                 @if (status) { <span class="tournament-status">{{ completed ? 'Completed' : status }}</span> }

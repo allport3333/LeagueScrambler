@@ -126,7 +126,7 @@ withPickupTestHost(async origin => {
         await button('Generate Schedule Preview').click();
         await button('Save Schedule').click();
         await save('/schedulemanagement/',()=>page.getByRole('alertdialog').getByRole('button',{name:'Save Schedule',exact:true}).click());
-        await page.getByRole('link',{name:'League Play Wizard',exact:true}).click();
+        await page.getByRole('link',{name:'League Play Workspace',exact:true}).click();
         await expect(page.getByRole('heading',{name:'Step 1 · Select League Night'})).toBeVisible();
         await button('Save and Continue').click();
         await expect(page.getByRole('heading',{name:'Step 2 · Review Matchups'})).toBeVisible();
@@ -148,7 +148,7 @@ withPickupTestHost(async origin => {
         await button('Complete and View Standings').click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Complete Night',exact:true}).click();
         await expect(page).toHaveURL(/league-dashboard/);
-        await page.getByRole('link',{name:'League Play Wizard',exact:true}).click();
+        await page.getByRole('link',{name:'League Play Workspace',exact:true}).click();
         await expect(page.getByText('This league night is complete.')).toBeVisible();
         assert.equal((await put('/api/ScrambleData/UpdateLeagueFormat/'+team.id,{format:2})).status(),409);
         await page.goto(origin+'/league-dashboard?leagueId='+team.id);

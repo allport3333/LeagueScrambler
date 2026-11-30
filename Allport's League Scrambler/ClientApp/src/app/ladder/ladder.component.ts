@@ -242,7 +242,7 @@ export class LadderComponent implements OnInit {
     }
     get showPlacementTools(): boolean { return !this.reviewingAttendance && (!this.guided || this.initialSetup || this.step === 2); }
     get wizardEntryLabel(): string {
-        if (!this.details) return this.rulesConfigured ? 'Continue Ladder Setup' : 'Start Ladder Wizard';
+        if (!this.details) return this.rulesConfigured ? 'Continue Ladder Setup' : 'Start Ladder Workspace';
         return this.details.week.finalizedUtc ? 'Review Finalized Week' : 'Resume Week '+this.details.week.weekNumber;
     }
     get wizardSteps(): WizardStep[] {
