@@ -34,7 +34,6 @@ interface NavItem extends NavLink {
     children?: NavLink[];
     roles?: string[];
     signedInOnly?: boolean;
-    featured?: boolean;
 }
 
 @Component({
@@ -116,7 +115,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             supportsFixedTeams(this.selectedEvent.format)) {
             const dashboardIndex = items.findIndex(item => item.route === '/league-dashboard');
             items.splice(dashboardIndex + 1, 0, { route: '/league-play/' + this.selectedLeagueId + '/wizard',
-                label: 'League Play Wizard', icon: 'checklist', featured: true });
+                label: 'League Play Wizard', icon: 'checklist' });
         }
         if (this.authenticationChecked && !this.loggedIn && this.pickupEnabled) {
             items.push({route: '/pickup/find', label: 'Pickup Games', icon: 'sports_volleyball'});

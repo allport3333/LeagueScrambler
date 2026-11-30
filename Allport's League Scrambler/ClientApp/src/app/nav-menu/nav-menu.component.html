@@ -126,19 +126,19 @@
     <div class="desktop-navigation">
       @for (item of primaryDestinations; track item.label) {
         @if (item.route) {
-          <a [routerLink]="item.route" [queryParams]="item.queryParams" [class.active]="itemActive(item)" [class.featured-link]="item.featured"
+          <a [routerLink]="item.route" [queryParams]="item.queryParams" [class.active]="itemActive(item)"
             [attr.aria-current]="itemActive(item) ? 'page' : null" class="navigation-link">
             <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon><span>{{ item.label }}</span>
           </a>
         } @else if (item.children?.length) {
           <button type="button" mat-button class="menu-trigger"
-            [class.active]="itemActive(item)" [matMenuTriggerFor]="groupMenu">
+            [matMenuTriggerFor]="groupMenu">
             <ng-container *ngTemplateOutlet="groupLabel; context: {$implicit: item}"></ng-container>
           </button>
           <mat-menu #groupMenu="matMenu">
             @for (entry of item.children; track entry.label) {
               @if (entry.route) {
-                <a mat-menu-item [routerLink]="entry.route" [queryParams]="entry.queryParams" [class.selected-destination]="destinationActive(entry)"
+                <a mat-menu-item [routerLink]="entry.route" [queryParams]="entry.queryParams" [class.active]="destinationActive(entry)"
                   [attr.aria-current]="destinationActive(entry) ? 'page' : null"><mat-icon aria-hidden="true">{{ entry.icon }}</mat-icon>{{ entry.label }}</a>
               } @else {
                 <button mat-menu-item type="button" (click)="runAction(entry.action)"><mat-icon aria-hidden="true">{{ entry.icon }}</mat-icon>{{ entry.label }}</button>
@@ -152,13 +152,13 @@
       <div class="desktop-account">
         @if (account.children?.length) {
           <button type="button" mat-button class="menu-trigger"
-            [class.active]="itemActive(account)" [matMenuTriggerFor]="accountMenu">
+            [matMenuTriggerFor]="accountMenu">
             <ng-container *ngTemplateOutlet="groupLabel; context: {$implicit: account}"></ng-container>
           </button>
           <mat-menu #accountMenu="matMenu" xPosition="before">
             @for (entry of account.children; track entry.label) {
               @if (entry.route) {
-                <a mat-menu-item [routerLink]="entry.route" [queryParams]="entry.queryParams" [class.selected-destination]="destinationActive(entry)"
+                <a mat-menu-item [routerLink]="entry.route" [queryParams]="entry.queryParams" [class.active]="destinationActive(entry)"
                   [attr.aria-current]="destinationActive(entry) ? 'page' : null"><mat-icon aria-hidden="true">{{ entry.icon }}</mat-icon>{{ entry.label }}</a>
               } @else {
                 <button mat-menu-item type="button" (click)="runAction(entry.action)"><mat-icon aria-hidden="true">{{ entry.icon }}</mat-icon>{{ entry.label }}</button>
@@ -174,7 +174,7 @@
     }
   } @else {
     @if (authenticationChecked && !loggedIn && pickupEnabled) {
-      <a class="navigation-link" routerLink="/pickup/find" [class.active]="inPickup">
+      <a class="navigation-link" routerLink="/pickup/find" [class.active]="inPickup" [attr.aria-current]="inPickup ? 'page' : null">
         <mat-icon aria-hidden="true">sports_volleyball</mat-icon><span>Pickup Games</span>
       </a>
     }
@@ -191,7 +191,7 @@
       @for (item of visibleDestinations; track item.label) {
         @if (item.children?.length) {
           <details class="drawer-group" [open]="itemActive(item)">
-            <summary class="drawer-link" [class.active]="itemActive(item)">
+            <summary class="drawer-link">
               <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon><span>{{ item.label }}</span>
               <mat-icon class="drawer-disclosure" aria-hidden="true">expand_more</mat-icon>
             </summary>
@@ -211,7 +211,7 @@
 
 <ng-template #drawerLink let-item>
   @if (item.route) {
-    <a [routerLink]="item.route" [queryParams]="item.queryParams" [class.active]="destinationActive(item)" [class.featured-link]="item.featured"
+    <a [routerLink]="item.route" [queryParams]="item.queryParams" [class.active]="destinationActive(item)"
       [attr.aria-current]="destinationActive(item) ? 'page' : null" class="drawer-link" (click)="collapse()">
       <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon><span>{{ item.label }}</span>
     </a>
@@ -228,7 +228,7 @@
 <div class="nav-width-probe" #widthProbe aria-hidden="true" inert>
   @for (item of visibleDestinations; track item.label) {
     @if (item.route) {
-      <span class="navigation-link" [class.featured-link]="item.featured"><mat-icon>{{ item.icon }}</mat-icon><span>{{ item.label }}</span></span>
+      <span class="navigation-link"><mat-icon>{{ item.icon }}</mat-icon><span>{{ item.label }}</span></span>
     } @else if (item.children?.length) {
       <button type="button" mat-button class="menu-trigger" tabindex="-1">
         <ng-container *ngTemplateOutlet="groupLabel; context: {$implicit: item}"></ng-container>
