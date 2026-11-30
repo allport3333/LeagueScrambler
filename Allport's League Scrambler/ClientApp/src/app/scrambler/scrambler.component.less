@@ -1011,3 +1011,22 @@ button[disabled].apply-top-button {
 .night-roster .night-player-selected { border-color: var(--hub-link,#315e8a); background: var(--hub-surface-alt,#e5eef8); }
 
 .night-court-limit { display: flex; width: min(100%, 15rem); margin: .65rem auto 0; }
+
+.night-config-stats, .night-suggestion-stats { display: grid; gap: .4rem; margin: 0; text-align: center; }
+.night-config-stats { width: min(100%, 58rem); margin-inline: auto; grid-template-columns: repeat(6,minmax(0,1fr)); }
+.night-config-stats div, .night-suggestion-stats div { display: flex; flex-direction: column-reverse; justify-content: center; gap: .15rem; padding: .4rem .25rem; border-radius: .35rem; background: var(--hub-section,#e8eff7); }
+.night-config-stats dt, .night-suggestion-stats dt { font-size: .8rem; }
+.night-config-stats dd, .night-suggestion-stats dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.night-suggestion-stats dd { font-size: 1.6rem; }
+.night-suggestion-stats { width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.night-preparation-grid:has(article) { width: min(100%, 64rem); margin-inline: auto; }
+.night-preparation-grid article { align-items: center; text-align: center; }
+.night-preparation-grid article details { width: 100%; }
+.night-matchup-count { font-weight: 700; }
+.night-matchup-breakdown { list-style: none; padding: 0; margin: 0; }
+.night-config-warning { text-align: center; }
+@media (max-width: 660px) {
+    .night-config-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .night-preparation-grid:has(article) { grid-template-columns: 1fr; }
+    .night-preparation-grid article button { width: 100%; }
+}

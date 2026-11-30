@@ -26,11 +26,18 @@ async function run(config,seed=1234567){const before=JSON.stringify(config.playe
   const players=pool(40),config=input(players,{numberOfTeams:teams,topIds:players.slice(0,tops).map(p=>p.id),configuredTop:players.slice(0,tops).map((p,i)=>({playerId:p.id,rank:i+1}))});
   config.topIds.forEach(id=>players[id-1].isTopPlayer=true);const r=await run(config,teams+tops);valid(config,r);assert.deepEqual(r.retainedTopIds,config.topIds.slice(0,teams));assert.deepEqual(r.demotedTopIds,config.topIds.slice(teams));assert.equal(r.teams.reduce((n,t)=>n+t.filter(p=>r.retainedTopIds.includes(p.id)).length,0),Math.min(teams,tops));
  }
- for(const [total,limit,maximum,playing,teams] of [[24,4,3,24,8],[24,4,4,24,6],[61,8,4,61,16],[63,8,4,63,16],[63,8,3,48,16],[63,8,4,56,14],[63,8,4,62,16]]){
+ for(const [total,limit,maximum,playing,teams] of [[24,4,3,24,8],[24,4,4,24,6],[48,8,3,48,16],[61,8,4,61,16],[63,8,4,63,16],[63,8,3,48,16],[63,8,4,56,14],[63,8,4,62,16]]){
   const roster=pool(total,Math.floor(total*.7));roster.slice(playing).forEach(player=>player.isByePlayer=true);
   const config=input(roster,{maximumCourts:limit,maxTeamSize:maximum,topIds:[1,2],configuredTop:[{playerId:1,rank:1},{playerId:2,rank:2}],prohibitedPairs:['1:2','3:4']});
   const result=await run(config);valid(config,result);
   assert.equal(result.teams.length,teams);assert.equal(result.teams.flat().length,playing);assert.equal(result.byes.length,total-playing);
+  const proposed=e.matchupSizeBreakdown(e.capacitiesFor(playing,maximum));
+  const generated=e.matchupSizeBreakdown(result.teams.map(team=>team.length));
+  for(const groups of [proposed,generated]){
+   assert.equal(groups.reduce((n,g)=>n+g.count,0),teams/2);
+   assert.equal(groups.reduce((n,g)=>n+g.count*(g.first+g.second),0),playing);
+  }
+  if(total===63 && playing===63)assert.deepEqual(generated,[{first:4,second:4,count:7},{first:4,second:3,count:1}]);
  }
  for(const [players,cap,teams] of [[63,8,20],[61,8,18],[63,8,15],[8,0,2],[24,2,8]]){
   assert.equal((await run(input(pool(players),{maximumCourts:cap,numberOfTeams:teams}))).status,'invalid-configuration');

@@ -41,7 +41,7 @@ import { KingQueenTeamsResponse } from '../data-models/kingQueenTeamsResponse';
 import { Subject, Observable, firstValueFrom, forkJoin, of, Subscription, combineLatest, switchMap } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { timeout } from 'rxjs/operators';
-import { generateScramble as runScrambleV2, rankTopPlayers, capacitiesFor, historyIndex, pairKey, validateAllocation, ScrambleInput, ScrambleResult, ScrambleIssue, TopPriority } from './scramble-engine';
+import { generateScramble as runScrambleV2, rankTopPlayers, capacitiesFor, matchupSizeBreakdown, historyIndex, pairKey, validateAllocation, ScrambleInput, ScrambleResult, ScrambleIssue, TopPriority } from './scramble-engine';
 export interface NightScramblerSettings {
     mode: 'size' | 'count';
     size: number;
@@ -214,6 +214,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return { size, count, teams: sizes.length, matchups: sizes.length / 2,
             threes: sizes.filter(value => value === 3).length, fours: sizes.filter(value => value === 4).length,
             minSize: Math.min(...sizes), maxSize: Math.max(...sizes),
+            // Equal sizes are grouped for the example. V2 can pair them differently during the draw.
+            breakdown: matchupSizeBreakdown(sizes),
+            pairingMayVary: sizes.length >= 4 && sizes[1] !== sizes[sizes.length - 2],
             assigned: playing, byes: this.nightConfigurationRoster.length - playing,
             extraByes: this.nightEligibleRoster.length - playing };
     }
@@ -254,15 +257,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             options.findIndex(other => key(other.plan) === key(option.plan)) === index);
     }
 
-    get nightDrawMatchupSizes(): {threes: number; fours: number} {
-        let threes = 0, fours = 0;
-        for (let index = 0; index + 1 < this.listOfTeams.length; index += 2) {
-            const size = this.listOfTeams[index].players.length;
-            if (size !== this.listOfTeams[index + 1].players.length) continue;
-            if (size === 3) threes++;
-            if (size === 4) fours++;
-        }
-        return {threes, fours};
+    get nightDrawMatchupSizes() {
+        return matchupSizeBreakdown(this.listOfTeams.map(team => team.players.length));
     }
 
     applyNightSuggestion(plan: { size?: number; count?: number; assigned: number; extraByes: number }): void {

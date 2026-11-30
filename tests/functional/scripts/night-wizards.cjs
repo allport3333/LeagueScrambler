@@ -381,7 +381,8 @@ withPickupTestHost(async origin => {
         await expect(page.locator('.night-preparation article')).toHaveCount(3);
         for (const width of widths) await capture('king-queen-61-configuration',width);
         await page.getByRole('article').filter({hasText:'Maximum participation'}).getByRole('button',{name:'Use configuration'}).click();
-        await expect(page.locator('.night-preparation > p').filter({hasText:'61 players'})).toBeVisible();
+        await expect(page.locator('.night-config-stats div').filter({hasText:'Players participating'}).locator('dd')).toHaveText('61');
+        await expect(page.getByRole('article').filter({hasText:'Maximum participation'}).locator('.night-matchup-breakdown')).toContainText('1 game of 4 vs 3');
         await continueWizard(3);
         await button('Use Signed In Players for This Draw').click();
         await expect(page.locator('.night-facts').filter({hasText:/61 signed in\s*61 selected\s*0 not selected/})).toBeVisible();

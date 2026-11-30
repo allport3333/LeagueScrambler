@@ -159,6 +159,20 @@ export function capacitiesFor(count: number, maxSize?: number, requested?: numbe
         throw new Error('Choose a valid team count or maximum size; every team needs a player.');
     return Array.from({ length: teams }, (_, i) => Math.floor(count / teams) + (i < count % teams ? 1 : 0));
 }
+/** Matchups are pairs of adjacent teams in the draw's display order. */
+export function matchupSizeBreakdown(sizes: number[]): { first: number; second: number; count: number }[] {
+    const groups = new Map<string, { first: number; second: number; count: number }>();
+    for (let index = 0; index + 1 < sizes.length; index += 2) {
+        const first = Math.max(sizes[index], sizes[index + 1]);
+        const second = Math.min(sizes[index], sizes[index + 1]);
+        const key = first + ':' + second;
+        const group = groups.get(key) ?? { first, second, count: 0 };
+        group.count++;
+        groups.set(key, group);
+    }
+    return Array.from(groups.values()).sort((a, b) => b.first - a.first || b.second - a.second);
+}
+
 // Preserve the established similar-composition pairing, not an exact-composition constraint.
 // Odd gender totals and uneven attendance can make identical opposing compositions impossible.
 // Balancing happens before this ordering; equal-composition teams remain randomized.

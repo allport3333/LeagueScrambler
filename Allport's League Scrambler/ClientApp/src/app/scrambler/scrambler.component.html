@@ -348,11 +348,16 @@ Apply Top Players (Male Standings)
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
     @else {
       <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
-      @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
-      @else if (nightConfigurationEstimate; as plan) {
-        <p class="night-facts"><span><b>{{ nightMaximumCourts }}</b> courts available</span> <span><b>{{ plan.assigned }}</b> players</span>  <span><b>{{ plan.teams }}</b> teams</span>  <span><b>{{ plan.matchups }}</b> matchups</span>  <span><b>{{ plan.byes }}</b> byes</span> </p>
-
-      } @else { <p>The current configuration needs an even number of teams with at least two players per team.</p> }
+      @let plan = nightConfigurationEstimate;
+      <dl class="night-config-stats" aria-label="Current team configuration">
+        <div><dt>{{ nightUsesSelectedRoster ? 'Players selected' : 'Players signed in' }}</dt><dd>{{ nightConfigurationRoster.length }}</dd></div>
+        <div><dt>Courts available</dt><dd>{{ nightMaximumCourts ?? '–' }}</dd></div>
+        <div><dt>Teams</dt><dd>{{ plan?.teams ?? '–' }}</dd></div>
+        <div><dt>Matchups</dt><dd>{{ plan?.matchups ?? '–' }}</dd></div>
+        <div><dt>Players participating</dt><dd>{{ nightCapacityError ? '–' : plan?.assigned ?? '–' }}</dd></div>
+        <div><dt>Byes</dt><dd>{{ plan?.byes ?? '–' }}</dd></div>
+      </dl>
+      @if (nightCapacityError) { <p class="night-config-warning" role="status">{{ nightCapacityError }}</p> }
     }
     @if (nightAttendanceError) {
       <p role="alert">{{ nightAttendanceError }}</p>
@@ -364,16 +369,21 @@ Apply Top Players (Male Standings)
         @for (option of nightSuggestions; track option.title) {
           <article>
             <h4>{{ option.title }}</h4>
-            <p>{{ option.plan.matchups }} courts · {{ option.plan.matchups }} matchups · {{ option.plan.teams }} teams</p>
-
-            <p>{{ option.plan.assigned }} playing · {{ option.plan.byes }} byes</p>
+            <dl class="night-suggestion-stats">
+              <div><dt>Players participating</dt><dd>{{ option.plan.assigned }}</dd></div>
+              <div><dt>Byes</dt><dd>{{ option.plan.byes }}</dd></div>
+            </dl>
+            <p class="night-matchup-count">{{ option.plan.matchups }} {{ option.plan.matchups === 1 ? 'matchup' : 'matchups' }}</p>
+            @if (option.plan.pairingMayVary) { <small>Example pairing</small> }
+            <ul class="night-matchup-breakdown">
+              @for (pair of option.plan.breakdown; track $index) {
+                <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
+              }
+            </ul>
             @if (option.plan.extraByes) { <p>Choose {{ option.plan.extraByes }} additional byes in Step 5.</p> }
-            @if (option.plan.threes === option.plan.teams) { <p>{{ option.plan.matchups }} matchups of 3 vs 3</p> }
-            @else if (option.plan.fours === option.plan.teams) { <p>{{ option.plan.matchups }} matchups of 4 vs 4</p> }
-            @else { <p>Up to {{ (option.plan.threes - option.plan.threes % 2) / 2 }} of 3 vs 3 and {{ (option.plan.fours - option.plan.fours % 2) / 2 }} of 4 vs 4.</p> }
             <details><summary>Details</summary>
-              <p>Team sizes {{ option.plan.minSize }}–{{ option.plan.maxSize }} · {{ option.plan.threes }} teams of 3 · {{ option.plan.fours }} teams of 4</p>
-              @if (option.plan.threes % 2) { <p>At least one mixed-size matchup.</p> }
+              <p>{{ option.plan.teams }} teams on {{ option.plan.matchups }} courts.</p>
+              @if (option.plan.pairingMayVary) { <p>The actual pairings depend on player balance and teammate restrictions.</p> }
             </details>
             <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
           </article>
@@ -496,7 +506,12 @@ Apply Top Players (Male Standings)
     @if (scoreEditorFeedback) { <p role="status">{{ scoreEditorFeedback }}</p> }
     @if (generationFeedback) { <p role="status">{{ generationFeedback }}</p> }
     @if (listOfTeams.length) {
-      <p>{{ matchupCount }} courts used · {{ nightDrawMatchupSizes.threes }} of 3 vs 3 · {{ nightDrawMatchupSizes.fours }} of 4 vs 4 · {{ byePlayers.length }} byes</p>
+      <p>{{ matchupCount }} courts used · {{ byePlayers.length }} byes</p>
+      <ul class="night-matchup-breakdown">
+        @for (pair of nightDrawMatchupSizes; track $index) {
+          <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
+        }
+      </ul>
       <div><button mat-stroked-button type="button" (click)="replayNightProposal()">{{ isScrambleSaved ? 'Replay Saved Draw' : 'Replay Draw' }}</button></div>
       <ul class="night-preparation-grid night-roster">
         @for (team of listOfTeams; track team.sortingId) {
