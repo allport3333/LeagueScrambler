@@ -280,7 +280,7 @@ withPickupTestHost(async origin => {
         await expect(button('Continue to Scores')).toBeEnabled();
         await expect(button('Regenerate')).toHaveCount(0);
         await expect(button('Print Matchups')).toBeEnabled();
-        await expect(button('View All Matchups')).toHaveCount(0);
+        await expect(button('Show All Matchups')).toHaveCount(0);
         await expect(button('Show Fewer Matchups')).toHaveCount(0);
         const savedNames = await page.locator('.night-draw-pair li').allTextContents();
         await verifyPrintedPlayers(savedNames.map(entry => entry.match(/Night Player \d+/)[0]));
@@ -599,7 +599,8 @@ withPickupTestHost(async origin => {
         await expect(button('Save Scramble')).toBeEnabled();
         const drawResults = page.locator('.night-draw-results');
         const matchupCards = drawResults.locator('.night-draw-matchups article');
-        await expect(matchupCards).toHaveCount(4);
+        await expect(matchupCards).toHaveCount(8);
+        await expect(button('Show Fewer Matchups')).toBeVisible();
         const resultStat = label => drawResults.locator('dl > div').filter({has:page.getByText(label,{exact:true})}).locator('dd');
         await expect(resultStat('Teams generated')).toHaveText('16');
         await expect(resultStat('Matchups generated')).toHaveText('8');
@@ -607,9 +608,6 @@ withPickupTestHost(async origin => {
         await button('Regenerate').click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Generate a new proposal',exact:true}).click();
         await expect(button('Save Scramble')).toBeEnabled();
-        await expect(matchupCards).toHaveCount(4);
-        for (const width of widths) await capture('king-queen-preview-collapsed',width);
-        await button('View All Matchups').click();
         await expect(matchupCards).toHaveCount(8);
         const assignments = await matchupCards.allTextContents();
         const printedPlayers = (await matchupCards.locator('li').allTextContents()).map(entry => entry.match(/Roster Player \d+/)[0]);
@@ -622,7 +620,8 @@ withPickupTestHost(async origin => {
         assert.deepEqual(await matchupCards.allTextContents(),assignments);
         await button('Show Fewer Matchups').click();
         await expect(matchupCards).toHaveCount(4);
-        await button('View All Matchups').click();
+        for (const width of widths) await capture('king-queen-preview-collapsed',width);
+        await button('Show All Matchups').click();
         assert.deepEqual(await matchupCards.allTextContents(),assignments);
         await button('Show Fewer Matchups').click();
         await button('Save Scramble').click();
@@ -635,7 +634,8 @@ withPickupTestHost(async origin => {
         await expect(matchupCards).toHaveCount(4);
         await page.reload({waitUntil:'domcontentloaded'});
         await step(7);
-        await expect(matchupCards).toHaveCount(4);
+        await expect(matchupCards).toHaveCount(8);
+        assert.deepEqual((await matchupCards.locator('li').allTextContents()).map(entry => entry.match(/Roster Player \d+/)[0]),printedPlayers);
         await button('Continue to Scores').click(); await step(8);
         const largeRounds = page.locator('.desktop-round-input');
         await expect(largeRounds).toHaveCount(80);
@@ -672,7 +672,11 @@ withPickupTestHost(async origin => {
         await continueWizard(6);
         await expect(selectedSummary).toHaveText('59 selected players');
         await continueWizard(7);
-        await button('Generate Teams').click();
+        await button('Watch the Draw').click();
+        await draw.getByRole('button',{name:/skip/i}).click();
+        await draw.getByRole('button',{name:'Exit presentation',exact:true}).click();
+        await expect(matchupCards).toHaveCount(8);
+        await expect(button('Show Fewer Matchups')).toBeVisible();
         await expect(button('Save Scramble')).toBeEnabled();
         await button('Save Scramble').click();
         await expect(button('Print Matchups')).toBeEnabled();
