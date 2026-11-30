@@ -110,7 +110,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightTargetPlaying: number | null = null;
     nightNoByes = false;
     nightAttendanceBusy = false;
-    nightAttendanceApplied = '';
     nightRosterSearch = '';
     nightTopExpanded = true;
     nightTopSource: 'stored' | 'standings' = 'stored';
@@ -178,15 +177,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     get nightReviewReady(): boolean { return this.nightParticipantsEstablished && !this.nightAttendanceBusy; }
-
-    get nightReadyCount(): number { return this.selectedList.filter(player => !player.isByePlayer).length; }
-
-    get nightRosterDiffers(): boolean {
-        const eligible = this.eligibleNightSignIns();
-        return this.nightAttendanceLoaded && this.nightParticipantsEstablished &&
-            (eligible.length !== this.selectedList.length ||
-             eligible.some(player => !this.isPlayerInSelectedList(player)));
-    }
 
     get nightUsesSelectedRoster(): boolean { return this.nightParticipantsEstablished || this.selectedList.length > 0; }
 
@@ -300,15 +290,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         try {
             const attendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(this.leagueId, date));
             if (this.scoreDestroyed) return;
-            if (this.nightAttendanceLoaded && this.nightParticipantsEstablished) {
-                const before = new Set(this.nightAttendance.map(player => player.id));
-                const after = new Set(attendance.map(player => player.id));
-                const added = attendance.filter(player => !before.has(player.id)).length;
-                const removed = this.nightAttendance.filter(player => !after.has(player.id)).length;
-                this.nightAttendanceApplied = added || removed
-                    ? 'Attendance changed. ' + added + ' added, ' + removed + ' removed. Review the draw roster in Step 5.'
-                    : '';
-            }
             this.nightAttendance = attendance;
             this.nightAttendanceLoaded = true;
             if (this.nightStep === 3 && !this.nightParticipantsEstablished) this.setNightParticipantPool();
@@ -318,15 +299,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
     canPrepareNightDraw(): boolean {
         return this.selectedList.length > 0 && !this.nightCapacityError;
-    }
-
-    async useNightAttendance(): Promise<void> {
-        if (!this.nightAttendanceLoaded || this.nightAttendanceBusy) return;
-        if (!await this.confirmAction({title:'Reset the draw roster?',
-            message:'This replaces participation choices for the upcoming draw with the current eligible sign-ins. Attendance and saved scrambles are kept.',
-            action:'Reset draw roster'})) return;
-        this.setNightParticipantPool();
-        this.nightAttendanceApplied = 'Draw roster reset to the current sign-ins.';
     }
 
     private eligibleNightSignIns(): Player[] {

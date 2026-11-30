@@ -48,7 +48,7 @@ withPickupTestHost(async origin => {
         const widths=[390,430,768,1024,1440,1920,2560];
         const step = index => expect(page.getByRole('heading',{name:new RegExp('^Step '+index+' ·')})).toBeVisible();
         const button = name => page.getByRole('button',{name,exact:true});
-        const reviewCount = label => page.locator('.night-review-counts div').filter({hasText:label}).locator('dd');
+        const reviewCount = page.locator('.night-review-count dd');
         const continueWizard = async n => {await button('Save and Continue').click(); await step(n);};
         const capture=async (name,width)=> {
             await page.setViewportSize({width,height:900});
@@ -129,9 +129,9 @@ withPickupTestHost(async origin => {
         await expect(page.getByRole('checkbox',{name:'No Byes'})).not.toBeChecked();
         await page.getByRole('checkbox',{name:'No Byes'}).check();
         await capture('king-queen-configuration',430); await continueWizard(3);
-        await expect(reviewCount('Ready for Draw')).toHaveText('8');
+        await expect(reviewCount).toHaveText('8');
         await button('Refresh Attendance').click();
-        await expect(reviewCount('Signed In')).toHaveText('8');
+        await expect(button('Reset to Signed In Roster')).toHaveCount(0);
         await page.getByRole('searchbox',{name:'Search sign-ins'}).fill('Night Player 0');
         await expect(page.locator('.night-attendance-roster li')).toHaveCount(1);
         await page.getByRole('searchbox',{name:'Search sign-ins'}).clear();
@@ -323,7 +323,7 @@ withPickupTestHost(async origin => {
         await page.getByLabel('Maximum Courts Available').fill('1');
         await expect(page.locator('app-wizard-steps option[value="1"]')).toContainText('✓');
         await continueWizard(3);
-        await expect(reviewCount('Ready for Draw')).toHaveText('2');
+        await expect(reviewCount).toHaveText('2');
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(9);
         await button('Go Home').click();
@@ -379,6 +379,10 @@ withPickupTestHost(async origin => {
         await button('Unlock Sign In').click();
         await button('Sign In Everyone').click();
         await button('Confirm Sign In Everyone').click();
+        for (let i=0;i<2;i++) await json(api('post','/api/ScrambleData/AddPlayer/'+large.leagueName,
+            {firstName:'Extra Player '+i,lastName:token,gender:'Male',isMale:true}));
+        await page.reload({waitUntil:'domcontentloaded'});
+        await step(1);
         await continueWizard(2);
         await expect(page.getByText('Based on 61 signed-in players')).toBeVisible();
         const courtLimit = page.getByLabel('Maximum Courts Available');
@@ -397,8 +401,9 @@ withPickupTestHost(async origin => {
         await expect(page.locator('.night-config-stats div').filter({hasText:'Players participating'}).locator('dd')).toHaveText('61');
         await expect(page.getByRole('article').filter({hasText:'Maximum participation'}).locator('.night-matchup-breakdown')).toContainText('1 game of 4 vs 3');
         await continueWizard(3);
-        await expect(reviewCount('Signed In')).toHaveText('61');
-        await expect(reviewCount('Ready for Draw')).toHaveText('61');
+        await expect(reviewCount).toHaveText('61');
+        await expect(page.getByText('Ready for Draw',{exact:true})).toHaveCount(0);
+        await expect(button('Reset to Signed In Roster')).toHaveCount(0);
         await capture('king-queen-61-roster',390);
         await capture('king-queen-61-roster',1440);
         await continueWizard(4); await continueWizard(5);
@@ -406,31 +411,35 @@ withPickupTestHost(async origin => {
         await expect(excluded).toHaveAttribute('aria-selected','true');
         await excluded.locator('.desktop-player-name').click();
         await expect(excluded).toHaveAttribute('aria-selected','false');
+        for (let i=0;i<2;i++) {
+            const extra = page.locator('.roster-player').filter({hasText:'Extra Player '+i+' '+token});
+            await expect(extra).toHaveAttribute('aria-selected','false');
+            await extra.locator('.desktop-player-name').click();
+            await expect(extra).toHaveAttribute('aria-selected','true');
+        }
         const wizardStep = name => page.locator('app-wizard-steps').getByRole('button',{name});
         await wizardStep(/Review Signed In Players/).click();
-        await expect(reviewCount('Signed In')).toHaveText('61');
-        await expect(reviewCount('Ready for Draw')).toHaveText('60');
+        await expect(reviewCount).toHaveText('61');
+        await expect(page.locator('.night-attendance-roster li')).toHaveCount(61);
+        await expect(page.locator('.night-attendance-roster')).not.toContainText('Extra Player');
+        await expect(button('Reset to Signed In Roster')).toHaveCount(0);
         await button('Refresh Attendance').click();
         await expect(button('Refresh Attendance')).toBeEnabled();
-        await expect(reviewCount('Ready for Draw')).toHaveText('60');
-        await button('Reset to Signed In Roster').click();
-        await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
-        await expect(reviewCount('Ready for Draw')).toHaveText('60');
+        await expect(reviewCount).toHaveText('61');
+        await capture('king-queen-roster-with-manual-selections',390);
+        await capture('king-queen-roster-with-manual-selections',1440);
         await wizardStep(/Select Players and Adjust Priorities/).click();
         await expect(excluded).toHaveAttribute('aria-selected','false');
-        await wizardStep(/Review Signed In Players/).click();
-        await button('Reset to Signed In Roster').click();
-        await page.getByRole('alertdialog').getByRole('button',{name:'Reset draw roster',exact:true}).click();
-        await expect(reviewCount('Ready for Draw')).toHaveText('61');
-        await wizardStep(/Select Players and Adjust Priorities/).click();
-        await expect(excluded).toHaveAttribute('aria-selected','true');
-        await excluded.locator('.desktop-player-name').click();
-        await expect(excluded).toHaveAttribute('aria-selected','false');
+        for (let i=0;i<2;i++) {
+            const extra = page.locator('.roster-player').filter({hasText:'Extra Player '+i+' '+token});
+            await expect(extra).toHaveAttribute('aria-selected','true');
+            await extra.locator('.desktop-player-name').click();
+        }
         await continueWizard(6);
         await page.reload({waitUntil:'domcontentloaded'});
         await step(6);
         await wizardStep(/Review Signed In Players/).click();
-        await expect(reviewCount('Ready for Draw')).toHaveText('60');
+        await expect(reviewCount).toHaveText('61');
         await wizardStep(/Scramble Options/).click();
         await continueWizard(7);
         await button('Generate Teams').click();
@@ -446,7 +455,17 @@ withPickupTestHost(async origin => {
         await button('Continue to Scores').click(); await step(8);
         await button('Create Another Scramble').click(); await step(2);
         await continueWizard(3);
-        await expect(reviewCount('Ready for Draw')).toHaveText('60');
+        await expect(reviewCount).toHaveText('61');
+        await continueWizard(4);
+        await continueWizard(5);
+        const nextExcluded = page.locator('.roster-player').filter({hasText:'Roster Player 59 '+token});
+        await expect(nextExcluded).toHaveAttribute('aria-selected','true');
+        await nextExcluded.locator('.desktop-player-name').click();
+        await expect(nextExcluded).toHaveAttribute('aria-selected','false');
+        const previousDraws = await json(api('get','/api/leagues/'+large.id+'/night-workflows/kq/'+today+'/scrambles'));
+        assert.deepEqual(previousDraws,recorded);
+        const finalAttendance = await json(api('get','/api/ScrambleData/GetSignedInPlayers?leagueId='+large.id+'&date='+today));
+        assert.deepEqual(finalAttendance,attendanceRows);
         await page.goto(origin+'/scrambler?leagueId='+large.id,{waitUntil:'domcontentloaded'});
         await expect(page.getByText('Scramble Rules',{exact:true})).toBeVisible();
         await expect.poll(() => page.evaluate(() => {

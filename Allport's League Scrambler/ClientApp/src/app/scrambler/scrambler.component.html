@@ -410,20 +410,13 @@ Apply Top Players (Male Standings)
 }
 @if (nightStep === 3) {
   <section class="night-preparation night-attendance-review">
-    <p>Review this night’s attendance. Adjust who plays in Step 5.</p>
-    @if (nightAttendanceBusy) { <p role="status">Loading attendance…</p> }
-    <dl class="night-review-counts" aria-label="Attendance and draw counts">
-      <div><dt>Signed In</dt><dd>{{ nightAttendanceLoaded ? nightAttendance.length : '–' }}</dd></div>
-      <div><dt>Ready for Draw</dt><dd>{{ nightAttendanceLoaded ? nightReadyCount : '–' }}</dd></div>
+    <dl class="night-review-count">
+      <dt>Players Signed In</dt>
+      <dd>{{ nightAttendanceLoaded ? nightAttendance.length : '–' }}</dd>
     </dl>
     <div class="night-preparation-actions">
-      <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy || !nightInputsReady" (click)="reviewNightAttendance(nightDate)">Refresh Attendance</button>
-      @if (nightRosterDiffers) {
-        <button mat-button type="button" [disabled]="nightAttendanceBusy" (click)="useNightAttendance()">Reset to Signed In Roster</button>
-      }
+      <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy || !nightInputsReady" (click)="reviewNightAttendance(nightDate)">{{ nightAttendanceBusy ? 'Loading attendance…' : 'Refresh Attendance' }}</button>
     </div>
-    @if (nightRosterDiffers) { <p>The draw roster has different players from the signed-in roster.</p> }
-    @if (nightAttendanceApplied) { <p role="status">{{ nightAttendanceApplied }}</p> }
     @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
     @if (nightAttendance.length) {
       <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
