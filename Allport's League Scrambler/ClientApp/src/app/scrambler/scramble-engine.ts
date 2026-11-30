@@ -31,6 +31,7 @@ export interface ScrambleInput {
     maxTeamSize?: number;
     numberOfTeams?: number;
     maximumCourts?: number;
+    noByes?: boolean;
     balancePriorities?: boolean;
     topIds?: number[];
     lowIds?: number[];
@@ -294,6 +295,8 @@ export async function generateScramble(input: ScrambleInput, random: RandomInt =
             return finish('cancelled', 'Generation canceled.');
         const players = input.players.filter(p => !p.isByePlayer);
         result.byes = input.players.filter(p => p.isByePlayer);
+        if (input.noByes && result.byes.length)
+            return finish('invalid-configuration', 'No Byes requires every selected player to play. Remove the bye designations or turn off No Byes.');
         let caps: number[];
         try {
             caps = capacitiesFor(players.length, input.maxTeamSize, input.numberOfTeams);
@@ -303,9 +306,9 @@ export async function generateScramble(input: ScrambleInput, random: RandomInt =
                 const courts = Math.ceil(caps.length / 2);
                 if (courts > input.maximumCourts)
                     throw new Error(caps.length + ' teams require ' + courts + ' courts. Only ' + input.maximumCourts + ' courts are available.');
-                if (caps.length % 2 || caps.some(size => size < 2 || size > 10))
-                    throw new Error('A simultaneous draw needs an even number of teams with two to ten players each.');
             }
+            if ((input.noByes || input.maximumCourts != null) && (caps.length % 2 || caps.some(size => size < 2 || size > 10)))
+                throw new Error('A simultaneous draw needs an even number of teams with two to ten players each.');
         }
         catch (error) {
             return finish('invalid-configuration', error.message);

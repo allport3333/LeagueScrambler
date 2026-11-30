@@ -30,6 +30,9 @@ async function run(config,seed=1234567){const before=JSON.stringify(config.playe
   const roster=pool(total,Math.floor(total*.7));roster.slice(playing).forEach(player=>player.isByePlayer=true);
   const config=input(roster,{maximumCourts:limit,maxTeamSize:maximum,topIds:[1,2],configuredTop:[{playerId:1,rank:1},{playerId:2,rank:2}],prohibitedPairs:['1:2','3:4']});
   const result=await run(config);valid(config,result);
+  const strict=await run({...config,noByes:true});
+  if(playing===total){valid(config,strict);assert.equal(strict.byes.length,0);assert.equal(strict.teams.flat().length,total);}
+  else {assert.equal(strict.status,'invalid-configuration');assert.equal(strict.teams.length,0);}
   assert.equal(result.teams.length,teams);assert.equal(result.teams.flat().length,playing);assert.equal(result.byes.length,total-playing);
   const proposed=e.matchupSizeBreakdown(e.capacitiesFor(playing,maximum));
   const generated=e.matchupSizeBreakdown(result.teams.map(team=>team.length));
@@ -40,7 +43,7 @@ async function run(config,seed=1234567){const before=JSON.stringify(config.playe
   if(total===63 && playing===63)assert.deepEqual(generated,[{first:4,second:4,count:7},{first:4,second:3,count:1}]);
  }
  for(const [players,cap,teams] of [[63,8,20],[61,8,18],[63,8,15],[8,0,2],[24,2,8]]){
-  assert.equal((await run(input(pool(players),{maximumCourts:cap,numberOfTeams:teams}))).status,'invalid-configuration');
+  assert.equal((await run(input(pool(players),{maximumCourts:cap,numberOfTeams:teams,noByes:true}))).status,'invalid-configuration');
  }
  checks.push('Court capacity protects simultaneous draws; verified 24, 61 and 63 players, mixed and uniform sizes, explicit byes, Top priorities and strict teammate history.');
  const people=pool(16);people[0].firstName=people[1].firstName='Same';people[0].lastName=people[1].lastName='Name';

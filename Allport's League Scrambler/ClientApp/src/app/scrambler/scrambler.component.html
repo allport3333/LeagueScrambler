@@ -55,6 +55,10 @@
               <input matInput type="number" inputmode="numeric" min="1" max="20" step="1" [(ngModel)]="nightMaximumCourts" [disabled]="!nightInputsReady">
               <mat-hint>One matchup per court</mat-hint>
             </mat-form-field>
+            <div class="night-no-byes">
+              <mat-checkbox [(ngModel)]="nightNoByes" [disabled]="!nightInputsReady" aria-describedby="night-no-byes-help">No Byes</mat-checkbox>
+              <p id="night-no-byes-help">Require every selected player to participate in the scramble.</p>
+            </div>
           }
           <ng-template #teamConfigurationHelp>
             <h2 mat-dialog-title id="team-configuration-help-title">Team Configuration</h2>
@@ -363,34 +367,43 @@ Apply Top Players (Male Standings)
       <p role="alert">{{ nightAttendanceError }}</p>
       <button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)">Refresh Sign Ins</button>
     }
-    @if (nightSuggestions.length) {
-      <h3 class="night-suggestion-heading">Suggested configurations</h3>
-      <div class="night-preparation-grid">
-        @for (option of nightSuggestions; track option.title) {
+    @let suggestions = nightSuggestions;
+    <ng-template #suggestionCards let-options>
+      <div class="night-preparation-grid night-suggestions-grid">
+        @for (option of options; track option.title) {
           <article>
             <h4>{{ option.title }}</h4>
-            <dl class="night-suggestion-stats">
-              <div><dt>Players participating</dt><dd>{{ option.plan.assigned }}</dd></div>
-              <div><dt>Byes</dt><dd>{{ option.plan.byes }}</dd></div>
-            </dl>
-            <p class="night-matchup-count">{{ option.plan.matchups }} {{ option.plan.matchups === 1 ? 'matchup' : 'matchups' }}</p>
+            <p class="night-game-total"><strong>{{ option.plan.matchups }}</strong> {{ option.plan.matchups === 1 ? 'game' : 'games' }}</p>
             @if (option.plan.pairingMayVary) { <small>Example pairing</small> }
             <ul class="night-matchup-breakdown">
               @for (pair of option.plan.breakdown; track $index) {
                 <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
               }
             </ul>
-            @if (option.plan.extraByes) { <p>Choose {{ option.plan.extraByes }} additional byes in Step 5.</p> }
+            <p class="night-game-support">{{ option.plan.assigned }} playing · {{ option.plan.matchups }} courts
+              @if (option.plan.byes) { · {{ option.plan.byes }} byes }
+            </p>
             <details><summary>Details</summary>
-              <p>{{ option.plan.teams }} teams on {{ option.plan.matchups }} courts.</p>
-              @if (option.plan.pairingMayVary) { <p>The actual pairings depend on player balance and teammate restrictions.</p> }
+              <p>{{ option.plan.teams }} teams. The generator checks player balance and teammate restrictions.</p>
+              @if (option.plan.extraByes) { <p>Mark {{ option.plan.extraByes }} additional byes in Step 5 to use this option.</p> }
+              @if (option.plan.pairingMayVary) { <p>Actual pairings can differ from this example.</p> }
             </details>
             <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
           </article>
         }
       </div>
-      <details><summary>How matchups are formed</summary>
-        <p>Scrambler V2 pairs teams by similar composition and supports different team sizes in a matchup. Byes are excluded from team positions. Top players, gender balance, and selected teammate restrictions affect the final draw. A restriction that cannot be satisfied is reported during generation.</p>
+    </ng-template>
+    @if (suggestions.roster.length) {
+      <h3 class="night-suggestion-heading">Suggested configurations</h3>
+      <ng-container *ngTemplateOutlet="suggestionCards; context: {$implicit: suggestions.roster}" />
+      @if (suggestions.roster.length < 3) { <p class="night-config-warning">Some team-size preferences share a configuration or have no distinct option for this roster.</p> }
+    } @else if (nightConfigurationRoster.length && hasNightCourtLimit && !suggestions.byes.length) {
+      <p class="night-config-warning">No suggested configuration can seat this roster. Increase courts, change team size or review the selected roster.</p>
+    }
+    @if (suggestions.byes.length) {
+      <details class="night-optional-byes"><summary>Options that require byes</summary>
+        <p>Choose who sits out in Step 5. Applying a configuration keeps the selected roster intact.</p>
+        <ng-container *ngTemplateOutlet="suggestionCards; context: {$implicit: suggestions.byes}" />
       </details>
     }
   </section>

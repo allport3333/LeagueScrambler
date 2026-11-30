@@ -1030,3 +1030,13 @@ button[disabled].apply-top-button {
     .night-preparation-grid:has(article) { grid-template-columns: 1fr; }
     .night-preparation-grid article button { width: 100%; }
 }
+
+.night-no-byes { text-align: center; margin: .5rem auto; }
+.night-no-byes p, .night-game-support { font-size: .85rem; color: var(--hub-muted,#52677c); }
+.night-game-total { display: grid; line-height: 1.15; }
+.night-game-total strong { font-size: 2rem; }
+.night-suggestions-grid .night-matchup-breakdown { font-weight: 650; }
+.night-optional-byes { width: min(100%,64rem); margin-inline: auto; }
+.night-optional-byes > p { margin-block: .5rem; }
+
+.night-suggestions-grid:has(> article:only-child) { width: min(100%, 24rem); }

@@ -113,7 +113,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
             var numbers = (draw.AvoidScrambles ?? Array.Empty<int>()).Distinct().ToArray();
             if (!MatchesReviewedSettings(night.Configuration, participants, byes, numbers, draw.AllowRepeats))
-                return Conflict(new { message = "The draw differs from the saved participants or history options. Review and save those settings before generating again." });
+                return Conflict(new { message = "The draw differs from the saved participants, bye rules, or history options. Review and save those settings before generating again." });
             if (numbers.Length > 150) return BadRequest(new { message = "Select no more than 150 prior scrambles." });
             if (numbers.Length != 0)
             {
@@ -175,6 +175,9 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 using var document = JsonDocument.Parse(configuration);
                 var settings = document.RootElement;
+                if (settings.TryGetProperty("noByes", out var noByes) &&
+                    (noByes.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                     noByes.ValueKind == JsonValueKind.True && byes.Length != 0)) return false;
                 var players = settings.GetProperty("players").EnumerateArray().ToArray();
                 if (settings.TryGetProperty("targetPlaying", out var target) && target.ValueKind != JsonValueKind.Null &&
                     target.GetInt32() != participants.Length - byes.Length) return false;

@@ -86,6 +86,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         settings.topSource ??= 'stored';
         settings.maximumCourts ??= null;
         settings.targetPlaying ??= null;
+        settings.noByes ??= false;
         return JSON.stringify(this.scrambler.captureNightSettings()) !== JSON.stringify(settings);
     }
     get completeScores(): boolean { return this.scrambles.length > 0 && this.scrambles.every(row => row.expectedGames > 0 && row.expectedGames === row.scoredGames); }
