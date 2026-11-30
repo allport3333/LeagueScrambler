@@ -48,6 +48,30 @@ withPickupTestHost(async origin => {
         const widths=[390,430,768,1024,1440,1920,2560];
         const step = index => expect(page.getByRole('heading',{name:new RegExp('^Step '+index+'(?: ·|:)')})).toBeVisible();
         const button = name => page.getByRole('button',{name,exact:true});
+        const verifyPrintedPlayers = async expectedNames => {
+            const previousOpen = await page.evaluateHandle(() => window.open);
+            try {
+                await page.evaluate(() => {
+                    window.open = () => {
+                        const preview = document.createElement('iframe');
+                        preview.id = 'test-matchup-print';
+                        preview.hidden = true;
+                        document.body.append(preview);
+                        const target = preview.contentWindow;
+                        target.focus = target.print = target.close = () => {};
+                        return target;
+                    };
+                });
+                await button('Print Matchups').click();
+                const printed = page.frameLocator('#test-matchup-print').locator('body');
+                for (const name of expectedNames) {
+                    await expect(printed).toContainText(name);
+                }
+            } finally {
+                await page.evaluate(open => { window.open = open; document.querySelector('#test-matchup-print')?.remove(); },previousOpen);
+                await previousOpen.dispose();
+            }
+        };
         const reviewCount = page.locator('.night-review-count dd');
         const continueWizard = async n => {await button('Save and Continue').click(); await step(n);};
         const capture=async (name,width)=> {
@@ -240,6 +264,7 @@ withPickupTestHost(async origin => {
         assert.equal(firstAgain[0].scoredGames,5);
         await draw.getByRole('button',{name:'Exit presentation',exact:true}).click();
         await expect(draw).toBeHidden();
+        for (const width of widths) await capture('king-queen-after-watch',width);
         const starMarks = page.locator('.night-draw-pair .draw-top-star');
         await expect(starMarks.first()).toBeVisible();
         await expect(starMarks.first()).toHaveAttribute('aria-hidden','true');
@@ -256,30 +281,7 @@ withPickupTestHost(async origin => {
         await expect(button('Regenerate')).toHaveCount(0);
         await expect(button('Print Matchups')).toBeEnabled();
         const savedNames = await page.locator('.night-draw-pair li').allTextContents();
-        const previousOpen = await page.evaluateHandle(() => window.open);
-        try {
-            await page.evaluate(() => {
-                window.open = () => {
-                    const preview = document.createElement('iframe');
-                    preview.id = 'test-matchup-print';
-                    preview.hidden = true;
-                    document.body.append(preview);
-                    const target = preview.contentWindow;
-                    target.focus = target.print = target.close = () => {};
-                    return target;
-                };
-            });
-            await button('Print Matchups').click();
-            const printed = page.frameLocator('#test-matchup-print').locator('body');
-            for (const entry of savedNames) {
-                const match = entry.match(/Night Player \d+/);
-                assert.ok(match);
-                await expect(printed).toContainText(match[0]);
-            }
-        } finally {
-            await page.evaluate(open => { window.open = open; document.querySelector('#test-matchup-print')?.remove(); },previousOpen);
-            await previousOpen.dispose();
-        }
+        await verifyPrintedPlayers(savedNames.map(entry => entry.match(/Night Player \d+/)[0]));
         for (const width of widths) await capture('king-queen-saved-draw',width);
         await page.setViewportSize({width:1440,height:900});
         await button('Watch Again').click();
@@ -593,9 +595,34 @@ withPickupTestHost(async origin => {
         await continueWizard(7);
         await button('Generate Teams').click();
         await expect(button('Save Scramble')).toBeEnabled();
-        await expect(page.locator('.night-draw-results').getByText('16 teams · 8 matchups',{exact:true})).toBeVisible();
+        const drawResults = page.locator('.night-draw-results');
+        const matchupCards = drawResults.locator('.night-draw-matchups article');
+        const resultStat = label => drawResults.locator('dl > div').filter({has:page.getByText(label,{exact:true})}).locator('dd');
+        await expect(resultStat('Teams generated')).toHaveText('16');
+        await expect(resultStat('Matchups generated')).toHaveText('8');
+        await expect(resultStat('Players assigned')).toHaveText('61');
+        await button('Regenerate').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Generate a new proposal',exact:true}).click();
+        await expect(button('Save Scramble')).toBeEnabled();
+        await expect(matchupCards).toHaveCount(4);
+        for (const width of widths) await capture('king-queen-preview-collapsed',width);
+        await button('View All Matchups').click();
+        await expect(matchupCards).toHaveCount(8);
+        const assignments = await matchupCards.allTextContents();
+        const printedPlayers = (await matchupCards.locator('li').allTextContents()).map(entry => entry.match(/Roster Player \d+/)[0]);
+        for (const width of widths) await capture('king-queen-preview-expanded',width);
+        await button('Collapse Matchup Preview').click();
+        await expect(matchupCards).toHaveCount(4);
+        await button('View All Matchups').click();
+        assert.deepEqual(await matchupCards.allTextContents(),assignments);
+        await button('Collapse Matchup Preview').click();
         await button('Save Scramble').click();
         await expect(button('Print Matchups')).toBeEnabled();
+        await drawResults.getByText('Print Settings',{exact:true}).click();
+        await drawResults.getByRole('combobox',{name:'Matchups Per Page'}).click();
+        await page.getByRole('option',{name:'2 Matchups',exact:true}).click();
+        await drawResults.getByText('Print Settings',{exact:true}).click();
+        await verifyPrintedPlayers(printedPlayers.map(name => new RegExp(name + '\\s*' + token)));
         await button('Continue to Scores').click(); await step(8);
         const largeRounds = page.locator('.desktop-round-input');
         await expect(largeRounds).toHaveCount(80);

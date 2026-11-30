@@ -615,35 +615,62 @@ Apply Top Players (Male Standings)
     @if (listOfTeams.length && !scoreEditorLoading) {
       <section #nightDrawResults tabindex="-1" class="night-draw-results" aria-labelledby="night-draw-results-heading">
         <h3 id="night-draw-results-heading">{{ savedNightDraw ? 'Scramble ' + savedNightDraw.scrambleNumber : 'Proposed Scramble' }}</h3>
-        <p>{{ savedNightDraw ? 'Saved' : teamSaveBusy ? 'Saving…' : 'Awaiting save' }}</p>
-        <p>{{ listOfTeams.length }} teams · {{ matchupCount }} {{ matchupCount === 1 ? 'matchup' : 'matchups' }}</p>
-        <div class="night-draw-actions">
-          @if (!nightDrawContext?.completed && !isScrambleSaved) {
-            <button mat-flat-button color="primary" type="button" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams">{{ teamSaveBusy ? 'Saving…' : 'Save Scramble' }}</button>
-            <button mat-button type="button" (click)="generateNightDraw(false)" [disabled]="nightDrawOptionsDisabled">Regenerate</button>
-          }
-          <button mat-stroked-button type="button" (click)="replayNightProposal()" [disabled]="generationBusy || teamSaveBusy">Watch Again</button>
-          <button mat-stroked-button type="button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
-          <button mat-button type="button" (click)="openMatchups()">View Matchups</button>
-        </div>
-        <ng-container *ngTemplateOutlet="printSettings"></ng-container>
-        @if (teamSaveFeedback) { <p role="status">{{ teamSaveFeedback }}</p> }
-        <div class="night-draw-matchups">
-          @for (team of listOfTeams; track team.sortingId; let index = $index) {
-            @if (index % 2 === 0) {
-              <article>
-                <h4>Matchup {{ index / 2 + 1 }}</h4>
-                <div class="night-draw-pair">
-                  <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: team}"></ng-container>
-                  <span class="night-matchup-versus">VS</span>
-                  @if (listOfTeams[index + 1]; as opponent) {
-                    <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: opponent}"></ng-container>
-                  }
-                </div>
-              </article>
+        <div class="night-draw-result-controls">
+          <p class="night-draw-save-status" role="status">{{ savedNightDraw ? 'Saved' : teamSaveBusy ? 'Saving…' : 'Awaiting Save' }}</p>
+          <dl class="night-draw-summary">
+            <div><dt>Players assigned</dt><dd>{{ nightAssignedPlayerCount }}</dd></div>
+            <div><dt>Teams generated</dt><dd>{{ listOfTeams.length }}</dd></div>
+            <div><dt>Matchups generated</dt><dd>{{ matchupCount }}</dd></div>
+            @if (nightAssignedTopCount) {
+              <div><dt>Top players assigned</dt><dd>{{ nightAssignedTopCount }}</dd></div>
             }
-          }
+            <div><dt>Courts used</dt><dd>{{ matchupCount }}</dd></div>
+            @if (byePlayers.length) {
+              <div><dt>Byes</dt><dd>{{ byePlayers.length }}</dd></div>
+            }
+          </dl>
+          <div class="night-draw-actions">
+            @if (!nightDrawContext?.completed && !isScrambleSaved) {
+              <button mat-flat-button color="primary" type="button" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams">Save Scramble</button>
+              <button mat-button type="button" (click)="generateNightDraw(false)" [disabled]="nightDrawOptionsDisabled">Regenerate</button>
+            }
+            <button mat-stroked-button type="button" (click)="replayNightProposal()" [disabled]="generationBusy || teamSaveBusy">Watch Again</button>
+          </div>
+          <div class="night-draw-actions night-draw-print-actions">
+            @if (isActionAllowed && !isScrambleSaved && !nightDrawContext?.completed) {
+              <button mat-button type="button" (click)="openMatchups(true)" [disabled]="generationBusy || teamSaveBusy">Modify Teams</button>
+            }
+            <button mat-button type="button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
+            <ng-container *ngTemplateOutlet="printSettings"></ng-container>
+          </div>
+          @if (teamSaveFeedback) { <p role="status">{{ teamSaveFeedback }}</p> }
         </div>
+        <section class="night-draw-preview" aria-labelledby="night-draw-preview-heading">
+          <h4 id="night-draw-preview-heading">{{ nightMatchupsExpanded ? 'All Matchups' : 'Matchup Preview' }}</h4>
+          <div class="night-draw-matchups" id="night-draw-matchup-grid">
+            @for (team of listOfTeams; track team.sortingId; let index = $index) {
+              @if (index % 2 === 0 && (nightMatchupsExpanded || index < nightMatchupPreviewLimit * 2)) {
+                <article>
+                  <h4>Matchup {{ index / 2 + 1 }}</h4>
+                  <div class="night-draw-pair">
+                    <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: team}"></ng-container>
+                    <span class="night-matchup-versus">VS</span>
+                    @if (listOfTeams[index + 1]; as opponent) {
+                      <ng-container *ngTemplateOutlet="nightDrawTeam; context: {$implicit: opponent}"></ng-container>
+                    }
+                  </div>
+                </article>
+              }
+            }
+          </div>
+          @if (matchupCount > nightMatchupPreviewLimit) {
+            <div class="night-draw-actions">
+              <button mat-stroked-button type="button" aria-controls="night-draw-matchup-grid"
+                [attr.aria-expanded]="nightMatchupsExpanded" (click)="nightMatchupsExpanded = !nightMatchupsExpanded"
+                >{{ nightMatchupsExpanded ? 'Collapse Matchup Preview' : 'View All Matchups' }}</button>
+            </div>
+          }
+        </section>
         @if (byePlayers.length) {
           <p class="night-draw-byes">Byes: @for (player of byePlayers; track player.id) { {{ player.firstName }} {{ player.lastName }}{{ $last ? '' : ', ' }} }</p>
         }

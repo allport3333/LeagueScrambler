@@ -791,6 +791,19 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return this.confirmWorkspaceChanges(true, true);
     }
 
+    readonly nightMatchupPreviewLimit = 4;
+    nightMatchupsExpanded = false;
+
+    get nightAssignedPlayerCount(): number {
+        return this.listOfTeams.reduce((count, team) => count + team.players.length, 0);
+    }
+
+    get nightAssignedTopCount(): number {
+        const topIds = this.displayedTopPlayerIds;
+        return this.listOfTeams.reduce((count, team) =>
+            count + team.players.filter(player => topIds.includes(player.id)).length, 0);
+    }
+
     get savedNightDraw() {
         if (!this.listOfTeams.length || !this.isScrambleSaved || this.scoreEditorLoading) return undefined;
         const number = this.scrambleSelected ? this.listOfRetrievedScrambleNumbers[0] : this.scrambleNumber;
@@ -987,6 +1000,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             if (this.usesNightWorkflow) this.nightDrawRequestId = crypto.randomUUID();
             if(this.scoringScramble)this.clearScoreEditor();
             this.savedPrintSignature=null;this.teamSaveFeedback='';this.teamEditingSnapshot=null;this.showTeamSorting=false;this.scrambleSelected=false;this.showSaveRoundScores=false;
+            this.nightMatchupsExpanded = false;
             this.listOfTeams=teams;this.byePlayers=result.byes.map(p=>selected.find(original=>original.id===p.id));this.teamCount=teams.length;this.scrambleNumber=number;
             this.topPlayerCount=result.retainedTopIds.length;this.lowPlayerCount=lowIds.filter(id=>topIds.indexOf(id)<0).length;this.generationResult=result;this.generatedInput=input;this.generatedLeagueId=leagueId;
             this.generatedConfiguration = this.updateConfigurationSignature();
@@ -4152,6 +4166,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.generationResult=null;this.generationAttempt=null;this.generatedInput=null;this.generationFeedback='';
                 this.listOfTeams=this.scoreTeams;
                 this.retrievedListOfTeams=this.scoreTeams.map(team=>({...team}));
+                this.nightMatchupsExpanded = false;
                 this.listOfRetrievedScrambleNumbers=[scramble.scrambleNumber];this.byePlayers=response.byePlayers||[];
                 this.savedPrintSignature=null;this.scrambleSelected=true;
                 this.rememberSavedTeams();
