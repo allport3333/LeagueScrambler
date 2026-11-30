@@ -1,8 +1,73 @@
   @if (workspaceSection === 'scrambler' && !nightStep) {
-    <h2 class="workspace-section-header scrambler-setup-heading">Scrambler Setup</h2>
-    @if (isActionAllowed && selectedLeagueDto?.eventTypeId === 1 && supportsKingQueen) {
-      <p class="text-center"><a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']">Start or Resume King Queen Night</a></p>
+    @if (showManagementNights) {
+      <section class="management-night-panel" aria-labelledby="management-night-heading">
+        <h2 id="management-night-heading">League Night</h2>
+        @if (managementNight) {
+          <p class="management-night-status">
+            <strong>{{ managementNightDay + 'T12:00:00' | date:'longDate' }}</strong>
+            · {{ managementNight.completedUtc ? 'Completed' : 'In progress' }}
+            @if (activeNightScrambles.length) {
+              · {{ activeNightScrambles.length }} {{ activeNightScrambles.length === 1 ? 'scramble' : 'scrambles' }}
+              · {{ managementNightProgress.scored }} of {{ managementNightProgress.expected }} games scored
+            }
+          </p>
+        }
+        @if (managementNightError) { <p role="alert">{{ managementNightError }}</p> }
+        <div class="management-night-controls">
+          <label>
+            {{ managementNightManualDate ? 'League night date' : 'Scheduled or saved night' }}
+            @if (managementNightManualDate) {
+              <input type="date" [(ngModel)]="managementNightChoice" [disabled]="managementNightBusy">
+            } @else {
+              <select [(ngModel)]="managementNightChoice" [disabled]="managementNightBusy">
+                <option value="">{{ managementNightDates.length ? 'Choose a league night' : 'No upcoming date selected' }}</option>
+                @if (managementNightInProgressDates.length) {
+                  <optgroup label="In progress">
+                    @for (date of managementNightInProgressDates; track date) { <option [value]="date">{{ date }}</option> }
+                  </optgroup>
+                }
+                @if (managementNightUnstartedDates.length) {
+                  <optgroup label="Scheduled">
+                    @for (date of managementNightUnstartedDates; track date) { <option [value]="date">{{ date }}</option> }
+                  </optgroup>
+                }
+                @if (managementNightCompletedDates.length) {
+                  <optgroup label="Completed">
+                    @for (date of managementNightCompletedDates; track date) { <option [value]="date">{{ date }}</option> }
+                  </optgroup>
+                }
+              </select>
+            }
+          </label>
+          <button mat-flat-button color="primary" type="button" (click)="chooseManagementNight()"
+            [disabled]="!managementNightChoice || managementNightBusy || initialRosterLoading">
+            {{ managementNightBusy ? 'Loading…' : managementNightCompletedDates.includes(managementNightChoice) ? 'Review Night' : managementNightHasSession ? 'Resume Night' : 'Start Night' }}
+          </button>
+        </div>
+        <div class="management-night-actions">
+          <button mat-button type="button" (click)="managementNightManualDate = !managementNightManualDate" [disabled]="managementNightBusy">{{ managementNightManualDate ? 'Show Scheduled Nights' : 'Enter Another Date' }}</button>
+          <a mat-stroked-button [routerLink]="['/king-queen',leagueId,'wizard']" [queryParams]="managementNight ? {date: managementNightDay} : {}">Open King Queen Wizard</a>
+          @if (managementNightError) { <button mat-button type="button" (click)="reloadManagementNights()" [disabled]="managementNightBusy">Refresh League Nights</button> }
+          @if (managementNight) {
+            <button mat-button type="button" (click)="showManagementScrambleHistory()" [disabled]="managementNightBusy">View League Scramble History</button>
+            @if (activeNightScrambles.length) {
+              <button mat-stroked-button type="button" (click)="showManagementNightScores()">View Night Scores</button>
+            }
+            @if (!managementNight.completedUtc && nightAttendanceEdit) {
+              <button mat-stroked-button type="button" (click)="saveManagementAttendance()" [disabled]="managementNightBusy || generationBusy || teamSaveBusy">Save Attendance Changes</button>
+            }
+            @if (!managementNight.completedUtc) {
+              <button mat-flat-button color="primary" type="button" (click)="completeManagementNight()"
+                [disabled]="managementNightBusy || scoreEditsPending || scoreSaveBusy || generationBusy || teamSaveBusy || !!nightAttendanceEdit || (!!listOfTeams.length && !isScrambleSaved) || !activeNightScrambles.length">Complete Night</button>
+            }
+            @if (managementNight.completedUtc) {
+              <a mat-stroked-button routerLink="/standings" [queryParams]="{leagueId}">View Standings</a>
+            }
+          }
+        </div>
+      </section>
     }
+    <h2 class="workspace-section-header scrambler-setup-heading">Scrambler Setup</h2>
   }
   @if (workspaceSection === 'scrambler' && initialRosterLoading) {
     <app-page-loading label="Loading league players"></app-page-loading>
@@ -15,7 +80,7 @@
     <div [hidden]="nightStep && nightStep !== 2">
     <div class="row">
       <div class="col-12">
-        <mat-card appearance="outlined" class="scramble-setup">
+        <mat-card appearance="outlined" class="scramble-setup" [class.management-night-setup]="!!managementNight">
           <div class="team-configuration-title">
             <h2 id="team-configuration-heading">Team Configuration</h2>
             <button mat-icon-button type="button" aria-label="About team configuration" aria-haspopup="dialog"
@@ -49,7 +114,7 @@
               {{ teamConfigurationMode === 'size' ? 'Set the most players allowed on each team.' : 'Set how many teams to divide the selected players into.' }}
             </p>
           </div>
-          @if (nightStep) {
+          @if (usesNightWorkflow && !nightDrawContext?.completed) {
             <mat-form-field appearance="outline" class="night-court-limit">
               <mat-label>Maximum Courts Available</mat-label>
               <input matInput type="number" inputmode="numeric" min="1" max="20" step="1" [(ngModel)]="nightMaximumCourts" [disabled]="!nightInputsReady">
@@ -232,14 +297,16 @@
   <div class="scramble-rule"><mat-checkbox [(ngModel)]="allowMinimumRepeats" [disabled]="generationBusy" aria-describedby="minimum-rule-help">Allow minimum repeats if strict scrambling is impossible</mat-checkbox><p id="minimum-rule-help">For Scramble Players, allow a fallback only after the Scrambler proves it cannot avoid every selected teammate pair. The Avoid Repeat Teammates tab asks before retrying with this fallback.</p></div>
 </div></details>
     </ng-template>
-    @if (!nightStep) { <div class="management-scramble-rules"><ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container></div> }
-<section class="scramble-workflow-actions" [hidden]="!!nightStep">
-  <div class="selection-actions"><h2>Player Selection</h2><span class="fetch-availability-help" matTooltip="No players are currently signed in." [matTooltipDisabled]="hasSignedInPlayersAvailable || fetchClicked" [attr.tabindex]="!hasSignedInPlayersAvailable && !fetchClicked ? 0 : null" [attr.aria-label]="!hasSignedInPlayersAvailable && !fetchClicked ? 'Fetch Signed In Players unavailable: no players are currently signed in.' : null"><button mat-raised-button
+    @if (!nightStep) {
+      <div class="col-12">
+        <div class="management-scramble-rules"><ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container></div>
+<section class="scramble-workflow-actions">
+  <div class="selection-actions"><h2>Player Selection</h2><span class="fetch-availability-help" matTooltip="No players are currently signed in." [matTooltipDisabled]="hasSignedInPlayersAvailable || fetchClicked" [attr.tabindex]="!managementNight && !hasSignedInPlayersAvailable && !fetchClicked ? 0 : null" [attr.aria-label]="!hasSignedInPlayersAvailable && !fetchClicked ? 'Fetch Signed In Players unavailable: no players are currently signed in.' : null"><button mat-raised-button
   (click)="fetchSelectedList()"
   class="scramble-button secondary-action"
                             [ngClass]="{
-                    'enabled': hasSignedInPlayersAvailable && !fetchClicked,
-                    'grey': (!hasSignedInPlayersAvailable && !fetchClicked) || fetchClicked
+                    'enabled': managementNight ? !nightAttendanceBusy : hasSignedInPlayersAvailable && !fetchClicked,
+                    'grey': managementNight ? nightAttendanceBusy : !hasSignedInPlayersAvailable || fetchClicked
                 }"
   [disabled]="!hasSignedInPlayersAvailable && !fetchClicked">
   Fetch Signed In Players
@@ -250,7 +317,7 @@
                 'enabled': applyButtonsEnabled && !applyClicked && hasTopPlayersAvailable,
                 'grey': applyClicked || (!applyButtonsEnabled && !applyClicked) || !hasTopPlayersAvailable
             }"
-  [disabled]="(!applyButtonsEnabled && !applyClicked) || !hasTopPlayersAvailable"
+  [disabled]="nightDrawContext?.completed || (!applyButtonsEnabled && !applyClicked) || !hasTopPlayersAvailable"
   [matTooltip]="!hasTopPlayersAvailable ? 'No top players configured for this league' : ''"
   [matTooltipDisabled]="hasTopPlayersAvailable">
   Apply Top Players
@@ -262,16 +329,25 @@ class="apply-top-button scramble-button"
                             0,
                             'grey': applyClicked || (!applyButtonsEnabled && !applyClicked) || !(maleStandings && maleStandings.length > 0)
                             }"
-[disabled]="(!applyButtonsEnabled && !applyClicked) || !(maleStandings && maleStandings.length > 0)"
+[disabled]="nightDrawContext?.completed || (!applyButtonsEnabled && !applyClicked) || !(maleStandings && maleStandings.length > 0)"
 [matTooltip]="!(maleStandings && maleStandings.length > 0) ? 'Male standings not available' : ''"
 [matTooltipDisabled]="maleStandings && maleStandings.length > 0">
 Apply Top Players (Male Standings)
-</button></div><p class="workspace-help">Apply top-player preferences after player selection. Standings remain loaded for balancing.</p></div></section>
-@if (selectedTopPlayers.length && (!nightStep || nightStep === 5)) {
-  <section class="top-players-summary" aria-labelledby="top-players-heading">
+</button></div><p class="workspace-help">Apply top-player preferences after player selection. Standings remain loaded for balancing.</p></div>
+  @if (!nightStep && selectedTopPlayers.length) {
+    <ng-container *ngTemplateOutlet="topPlayersSummary; context: {management: true}"></ng-container>
+  }
+</section>
+      </div>
+    }
+@if (nightStep === 5 && selectedTopPlayers.length) {
+  <ng-container *ngTemplateOutlet="topPlayersSummary"></ng-container>
+}
+<ng-template #topPlayersSummary let-management="management">
+  <section class="top-players-summary" [class.management-top-players]="management" aria-labelledby="top-players-heading">
     <header>
       <h2 id="top-players-heading">Top Players</h2>
-      <span role="status">{{ selectedTopPlayers.length }} selected</span>
+      <span role="status">@if (management) { <span aria-hidden="true">· </span> }{{ selectedTopPlayers.length }} {{ management ? "Selected" : "selected" }}</span>
     </header>
     <ul>
       @for (player of selectedTopPlayers; track player.id) {
@@ -281,7 +357,7 @@ Apply Top Players (Male Standings)
       }
     </ul>
   </section>
-}
+</ng-template>
 <ng-template #watchScrambleOption>
   <div class="watch-scramble-option">
     <mat-checkbox [(ngModel)]="watchScramble" [disabled]="generationBusy" aria-describedby="watch-scramble-description">Watch the Scramble</mat-checkbox>
@@ -292,7 +368,7 @@ Apply Top Players (Male Standings)
   <div class="text-center mt-3">
     <ng-container *ngTemplateOutlet="watchScrambleOption"></ng-container>
     @if (!lockedResults) {
-      <button style="margin-top:10px; margin-left: 10px" (click)="scramblePlayers(false)" [disabled]="generationBusy" mat-raised-button color="primary">{{ watchScramble ? (nightStep ? 'Watch the Draw' : 'Scramble & Watch') : (nightStep ? 'Generate Teams' : 'Scramble Players') }}</button>
+      <button style="margin-top:10px; margin-left: 10px" (click)="scramblePlayers(false)" [disabled]="generationBusy || nightDrawContext?.completed" mat-raised-button color="primary">{{ watchScramble ? (nightStep ? 'Watch the Draw' : 'Scramble & Watch') : (nightStep ? 'Generate Teams' : 'Scramble Players') }}</button>
     }
     <div class="mt-2">
       <mat-checkbox [(ngModel)]="completeRandom"> Completely Random?</mat-checkbox>
@@ -308,7 +384,7 @@ Apply Top Players (Male Standings)
     class="scramble-button primary-action"
     matTooltip="Button is disabled because no players are selected."
     [matTooltipDisabled]="selectedList && selectedList.length > 0"
-    [disabled]="generationBusy || !selectedList || selectedList.length === 0 || (!teamSize && !numberOfTeams)"
+    [disabled]="generationBusy || nightDrawContext?.completed || !selectedList || selectedList.length === 0 || (!teamSize && !numberOfTeams)"
                             [ngClass]="{'enabled' : selectedList && selectedList.length > 0,
                                             'disabled': !selectedList || selectedList.length === 0
                                             }">
@@ -351,7 +427,6 @@ Apply Top Players (Male Standings)
   <section class="night-preparation">
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
     @else {
-      @if (nightRosterNeedsReview) { <p role="status">Review the saved selections against current attendance in Step 5.</p> }
       <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
       @let plan = nightConfigurationEstimate;
       <dl class="night-config-stats" aria-label="Current team configuration">
@@ -459,16 +534,10 @@ Apply Top Players (Male Standings)
     <p class="night-facts night-selection-summary">
       <span>Registered <b>{{ queriedPlayers.length }}</b></span>
       <span>Signed In <b>{{ nightAttendanceLoaded ? nightAttendance.length : '–' }}</b></span>
-      <span>{{ nightRosterNeedsReview ? "Saved Draft Selections" : nightAttendanceEdit ? "Pending Draw Selection" : "Selected for Draw" }} <b>{{ nightParticipantCount }}</b></span>
+      <span>{{ nightAttendanceEdit ? "Pending Draw Selection" : "Selected for Draw" }} <b>{{ nightParticipantCount }}</b></span>
     </p>
     @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
-    @if (nightRosterNeedsReview) {
-      <p role="alert">Attendance changed or this draw was saved before attendance was synchronized.</p>
-      <div class="night-preparation-actions"><button mat-stroked-button type="button" (click)="reconcileNightRoster()" [disabled]="nightSaving || nightAttendanceBusy">Review With Current Attendance</button></div>
-    } @else {
-      <p>Participation checkboxes update attendance when saved. Use “Sit out this draw” to keep a player signed in.</p>
-      <div class="night-preparation-actions"><button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)" [disabled]="nightSaving || nightAttendanceBusy">Refresh Attendance</button></div>
-    }
+    <small>Checkboxes update attendance when saved. “Sit out this draw” keeps the player signed in.</small>
     @if (nightAttendanceEdit; as edit) {
       <p role="status">Pending attendance: {{ edit.signIn.length }} to sign in, {{ edit.signOut.length }} to sign out.</p>
     }
@@ -476,7 +545,7 @@ Apply Top Players (Male Standings)
 }
 @if (nightStep === 6) {
   <p class="night-selection-summary">{{ nightConfigurationRoster.length }} selected players</p>
-  @if (nightRosterNeedsReview || nightAttendanceEdit) { <p role="alert">Review and save the roster in Step 5 before generating teams.</p> }
+  @if (nightAttendanceEdit) { <p role="alert">Review and save the roster in Step 5 before generating teams.</p> }
 }
 @if (nightStep === 5 && nightCapacityError) {
   <p class="night-preparation" role="status">{{ nightCapacityError }}</p>
@@ -501,9 +570,9 @@ Apply Top Players (Male Standings)
         <span><b>{{ displayTopPlayers.length }}</b> Top players</span>  <span><b>{{ listOfScrambleNumbers.length }}</b> teammate restrictions</span> </p>
       @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
       <div class="night-preparation-actions">
-        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || nightRosterNeedsReview || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
+        <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
         @if (!listOfTeams.length) {
-          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || nightRosterNeedsReview || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
+          <button mat-stroked-button type="button" [disabled]="generationBusy || teamSaveBusy || nightDrawCheckBusy || !!nightAttendanceEdit || !canPrepareNightDraw()" (click)="generateNightDraw(true)">Watch the Draw</button>
         }
       </div>
       @if (!listOfTeams.length) { <p>Watch the Draw reveals the generated assignments as they are drawn.</p> }
@@ -547,7 +616,7 @@ Apply Top Players (Male Standings)
       }@if (scrambleSelected) {
       <strong>Scramble{{ listOfRetrievedScrambleNumbers.length>1 ? 's' : '' }} {{ listOfRetrievedScrambleNumbers.join(', ') }}</strong>
       }<span>{{ listOfTeams.length }} teams &middot; {{ matchupCount }} matchups</span></p>
-      <div class="compact-results-actions"><button mat-raised-button color="primary" (click)="openMatchups()">View Matchups</button><button mat-stroked-button color="primary" [hidden]="!!nightStep" (click)="openMatchups(true)" [disabled]="!isActionAllowed || teamSaveBusy">Modify Teams</button><button [hidden]="nightDrawContext?.completed" class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams || (isScrambleSaved && !teamEditsPending)">{{ teamSaveBusy ? 'Saving...' : 'Save Scramble' }}</button><button mat-raised-button class="results-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups" [attr.aria-describedby]="!canPrintMatchups ? 'scramble-print-save-help' : null">Print Matchups</button></div>
+      <div class="compact-results-actions"><button mat-raised-button color="primary" (click)="openMatchups()">View Matchups</button><button mat-stroked-button color="primary" [hidden]="!!nightStep" (click)="openMatchups(true)" [disabled]="!isActionAllowed || teamSaveBusy || (usesNightWorkflow && isScrambleSaved)">Modify Teams</button><button [hidden]="nightDrawContext?.completed" class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams || (isScrambleSaved && !teamEditsPending)">{{ teamSaveBusy ? 'Saving...' : 'Save Scramble' }}</button><button mat-raised-button class="results-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups" [attr.aria-describedby]="!canPrintMatchups ? 'scramble-print-save-help' : null">Print Matchups</button></div>
       <details class="compact-print-settings"><summary>Print Settings</summary><div class="results-print-controls"><mat-form-field appearance="outline"><mat-label>Matchups Per Page</mat-label><mat-select [(value)]="selectedMatchupsPerPage" (selectionChange)="onSelectionChange($event)"><mat-option value="2">2 Matchups</mat-option><mat-option value="4">4 Matchups</mat-option><mat-option value="6">6 Matchups</mat-option><mat-option value="landscape-large">Landscape Large (2 matchups per page)</mat-option><mat-option value="landscape-balanced">Landscape Balanced (4 matchups per page, recommended)</mat-option><mat-option value="landscape-compact">Landscape Compact (6 matchups per page)</mat-option></mat-select></mat-form-field><mat-form-field appearance="outline"><mat-label>Number of Rounds</mat-label><mat-select [(value)]="selectedRounds" [disabled]="!!nightStep && isScrambleSaved" (selectionChange)="onRoundsChange($event.value)">@for (round of [1,2,3,4,5,6,7,8,9,10]; track round) {
       <mat-option [value]="round">{{ round }} Rounds</mat-option>
     }</mat-select></mat-form-field></div></details>
@@ -595,11 +664,15 @@ Apply Top Players (Male Standings)
                         Player List <mat-icon iconPositionEnd aria-hidden="true">{{ hidePlayers ? 'expand_more' : 'expand_less' }}</mat-icon>
                       </button>
                     </h3>
-                    <mat-card appearance="outlined" id="playerListHidden" class="roster-panel" [hidden]="hidePlayers" [attr.inert]="nightStep === 5 && nightSaving ? '' : null">
+                    <mat-card appearance="outlined" id="playerListHidden" class="roster-panel" [hidden]="hidePlayers" [attr.inert]="(nightStep === 5 && nightSaving) || managementNight?.completedUtc ? '' : null">
                       <div class="roster-toolbar">
                         <div class="roster-selection-actions">
-                          <button mat-raised-button type="button" color="primary" [disabled]="!!nightStep && (nightSaving || !nightReviewReady || nightRosterNeedsReview)" (click)="selectAllPlayers()">Select All</button>
-                          <button mat-raised-button type="button" color="warn" [disabled]="!!nightStep && (nightSaving || !nightReviewReady || nightRosterNeedsReview)" (click)="deselectAllPlayers()">Deselect All</button>
+                          @if (nightStep === 5) {
+                            <button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)"
+                              [disabled]="nightSaving || nightAttendanceBusy">{{ nightAttendanceBusy ? 'Refreshing…' : 'Refresh Attendance' }}</button>
+                          }
+                          <button mat-raised-button type="button" color="primary" [disabled]="usesNightWorkflow && (nightSaving || managementNightBusy || nightDrawContext?.completed)" (click)="selectAllPlayers()">Select All</button>
+                          <button mat-raised-button type="button" color="warn" [disabled]="usesNightWorkflow && (nightSaving || managementNightBusy || nightDrawContext?.completed)" (click)="deselectAllPlayers()">Deselect All</button>
                         </div>
                         <div class="roster-guidance">
                           <button mat-button type="button" class="roster-requirements-button" (click)="togglePlayersVisibility()"
@@ -644,7 +717,7 @@ Apply Top Players (Male Standings)
                                 <mat-list-option
                                   class="roster-player roster-player-male"
                                   [value]="player1"
-                                  [disabled]="nightStep === 5 && (nightSaving || !nightReviewReady || nightRosterNeedsReview)"
+                                  [disabled]="(nightStep === 5 || !!managementNight) && (nightSaving || managementNightBusy || nightDrawContext?.completed)"
                                   [disableRipple]="true"
                                   togglePosition="before"
                                   (click)="onOptionClick(player1)">
@@ -652,7 +725,7 @@ Apply Top Players (Male Standings)
                                     <div class="desktop-player-controls">
                                       <span class="desktop-player-name">{{ player1.firstName }} {{ player1.lastName }}</span>
                                       <div class="desktop-player-actions">
-                                      @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                      @if ((nightStep === 5 || !!managementNight) && !nightDrawContext?.completed && isPlayerInSelectedList(player1)) {
                                         <button mat-icon-button type="button" class="player-icon-action" aria-label="Sit out this draw" matTooltip="Sit out this draw" (click)="excludeNightPlayer(player1); $event.stopPropagation()"><mat-icon>event_busy</mat-icon></button>
                                       }
                                       <!-- Top Player Button -->
@@ -736,7 +809,7 @@ Apply Top Players (Male Standings)
                                         @if (player1.isLowPlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'removeLowPlayer')">Remove Low Player</button>
                                         }
-                                        @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                        @if ((nightStep === 5 || !!managementNight) && !nightDrawContext?.completed && isPlayerInSelectedList(player1)) {
                                           <button mat-menu-item type="button" (click)="excludeNightPlayer(player1)">Sit out this draw</button>
                                         }
                                         @if (!player1.isByePlayer) {
@@ -764,7 +837,7 @@ Apply Top Players (Male Standings)
                                 <mat-list-option
                                   class="roster-player roster-player-female"
                                   [value]="player1"
-                                  [disabled]="nightStep === 5 && (nightSaving || !nightReviewReady || nightRosterNeedsReview)"
+                                  [disabled]="(nightStep === 5 || !!managementNight) && (nightSaving || managementNightBusy || nightDrawContext?.completed)"
                                   [disableRipple]="true"
                                   togglePosition="before"
                                   (click)="onOptionClick(player1)">
@@ -772,7 +845,7 @@ Apply Top Players (Male Standings)
                                     <div class="desktop-player-controls">
                                       <span class="desktop-player-name">{{ player1.firstName }} {{ player1.lastName }}</span>
                                       <div class="desktop-player-actions">
-                                      @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                      @if ((nightStep === 5 || !!managementNight) && !nightDrawContext?.completed && isPlayerInSelectedList(player1)) {
                                         <button mat-icon-button type="button" class="player-icon-action" aria-label="Sit out this draw" matTooltip="Sit out this draw" (click)="excludeNightPlayer(player1); $event.stopPropagation()"><mat-icon>event_busy</mat-icon></button>
                                       }
                                       <!-- Top Player Button -->
@@ -856,7 +929,7 @@ Apply Top Players (Male Standings)
                                         @if (player1.isLowPlayer) {
                                           <button mat-menu-item type="button" (click)="handlePlayerAction(player1, 'removeLowPlayer')">Remove Low Player</button>
                                         }
-                                        @if (nightStep === 5 && isPlayerInSelectedList(player1)) {
+                                        @if ((nightStep === 5 || !!managementNight) && !nightDrawContext?.completed && isPlayerInSelectedList(player1)) {
                                           <button mat-menu-item type="button" (click)="excludeNightPlayer(player1)">Sit out this draw</button>
                                         }
                                         @if (!player1.isByePlayer) {
@@ -957,7 +1030,7 @@ Apply Top Players (Male Standings)
                   } @else {
                   <div class="tab-content d-flex flex-column align-items-center">
                     <h5 class="mb-2">Select Scramble to Retrieve</h5>
-                    @if (nightStep && scoringScramble) {
+                    @if (usesNightWorkflow && scoringScramble) {
                       <div class="night-saved-actions"><button mat-stroked-button (click)="playSavedNightDraw()">Replay Saved Draw</button>
                       <button mat-stroked-button (click)="loadSavedNightDraw()" [disabled]="scoreEditsPending">Load Saved Teams for Printing</button></div>
                     }
@@ -1547,7 +1620,7 @@ Apply Top Players (Male Standings)
   }@if (!scrambleSelected && scrambleNumber) {
   <span>Scramble {{ scrambleNumber }}</span>
 }</div>@if (!showTeamSorting) {
-<button mat-stroked-button color="primary" (click)="openMatchups(true)" [disabled]="!isActionAllowed">Modify Teams</button>
+<button mat-stroked-button color="primary" (click)="openMatchups(true)" [disabled]="!isActionAllowed || (usesNightWorkflow && isScrambleSaved)">Modify Teams</button>
 }<button mat-icon-button (click)="closeMatchups()" [disabled]="teamSaveBusy" aria-label="Close matchups"><mat-icon aria-hidden="true">close</mat-icon></button></header>
 <mat-dialog-content>@if (!listOfTeams.length) {
   <p>No matchups are available for the current league. Close this viewer and generate or retrieve a scramble.</p>

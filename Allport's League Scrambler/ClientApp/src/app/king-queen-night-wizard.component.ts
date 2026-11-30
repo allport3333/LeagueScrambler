@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, inject, OnInit, ViewChild } from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -80,14 +80,16 @@ export class KingQueenNightWizardComponent implements OnInit {
     get saved(): KingQueenNight | undefined { return this.nights.find(row => row.date.slice(0,10) === this.date); }
     get drawContext() { return { url: this.api + '/' + this.date, version: this.saved?.version, completed: !!this.saved?.completedUtc }; }
     get dirty(): boolean {
-        if (this.saved?.completedUtc || !this.scrambler?.nightInputsReady || this.step < 2 || !this.saved?.configuration) return false;
+        if (this.saved?.completedUtc || !this.scrambler?.nightInputsReady || !this.saved?.configuration) return false;
         const settings: NightScramblerSettings = JSON.parse(this.saved.configuration);
+        if (!Array.isArray(settings.players)) return false;
         delete settings.attendanceReviewed;
         settings.topSource = settings.appliedTopSource ?? 'stored';
         settings.maximumCourts ??= null;
         settings.targetPlaying ??= null;
         settings.noByes ??= false;
         settings.participantsEstablished ??= settings.players.length > 0;
+        settings.excludedFromDraw ??= [];
         return JSON.stringify(this.scrambler.captureNightSettings()) !== JSON.stringify(settings);
     }
     get completeScores(): boolean { return this.scrambles.length > 0 && this.scrambles.every(row => row.expectedGames > 0 && row.expectedGames === row.scoredGames); }
@@ -98,7 +100,7 @@ export class KingQueenNightWizardComponent implements OnInit {
             title,
             available: saved?.completedUtc ? index >= 6 : index === 0 || !!saved && index + 1 <= Math.max(saved.step, this.step) &&
                 (index < 7 || this.scrambles.length > 0),
-            complete: index === 0 ? !!this.initialSettings?.attendanceReviewed : !!saved && (!!saved.completedUtc || (index < 6 && index + 1 < saved.step) ||
+            complete: this.initialSettings?.managedDirect && index < 7 ? false : index === 0 ? !!this.initialSettings?.attendanceReviewed : !!saved && (!!saved.completedUtc || (index < 6 && index + 1 < saved.step) ||
                 index === 6 && this.scrambles.length > 0 || index === 7 && this.completeScores)
         }));
     }
@@ -225,6 +227,14 @@ export class KingQueenNightWizardComponent implements OnInit {
         await this.run(() => this.openNight(date), 'Could not open the selected night. Try again.');
         this.openingDate = '';
     }
+    @HostListener('window:beforeunload', ['$event'])
+    warnOnRefresh(event: BeforeUnloadEvent): void {
+        if (this.dirty || this.scrambler?.nightAttendanceEdit || this.scrambler?.scoreEditsPending || this.busy) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    }
+
     async canLeave(): Promise<boolean> {
         if (this.busy || this.scrambler?.nightPrioritiesBusy || this.scrambler && !await this.scrambler.tryLeaveNight()) return false;
         return !this.dirty || this.confirm({title:'Leave with unsaved settings?', message:'The latest saved settings will be restored when you return.',
@@ -245,10 +255,6 @@ export class KingQueenNightWizardComponent implements OnInit {
         if (this.scrambler?.nightPrioritiesBusy || this.scrambler?.scoreSaveBusy || this.step === 3 && !this.scrambler?.nightReviewReady) return;
         if (this.step === 2 && !this.scrambler?.hasNightCourtLimit) {
             this.error = 'Enter the number of available courts before continuing.';
-            return;
-        }
-        if ((this.step === 5 || this.step === 6) && this.scrambler?.nightRosterNeedsReview) {
-            this.error = 'Review the current attendance in Step 5 before continuing.';
             return;
         }
         if (this.step !== 5 && this.scrambler?.nightAttendanceEdit) {
@@ -284,7 +290,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         if (destination && destination !== "summary" && this.saved?.completedUtc) await this.finishAt(destination);
     }
     async saveNightAttendance(): Promise<void> {
-        if (this.busy || this.step !== 5 || !this.scrambler?.nightAttendanceEdit || this.scrambler.nightRosterNeedsReview) return;
+        if (this.busy || this.step !== 5 || !this.scrambler?.nightAttendanceEdit) return;
         await this.run(async () => {
             await this.persistNightConfiguration(this.saved?.step ?? this.step, false);
         });
@@ -311,6 +317,7 @@ export class KingQueenNightWizardComponent implements OnInit {
         if (configuration && another) {
             configuration.participantsEstablished = false;
             configuration.reviewedAttendance = undefined;
+            configuration.excludedFromDraw = [];
         }
         const saved = await firstValueFrom(this.http.put<KingQueenNight>(this.api + '/' + this.date,
             { version: this.saved?.version ?? null, step, configuration: configuration ? JSON.stringify(configuration) : null, complete, attendance }));

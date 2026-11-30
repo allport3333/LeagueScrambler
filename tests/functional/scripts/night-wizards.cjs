@@ -336,7 +336,7 @@ withPickupTestHost(async origin => {
         await button('View Standings').click();
         await expect(page).toHaveURL(/standings/);
         await page.goto(origin+'/scrambler?leagueId='+league.id,{waitUntil:'domcontentloaded'});
-        await page.getByRole('link',{name:'Start or Resume King Queen Night'}).click();
+        await page.getByRole('link',{name:'Open King Queen Wizard'}).click();
         await expect(button('Resume King Queen Night')).toBeVisible();
         await page.reload({waitUntil:'domcontentloaded'});
         await button('Resume King Queen Night').click();
@@ -456,13 +456,16 @@ withPickupTestHost(async origin => {
             "'append $.players',JSON_QUERY((SELECT @id AS id,CAST(1 AS bit) AS isMale FOR JSON PATH,WITHOUT_ARRAY_WRAPPER))) WHERE LeagueId="+large.id+" AND Activity='kq';");
         await page.reload({waitUntil:'domcontentloaded'});
         await step(5);
-        await expect(button('Review With Current Attendance')).toBeVisible();
+        await expect(button('Select All')).toBeEnabled();
+        await expect(button('Deselect All')).toBeEnabled();
+        await expect(extra).not.toHaveAttribute('aria-disabled','true');
+        await expect(button('Review With Current Attendance')).toHaveCount(0);
+        await expect(selected).toHaveCount(61);
+        await button('Refresh Attendance').click();
+        await expect(button('Refresh Attendance')).toBeEnabled();
         await wizardStep(/Team Configuration/).click();
         await expect(page.getByText('Based on 61 selected players')).toBeVisible();
         await wizardStep(/Select Players and Adjust Priorities/).click();
-        await button('Review With Current Attendance').click();
-        await page.getByRole('alertdialog').getByRole('button',{name:'Use current attendance'}).click();
-        await expect(selected).toHaveCount(61);
 
         await button('Select All').click();
         await expect(page.getByRole('alertdialog')).toContainText('sign in 2 players');
@@ -476,10 +479,27 @@ withPickupTestHost(async origin => {
         await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
         await expect(selected).toHaveCount(61);
         await excluded.getByRole('button',{name:'Set Top Player'}).click();
+        const adjustedPlayer = roster.filter({hasText:'Roster Player 1 '+token});
+        await adjustedPlayer.getByRole('button',{name:'Set Low Player',exact:true}).click();
+        await adjustedPlayer.getByRole('button',{name:'Set Female Player',exact:true}).click();
         await expect(button('Save Attendance Changes')).toHaveCount(0);
         await extra.locator('.desktop-player-name').click();
         await expect(selectedSummary).toContainText('Signed In 61');
         await expect(selected).toHaveCount(62);
+        await button('Refresh Attendance').click();
+        await expect(button('Refresh Attendance')).toBeEnabled();
+        await expect(extra).toHaveAttribute('aria-selected','true');
+        await expect(excluded.getByRole('button',{name:'Remove Top Player'})).toBeVisible();
+        await expect(adjustedPlayer.getByRole('button',{name:'Remove Low Player',exact:true})).toBeVisible();
+        await adjustedPlayer.getByRole('button',{name:'Set Male Player',exact:true}).click();
+        await adjustedPlayer.getByRole('button',{name:'Remove Low Player',exact:true}).click();
+        const blockedReload = page.waitForEvent('dialog').then(async dialog => {
+            assert.equal(dialog.type(),'beforeunload');
+            await dialog.dismiss();
+        });
+        void page.evaluate(() => window.location.reload());
+        await blockedReload;
+        await expect(extra).toHaveAttribute('aria-selected','true');
         const attendancePut = origin+largeRoot+'/'+today;
         let rejectedEdit;
         const rejectSave = route => {
@@ -586,6 +606,38 @@ withPickupTestHost(async origin => {
         })).toBe(true);
         await capture('management-rules',390);
         await capture('management-rules',1440);
+        await page.setViewportSize({width:1440,height:900});
+        await button('Select All').click();
+        const managementPlayers = page.locator('.roster-player');
+        const expectedTop = [];
+        for (let index=0;index<16;index++) {
+            const player = managementPlayers.filter({hasText:'Roster Player '+index+' '+token});
+            await player.getByRole('button',{name:'Set Top Player',exact:true}).click();
+            expectedTop.push('Roster Player '+index+' '+token);
+        }
+        const topChips = page.locator('.management-top-players li');
+        await expect(topChips).toHaveText(expectedTop);
+        for (const width of [390,768,1440,1920,2560]) {
+            await capture('management-top-players',width);
+            const layout = await page.locator('.scramble-workflow-actions').evaluate(group => {
+                const rect = selector => group.querySelector(selector).getBoundingClientRect();
+                const selection = rect('.selection-actions'), balancing = rect('.balancing-actions'), top = rect('.management-top-players');
+                const chips = [...group.querySelectorAll('.management-top-players li')].map(chip=>chip.getBoundingClientRect());
+                return {beside: Math.round(selection.top) === Math.round(balancing.top),
+                    beneath: top.top >= Math.max(selection.bottom, balancing.bottom),
+                    centered: Math.abs((top.left + top.right) / 2 - window.innerWidth / 2) < 3,
+                    wraps: new Set(chips.map(chip=>Math.round(chip.top))).size < chips.length,
+                    equalWidth: Math.abs(selection.width-balancing.width) < 2};
+            });
+            assert.equal(layout.beside,width>=1440);
+            assert.equal(layout.beneath,true);
+            assert.equal(layout.centered,true);
+            assert.equal(layout.wraps,true);
+            assert.equal(layout.equalWidth,true);
+        }
+        await page.setViewportSize({width:1440,height:900});
+        await managementPlayers.filter({hasText:expectedTop[15]}).getByRole('button',{name:'Remove Top Player',exact:true}).click();
+        await expect(topChips).toHaveText(expectedTop.slice(0,-1));
         const teamOnly = await json(api('post','/api/ScrambleData/AddNewLeague/TeamBulk-'+token+'?format=1'));
         for (let index=0;index<8;index++) {
             const division = index<4?'Gold':'Silver';
@@ -632,6 +684,7 @@ withPickupTestHost(async origin => {
         const defaultGames = page.getByRole('combobox',{name:'Default games per matchup'});
         await cards.nth(1).getByRole('combobox',{name:'Number of games'}).click();
         await page.getByRole('option',{name:'4',exact:true}).click();
+        await expect(page.getByRole('option',{name:'4',exact:true})).toBeHidden();
         await cards.nth(1).getByRole('combobox',{name:'Number of games'}).click();
         await page.getByRole('option',{name:'3',exact:true}).click();
         await defaultGames.click();
@@ -723,6 +776,181 @@ withPickupTestHost(async origin => {
             [pendingScore(concurrentMatch,historicalDate)])));
         assert.deepEqual(concurrentSaves.map(response=>response.status()).sort(),[200,409]);
         assert.equal((await json(api('get','/api/Statistics/GetMatchupScores/'+teamOnly.id+'?date='+historicalDate))).length,3);
+        await page.setViewportSize({width:1920,height:900});
+        await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+        const desktopNav = page.locator('.desktop-navigation');
+        const activeNav = desktopNav.locator('.active');
+        const teamWizardLink = desktopNav.getByRole('link',{name:'League Play Wizard',exact:true});
+        await expect(activeNav).toHaveCount(1);
+        await expect(activeNav).toContainText('King Queen Wizard');
+        await expect(teamWizardLink).toHaveCSS('box-shadow','none');
+        const clickNav = async name => {
+            const link = desktopNav.getByRole('link',{name,exact:true});
+            await link.click();
+            await expect(link).toHaveAttribute('aria-current','page');
+            await expect(desktopNav.locator('.active')).toHaveCount(1);
+        };
+        for (const name of ['Home','League Dashboard','League Play Wizard','King Queen Wizard','King Queen Management','King & Queen','Players','Sign In Sheet','League Management']) await clickNav(name);
+        await clickNav('King Queen Wizard');
+        await page.reload({waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await capture('nav-active-desktop',1920);
+        await desktopNav.getByRole('link',{name:'League Dashboard',exact:true}).focus();
+        await page.keyboard.press('Tab');
+        await expect(teamWizardLink).toBeFocused();
+        await expect(teamWizardLink).toHaveCSS('outline-style','solid');
+        await expect(teamWizardLink).toHaveCSS('box-shadow','none');
+        await capture('nav-keyboard-focus',1920);
+        await page.keyboard.press('Enter');
+        await expect(teamWizardLink).toHaveAttribute('aria-current','page');
+        await page.setViewportSize({width:390,height:900});
+        await button('Open navigation').click();
+        const drawer = page.getByRole('navigation',{name:'Mobile navigation'});
+        await expect(drawer.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        const mobileKingQueen = drawer.getByRole('link',{name:'King Queen Wizard',exact:true});
+        await expect(mobileKingQueen).toHaveCSS('box-shadow','none');
+        await expect.poll(()=>drawer.evaluate(nav=>nav.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
+        await capture('nav-active-mobile',390);
+        await mobileKingQueen.click();
+        await button('Open navigation').click();
+        await expect(mobileKingQueen).toHaveAttribute('aria-current','page');
+        await expect(drawer.locator('.active')).toHaveCount(1);
+        await button('Close navigation').click();
+        await page.setViewportSize({width:1920,height:900});
+        await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveCount(0);
+        await page.goto(origin+'/king-queen/'+large.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'King Queen Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveCount(0);
+        const ladderNavLeague = await json(api('post','/api/ScrambleData/AddNewLeague/LadderNav-'+token+'?format=3'));
+        await page.goto(origin+'/ladder/'+ladderNavLeague.id+'/wizard',{waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'Ladder Wizard',exact:true})).toHaveAttribute('aria-current','page');
+        await page.goto(origin+'/ladder/'+ladderNavLeague.id,{waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'Ladder Management',exact:true})).toHaveAttribute('aria-current','page');
+        const tournamentNavLeague = await json(api('post','/api/ScrambleData/AddNewLeague/TournamentNav-'+token+'?eventTypeId=2&eventDate='+today));
+        await page.goto(origin+'/tournament/'+tournamentNavLeague.id,{waitUntil:'domcontentloaded'});
+        await expect(desktopNav.getByRole('link',{name:'Tournament Workspace',exact:true})).toHaveAttribute('aria-current','page');
+        await expect(desktopNav.getByRole('link',{name:'League Play Wizard',exact:true})).toHaveCount(0);
+        const shared = await json(api('post','/api/ScrambleData/AddNewLeague/SharedKQ-'+token+'?format=0'));
+        const sharedApi = '/api/leagues/'+shared.id+'/night-workflows/kq';
+        const sharedManagement = origin+'/scrambler?leagueId='+shared.id;
+        const sharedWizard = origin+'/king-queen/'+shared.id+'/wizard?date=';
+        const sharedDates = [2,5,12].map(days => {
+            const day=new Date(today+'T12:00:00Z'); day.setUTCDate(day.getUTCDate()+days);
+            return day.toISOString().slice(0,10);
+        });
+        for (let index=0;index<8;index++) await json(api('post','/api/ScrambleData/AddPlayer/'+shared.leagueName,
+            {firstName:'Shared Night Player '+index,lastName:token,gender:index<4?'Male':'Female',isMale:index<4}));
+        sql("DECLARE @a int,@b int; INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Shared A',0,0,"+shared.id+",'A'); SET @a=SCOPE_IDENTITY(); "+
+            "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Shared B',0,0,"+shared.id+",'A'); SET @b=SCOPE_IDENTITY(); "+
+            "INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES "+
+            sharedDates.map((date,index)=>"("+shared.id+","+(index+1)+",'"+date+"',@a,@b,'Court 1')").join(',')+"; "+
+            sharedDates.map(date=>"INSERT dbo.PlayerSignIn(LeagueId,PlayerId,DateTime,LockedSignIn) SELECT "+shared.id+
+                ",PlayerId,'"+date+"T19:00:00',0 FROM dbo.PlayersLeague WHERE LeagueID="+shared.id+";").join(' '));
+        const leagueNightPanel = page.getByRole('region',{name:'League Night',exact:true});
+        const nightStatus = page.locator('.management-night-status');
+        const startManaged = async date => {
+            await page.goto(sharedManagement,{waitUntil:'domcontentloaded'});
+            const dateSelect = leagueNightPanel.getByLabel('Scheduled or saved night');
+            await expect(dateSelect.locator('option').filter({hasText:date})).toHaveCount(1);
+            if (date === sharedDates[0]) await expect(dateSelect).toHaveValue(date);
+            await dateSelect.selectOption(date);
+            await button('Start Night').click();
+            await expect(nightStatus).toContainText('In progress');
+            await expect(page).toHaveURL(new RegExp('date='+date));
+        };
+        const generateManaged = async () => {
+            await button('Fetch Signed In Players').click();
+            await expect(page.locator('.selection-summary')).toContainText('8 selected');
+            await page.getByLabel('Maximum Courts Available').fill('1');
+            await page.getByText('Number of Teams',{exact:true}).first().click();
+            const countInput = page.getByRole('combobox',{name:'Number of Teams'});
+            await countInput.click();
+            await page.getByRole('option',{name:'2',exact:true}).click();
+            await button('Scramble Players').click();
+            await expect(button('Save Scramble')).toBeEnabled();
+            await button('Save Scramble').click();
+            await expect(button('Print Matchups')).toBeEnabled();
+        };
+        const scoreSharedDraw = async managed => {
+            if (managed) await button('View Night Scores').click();
+            const inputs = page.locator('.desktop-round-input');
+            await expect(inputs).toHaveCount(10);
+            for (let index=0;index<10;index++) await inputs.nth(index).fill(index%2?'11':'15');
+            await button('Save Round Scores').filter({visible:true}).click();
+            if (!managed) await expect(page.getByText(/5 of 5 games scored/)).toBeVisible();
+            else await expect(page.getByText('Round scores saved successfully.',{exact:true})).toBeVisible();
+        };
+        const finishShared = async () => {
+            await page.locator('.management-night-panel, .night-workspace > main')
+                .getByRole('button',{name:'Complete Night',exact:true}).click();
+            await page.getByRole('alertdialog').getByRole('button',{name:'Complete Night',exact:true}).click();
+        };
+        await page.setViewportSize({width:1440,height:900});
+        await startManaged(sharedDates[0]);
+        await capture('management-league-night',390);
+        await capture('management-league-night',1440);
+        await generateManaged();
+        await scoreSharedDraw(true);
+        await expect(nightStatus).toContainText('5 of 5 games scored');
+        await generateManaged();
+        await scoreSharedDraw(true);
+        await expect(nightStatus).toContainText('10 of 10 games scored');
+        await finishShared();
+        await expect(nightStatus).toContainText('Completed');
+        const originalSharedDraws = await json(api('get',sharedApi+'/'+sharedDates[0]+'/scrambles'));
+        assert.equal(originalSharedDraws.length,2);
+        await leagueNightPanel.getByRole('link',{name:'Open King Queen Wizard'}).click();
+        await step(9);
+        await expect(page.getByText('King Queen Night Completed',{exact:true})).toBeVisible();
+        await expect(page.getByText('This night was started in King Queen Management.')).toBeVisible();
+
+        await startManaged(sharedDates[1]);
+        await page.getByLabel('Maximum Courts Available').fill('2');
+        await leagueNightPanel.getByLabel('Scheduled or saved night').selectOption(sharedDates[2]);
+        await button('Start Night').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
+        await expect(page).toHaveURL(new RegExp('date='+sharedDates[1]));
+        await expect(page.getByLabel('Maximum Courts Available')).toHaveValue('2');
+        await generateManaged();
+        await leagueNightPanel.getByRole('link',{name:'Open King Queen Wizard'}).click();
+        await step(8);
+        await scoreSharedDraw(false);
+        await continueWizard(9);
+        await finishShared();
+        await expect(page.getByText('King Queen Night Completed',{exact:true})).toBeVisible();
+        await page.goto(sharedManagement+'&date='+sharedDates[1],{waitUntil:'domcontentloaded'});
+        await expect(nightStatus).toContainText('Completed');
+        await button('View Night Scores').click();
+        await expect(button('Save Round Scores').filter({visible:true})).toBeDisabled();
+
+        await page.goto(sharedWizard+sharedDates[2],{waitUntil:'domcontentloaded'});
+        await step(1);
+        await continueWizard(2);
+        await page.getByLabel('Maximum Courts Available').fill('1');
+        await page.getByText('Number of Teams',{exact:true}).first().click();
+        await page.getByRole('combobox',{name:'Number of Teams'}).click();
+        await page.getByRole('option',{name:'2',exact:true}).click();
+        for (const target of [3,4,5,6,7]) await continueWizard(target);
+        await button('Generate Teams').click();
+        await expect(button('Save Scramble')).toBeEnabled();
+        await button('Save Scramble').click();
+        await expect(button('Print Matchups')).toBeEnabled();
+        await button('Continue to Scores').click();
+        await step(8);
+        await page.goto(sharedManagement+'&date='+sharedDates[2],{waitUntil:'domcontentloaded'});
+        await expect(nightStatus).toContainText('0 of 5 games scored');
+        await scoreSharedDraw(true);
+        await finishShared();
+        await expect(nightStatus).toContainText('Completed');
+        await page.goto(sharedWizard+sharedDates[2],{waitUntil:'domcontentloaded'});
+        await step(9);
+        await expect(page.getByText('King Queen Night Completed',{exact:true})).toBeVisible();
+        assert.deepEqual(await json(api('get',sharedApi+'/'+sharedDates[0]+'/scrambles')),originalSharedDraws);
+        const allSharedNights = await json(api('get',sharedApi));
+        assert.equal(allSharedNights.length,3);
+        assert.ok(allSharedNights.every(night=>night.completedUtc));
         const guest=await browser.newContext({ignoreHTTPSErrors:true});
         assert.ok([401,403].includes((await guest.request.get(origin+kqRoot)).status()));
         assert.ok([401,403].includes((await guest.request.get(origin+teamRoot)).status()));

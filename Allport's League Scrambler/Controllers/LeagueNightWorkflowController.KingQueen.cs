@@ -25,7 +25,7 @@ namespace Allport_s_League_Scrambler.Controllers
         public record KingQueenProgress(Guid? Version, int Step, string Configuration, bool Complete, KingQueenAttendanceEdit Attendance);
         public record NightRoster(int[] Selected, int[] ReviewedAttendance);
         public record KingQueenDraw(Guid RequestId, Guid Version, int ExpectedRounds, int[][] Teams, int[] Byes,
-            int[] AvoidScrambles, bool AllowRepeats);
+            int[] AvoidScrambles, bool AllowRepeats, bool FromManagement = false);
 
         [HttpGet(KingQueenUrl)]
         public IActionResult GetKingQueen(int leagueId)
@@ -76,8 +76,8 @@ namespace Allport_s_League_Scrambler.Controllers
                 var actual = records.Select(row => row.PlayerId).ToHashSet();
                 if (progress.Attendance is { } edit)
                 {
-                    if (night == null || night.Step < 5 || progress.Step is not (5 or 6 or 7) || !ValidAttendanceEdit(edit, actual))
-                        return Conflict(new { message = "Attendance changed since you opened Step 5. Refresh attendance and review your pending choices." });
+                    if (night == null || night.Step < 5 || progress.Step < 5 || !ValidAttendanceEdit(edit, actual))
+                        return Conflict(new { message = "Attendance changed. Use Refresh Attendance in Step 5, then try saving again." });
                     var changes = edit.SignIn.Concat(edit.SignOut).ToArray();
                     if (db.PlayersLeagues.Where(row => row.LeagueID == leagueId && changes.Contains(row.PlayerID))
                         .Select(row => row.PlayerID).Distinct().Count() != changes.Length)
@@ -94,7 +94,7 @@ namespace Allport_s_League_Scrambler.Controllers
                     actual.UnionWith(edit.SignIn);
                 }
                 if (!IsReviewedNightRoster(roster, actual))
-                    return Conflict(new { message = "The saved draw roster and current attendance differ. Review Step 5 before continuing." });
+                    return Conflict(new { message = "Attendance changed. Refresh Attendance in Step 5 before continuing." });
             }
             else if (progress.Step is 6 or 7)
                 return Conflict(new { message = "Review attendance in Step 5 before continuing." });
@@ -138,7 +138,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (night?.Version != version || night.CompletedUtc != null ||
                 !TryReadNightRoster(night.Configuration, out var roster) ||
                 !IsReviewedNightRoster(roster, NightAttendance(db, leagueId, day).Select(row => row.PlayerId).ToHashSet()))
-                return Conflict(new { message = "Attendance or the draw changed. Refresh and review Step 5 before generating." });
+                return Conflict(new { message = "The saved draw or attendance changed. Refresh Attendance in Step 5 and save before generating." });
             transaction.Commit();
             return NoContent();
         }
@@ -174,7 +174,7 @@ namespace Allport_s_League_Scrambler.Controllers
             await AttendanceSerialization.Acquire(db, leagueId, day);
             if (!TryReadNightRoster(night.Configuration, out var roster) ||
                 !IsReviewedNightRoster(roster, NightAttendance(db, leagueId, day).Select(row => row.PlayerId).ToHashSet()))
-                return Conflict(new { message = "Attendance changed. Review Step 5 before saving another draw." });
+                return Conflict(new { message = "Attendance changed. Refresh Attendance in Step 5 and save before generating another draw." });
 
             if (!ReadNightCourtLimit(night.Configuration, out var limit) || limit is not int maximumCourts)
                 return Conflict(new { message = "Save a valid maximum court count in Team Configuration before saving a draw." });
@@ -210,6 +210,7 @@ namespace Allport_s_League_Scrambler.Controllers
             db.ByeRounds.Add(byeRound);
             db.SaveChanges();
             db.ByePlayer.AddRange(byes.Select(id => new ByePlayer { ByeRoundId = byeRound.Id, PlayerId = id }));
+            if (draw.FromManagement) night.Step = Math.Max(night.Step, 8);
             night.Version = Guid.NewGuid();
             db.LeagueNightScrambles.Add(new LeagueNightScramble {
                 LeagueId = leagueId, Activity = KingQueen, Date = day, RequestId = draw.RequestId,

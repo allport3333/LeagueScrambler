@@ -716,9 +716,14 @@ namespace Allport_s_League_Scrambler.Controllers
             context.Database.ExecuteSqlRaw(
                 "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000, 'King Queen scoring is busy.', 1;",
                 "LeagueScrambler:KingQueenNight:" + league.ID);
+            var roundTeamIds = request.RoundScores.Select(row => row.KingQueenTeamId).Distinct().ToArray();
+            if (request.ExpectedNightScores == null && context.KingQueenTeam.Any(team => team.LeagueID == league.ID &&
+                roundTeamIds.Contains(team.Id) && context.LeagueNightScrambles.Any(link => link.LeagueId == league.ID &&
+                    link.ScrambleNumber == team.ScrambleNumber)))
+                return Conflict(new { message = "Open the corresponding league night to save its round scores." });
             if (request.ExpectedNightScores != null)
             {
-                var ids = request.RoundScores.Select(row => row.KingQueenTeamId).Distinct().ToArray();
+                var ids = roundTeamIds;
                 var teams = context.KingQueenTeam.Where(row => row.LeagueID == league.ID && ids.Contains(row.Id))
                     .Select(team => new { team.Id, team.ScrambleNumber }).ToList();
                 if (teams.Count != ids.Length || teams.Select(team => team.ScrambleNumber).Distinct().Count() != 1 ||
@@ -833,6 +838,16 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (IsGuidedTournamentTeam(context, dto.KingQueenTeamId))
                 return Conflict("Guided tournament assignments are managed in Tournament Center.");
+            using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+            context.Database.ExecuteSqlRaw(
+                "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000, 'King Queen scoring is busy.', 1;",
+                "LeagueScrambler:KingQueenNight:" + leagueId);
+            var scrambleNumber = await context.KingQueenTeam.Where(team => team.Id == dto.KingQueenTeamId)
+                .Select(team => team.ScrambleNumber).SingleAsync();
+            var nightly = await context.LeagueNightScrambles.AsNoTracking()
+                .SingleOrDefaultAsync(row => row.LeagueId == leagueId && row.ScrambleNumber == scrambleNumber);
+            if (nightly != null && context.LeagueNightWorkflows.Find(nightly.LeagueId, nightly.Activity, nightly.Date)?.CompletedUtc != null)
+                return Conflict(new { message = "This league night is complete. Its substitute scores are protected." });
             kingQueenPlayer.isSubScore = dto.IsSubScore;
 
             try
@@ -843,6 +858,7 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 return StatusCode(500, "Error updating sub status");
             }
+            transaction.Commit();
 
             return NoContent();
         }
@@ -985,6 +1001,8 @@ namespace Allport_s_League_Scrambler.Controllers
                             selectedTeams.Select(t => t.ScrambleWithScoresToBeSaved).Distinct().Count() != 1)
                             return BadRequest("Teams must belong to one selected league scramble.");
                         var selectedNumber = selectedTeams[0].ScrambleNumber;
+                        if (context.LeagueNightScrambles.Any(row => row.LeagueId == leagueId && row.ScrambleNumber == selectedNumber))
+                            return Conflict(new { message = "Teams saved for a nightly session are protected." });
                         var allScrambleIds = context.KingQueenTeam.Where(t => t.LeagueID == leagueId && t.ScrambleNumber == selectedNumber).Select(t => t.Id).ToList();
                         if (allScrambleIds.Count != requestedIds.Count || allScrambleIds.Except(requestedIds).Any())
                             return BadRequest("Save the complete selected scramble.");

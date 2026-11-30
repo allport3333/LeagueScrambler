@@ -3,7 +3,7 @@
     <div><h1>King Queen Wizard</h1><p>{{ leagueName }} @if (date) { · {{ date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
     <div class="completion-actions">
       @if (date) { <button type="button" [disabled]="busy" (click)="showNightPicker()">Choose Night</button> }
-      @if (step !== 9 || !saved?.completedUtc || !date) { <a routerLink="/scrambler" [queryParams]="{ leagueId }">King Queen Management</a> }
+      @if (step !== 9 || !saved?.completedUtc || !date) { <a routerLink="/scrambler" [queryParams]="{ leagueId, date: date || undefined }">King Queen Management</a> }
     </div>
   </header>
   @if (error) { <p role="alert">{{ error }}</p> }
@@ -88,6 +88,7 @@
     <div class="night-workspace">
       <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy || !!scrambler?.nightPrioritiesBusy" (selectStep)="move($event)" />
       <main [class.night-attendance-step]="step === 1" [class.night-configuration-step]="step === 2" [class.night-review-step]="step === 3">
+        @if (initialSettings?.managedDirect && step >= 7) { <p class="night-management-origin">This night was started in King Queen Management.</p> }
         <h2 [class.night-top-heading]="step === 4">Step {{ step }}{{ step === 4 ? ':' : ' ·' }} {{ titles[step - 1] }}</h2>
         @if (step === 1) {
           <p class="attendance-intro">{{ date | date:'fullDate' }} · Sign-ins are saved for this league night. Step 3 uses them to build the draw roster.</p>
@@ -131,14 +132,14 @@
                 <button class="primary" type="button" (click)="showNightPicker(true)">Start Next King Queen Night</button>
                 <button type="button" (click)="finishAt('standings')">View Standings</button>
                 <button type="button" (click)="finishAt('home')">Go Home</button>
-                <a routerLink="/scrambler" [queryParams]="{ leagueId }">King Queen Management</a>
+                <a routerLink="/scrambler" [queryParams]="{ leagueId, date: date || undefined }">King Queen Management</a>
               </div>
             } @else if (!completeScores) { <p>Save all planned scores before completing this night.</p> }
           </section>
         }
         <footer>
           @if (step === 5 && scrambler?.nightAttendanceEdit) {
-            <button type="button" (click)="saveNightAttendance()" [disabled]="busy || scrambler?.nightRosterNeedsReview">Save Attendance Changes</button>
+            <button type="button" (click)="saveNightAttendance()" [disabled]="busy">Save Attendance Changes</button>
           }
           @if (step > (saved?.completedUtc ? 7 : 1)) { <button type="button" (click)="move(step - 1)" [disabled]="busy || scrambler?.nightPrioritiesBusy">Back</button> }
           @if (!saved?.completedUtc) {
