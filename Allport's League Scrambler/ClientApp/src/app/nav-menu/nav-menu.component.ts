@@ -48,9 +48,8 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     // Presentation metadata only: these are the existing routes and visibility rules.
     readonly destinations: NavItem[] = [
         { route: '/', label: 'Home', icon: 'home' },
-        { route: '/scrambler', label: 'King Queen Management', icon: 'shuffle', roles: ['Admin', 'Manager'] },
-        { route: '/team-scores', label: 'Teams & Scores', icon: 'group', roles: ['Admin', 'Manager'] },
         { route: '/league-dashboard', label: 'League Dashboard', icon: 'dashboard', roles: ['Admin', 'Manager', 'Player'] },
+        { route: '/scrambler', label: 'King Queen Management', icon: 'shuffle', roles: ['Admin', 'Manager'] },
         { route: '/standings', label: 'King & Queen', icon: 'emoji_events', roles: ['Admin', 'Manager', 'Player'], children: [
             { route: '/standings', label: 'Standings', icon: 'emoji_events' },
             { route: '/kqmatchups', label: 'Matchups', icon: 'view_list' }
@@ -98,9 +97,9 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     get primaryDestinations(): NavItem[] {
         const tournament = this.leagues?.find(event => event.id === this.selectedLeagueId && event.eventTypeId === 2);
         const items = this.destinations.filter(item =>
-            (supportsFixedTeams(this.selectedEvent?.format) || !['/team-scores', '/league-dashboard'].includes(String(item.route))) &&
+            (supportsFixedTeams(this.selectedEvent?.format) || item.route !== '/league-dashboard') &&
             (supportsKingQueen(this.selectedEvent?.format) || !['/scrambler', '/standings'].includes(String(item.route))) &&
-            (!tournament || (item.label !== 'Manage' && !['/sign-in', '/team-scores', '/league-dashboard', '/scrambler'].some(route => route === item.route))) &&
+            (!tournament || (item.label !== 'Manage' && !['/sign-in', '/league-dashboard', '/scrambler'].some(route => route === item.route))) &&
             (item.label !== 'Manage' || this.selectedEvent?.format !== LeagueFormat.IndividualLadder || this.managedLeagueId === this.selectedLeagueId) &&
             (!item.signedInOnly || (this.authenticationChecked && this.loggedIn)) &&
             (!item.roles || item.roles.includes(this.userRole)))
@@ -110,13 +109,13 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (this.selectedEvent?.eventTypeId === 1 && this.managedLeagueId === this.selectedLeagueId &&
             supportsKingQueen(this.selectedEvent.format)) {
             const managementIndex = items.findIndex(item => item.route === '/scrambler');
-            items.splice(managementIndex + 1, 0, { route: '/king-queen/' + this.selectedLeagueId + '/wizard',
-                label: 'King Queen Wizard', icon: 'checklist', featured: true });
+            items.splice(managementIndex, 0, { route: '/king-queen/' + this.selectedLeagueId + '/wizard',
+                label: 'King Queen Wizard', icon: 'checklist' });
         }
         if (this.selectedEvent?.eventTypeId === 1 && this.managedLeagueId === this.selectedLeagueId &&
             supportsFixedTeams(this.selectedEvent.format)) {
-            const scoresIndex = items.findIndex(item => item.route === '/team-scores');
-            items.splice(scoresIndex + 1, 0, { route: '/league-play/' + this.selectedLeagueId + '/wizard',
+            const dashboardIndex = items.findIndex(item => item.route === '/league-dashboard');
+            items.splice(dashboardIndex + 1, 0, { route: '/league-play/' + this.selectedLeagueId + '/wizard',
                 label: 'League Play Wizard', icon: 'checklist', featured: true });
         }
         if (this.authenticationChecked && !this.loggedIn && this.pickupEnabled) {
@@ -216,7 +215,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         const path = this.router.url.split(/[?#]/)[0];
         const route = Array.isArray(item.route) ? item.route.join('/') : item.route;
         if (route === '/pickup/find') return path === '/pickup' || path.startsWith('/pickup/');
-        if (path === '/schedule') return route === '/league-dashboard';
+        if (path === '/schedule' || path === '/team-scores') return route === '/league-dashboard';
         if (path !== route) return false;
         return true;
     }

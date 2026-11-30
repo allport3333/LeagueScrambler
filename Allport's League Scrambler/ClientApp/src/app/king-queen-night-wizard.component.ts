@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit, ViewChild } from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { injectConfirmation } from './confirmation-dialog';
 import { LeagueService } from './services/league.service';
@@ -32,6 +32,7 @@ interface SavedNightScramble {
 })
 export class KingQueenNightWizardComponent implements OnInit {
     private readonly http = inject(HttpClient);
+    private readonly router = inject(Router);
     private readonly location = inject(Location);
     private readonly route = inject(ActivatedRoute);
     private readonly leagues = inject(LeagueService);
@@ -95,9 +96,33 @@ export class KingQueenNightWizardComponent implements OnInit {
         this.location.replaceState(path, params.toString(), this.location.getState());
         this.scrambles = [];
         this.initialSettings = this.saved?.configuration ? JSON.parse(this.saved.configuration) : undefined;
-        this.step = this.saved?.step ?? 1;
+        this.restoreAttendanceReturn();
+        this.step = !this.saved?.completedUtc && params.get('attendance') === '1' ? 1 : this.saved?.step ?? 1;
+        if (params.has('attendance')) {
+            params.delete('attendance');
+            this.location.replaceState(path, params.toString(), this.location.getState());
+        }
         await this.loadScrambles();
     }
+    private get attendanceReturnKey(): string { return 'kq-attendance-return:' + this.leagueId + ':' + this.date; }
+
+    rememberAttendanceReturn(): void {
+        if (!this.scrambler?.nightInputsReady) return;
+        try {
+            sessionStorage.setItem(this.attendanceReturnKey, JSON.stringify({
+                version: this.saved?.version ?? null, settings: this.scrambler.captureNightSettings()
+            }));
+        } catch { /* Browser storage is optional. Saved progress is still available. */ }
+    }
+
+    private restoreAttendanceReturn(): void {
+        try {
+            const entry = JSON.parse(sessionStorage.getItem(this.attendanceReturnKey) ?? 'null');
+            sessionStorage.removeItem(this.attendanceReturnKey);
+            if (entry && entry.version === (this.saved?.version ?? null)) this.initialSettings = entry.settings;
+        } catch { /* Keep the saved settings if the draft is unavailable. */ }
+    }
+
     async selectNight(date: string): Promise<void> {
         if (!await this.canLeave()) return;
         await this.run(() => this.openNight(date));
@@ -111,28 +136,41 @@ export class KingQueenNightWizardComponent implements OnInit {
         if (this.steps[step - 1]?.available && !this.busy &&
             !this.scrambler?.generationBusy && !this.scrambler?.scoreSaveBusy) this.step = step;
     }
-    async save(complete = false, another = false): Promise<void> {
-        if (!this.date || this.busy) return;
-        if (this.scrambler?.scoreEditsPending || this.scrambler?.scoreSaveBusy) {
-            this.error = 'Save the current round scores before continuing.';
-            return;
-        }
+    async save(destination?: "standings" | "home", another = false): Promise<void> {
+        const complete = !!destination;
+        if (!this.date || this.busy || (this.step >= 2 && this.step <= 7 && !this.scrambler?.nightInputsReady)) return;
+        if (this.scrambler?.scoreSaveBusy) return;
         if (this.step === 5 && !this.scrambler?.canPrepareNightDraw()) {
             this.error = 'Select enough eligible players for at least two teams or revise the team configuration.';
             return;
         }
         if (this.step === 7 && (!this.scrambles.length || this.scrambler?.listOfTeams.length && !this.scrambler.isScrambleSaved)) { this.error = 'Generate and save a draw before continuing.'; return; }
-        if (complete && !await this.confirm({title:'Complete King Queen night?', message:'The saved scrambles and scores will remain in the league history.', action:'Complete Night'})) return;
         await this.run(async () => {
+            if (complete && (!this.completeScores || !await this.confirm({title:'Complete King Queen night?',
+                message:'The saved scrambles and scores will remain in the league history.', action:'Complete Night'}))) return;
+            if (this.step === 8) {
+                if (this.scrambler?.scoreEditsPending && !await this.scrambler.saveKingQueenRoundScores()) {
+                    this.error = this.scrambler.scoreEditorFeedback || 'Wait for the score editor to finish loading, then retry.';
+                    return;
+                }
+                await this.loadScrambles();
+                if (!another && !this.completeScores) {
+                    this.error = 'Scores are missing for ' + this.scrambles.filter(row => row.scoredGames < row.expectedGames)
+                        .map(row => 'Scramble ' + row.scrambleNumber).join(', ') + '. Complete the remaining rounds before continuing.';
+                    return;
+                }
+            }
             const next = another ? 2 : Math.min(this.step + 1, 9);
-            const settings = this.scrambler && !this.scrambler.initialRosterLoading ? this.scrambler.captureNightSettings() : this.initialSettings;
+            const settings = this.scrambler?.nightInputsReady ? this.scrambler.captureNightSettings() : this.initialSettings;
             const saved = await firstValueFrom(this.http.put<KingQueenNight>(this.api + '/' + this.date,
                 { version: this.saved?.version ?? null, step: next, configuration:settings ? JSON.stringify(settings) : null, complete }));
             this.nights = [saved, ...this.nights.filter(row => row.date.slice(0,10) !== this.date)];
             this.dates = [...new Set([this.date, ...this.dates])].sort().reverse();
             if (another) this.scrambler?.startAnotherNightDraw();
             this.step = saved.step;
+            if (this.step === 2 && !another) void this.scrambler?.reviewNightAttendance(this.date);
         });
+        if (destination && this.saved?.completedUtc) await this.finishAt(destination);
     }
     private async loadScrambles(): Promise<void> {
         this.scrambles = await firstValueFrom(this.http.get<SavedNightScramble[]>(this.api + '/' + this.date + '/scrambles'));
@@ -141,7 +179,12 @@ export class KingQueenNightWizardComponent implements OnInit {
         if (version && this.saved) this.saved.version = version;
         await this.refreshScrambles();
     }
-    async refreshScrambles(): Promise<void> { await this.run(() => this.loadScrambles()); }
+    async refreshScrambles(): Promise<void> {
+        if (!this.busy) await this.run(() => this.loadScrambles());
+    }
+    finishAt(destination: 'standings' | 'home'): Promise<boolean> {
+        return this.router.navigate([destination === 'standings' ? '/standings' : '/'], {queryParams: {leagueId: this.leagueId}});
+    }
     private async run(work: () => Promise<void>): Promise<void> {
         this.busy = true;
         this.error = '';

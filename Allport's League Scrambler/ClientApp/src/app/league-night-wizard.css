@@ -13,3 +13,5 @@ button.primary { background:var(--hub-primary-action,#315e8a); color:var(--hub-a
 button:disabled { opacity:.65; }
 :is(button,select,input,a):focus-visible { outline:2px solid var(--hub-link,#315e8a); outline-offset:2px; }
 @media(max-width:790px) { .night-workspace { grid-template-columns:minmax(0,1fr); } }
+
+.completion-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-block:.7rem; }

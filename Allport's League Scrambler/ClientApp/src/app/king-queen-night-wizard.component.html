@@ -17,7 +17,7 @@
               @for (day of dates; track day) { <option [value]="day">{{ day }}</option> }
             </select>
           </label> }
-          @if (date === today && !saved?.completedUtc) { <app-sign-in /> }
+          @if (date === today && !saved?.completedUtc) { <app-sign-in [wizardNight]="{leagueId, date}" (openingPlayerMode)="rememberAttendanceReturn()" /> }
           @else { <p>Review the selected night’s saved sign-ins in Fetch Signed In Players.</p> }
         }
         @for (nightDate of [date]; track nightDate) {
@@ -33,19 +33,29 @@
           }</ul>
         }
         @if (step === 8 && !saved?.completedUtc) {
-          <button type="button" (click)="save(false, true)" [disabled]="busy">Create Another Scramble</button>
+          <button type="button" (click)="save(undefined, true)" [disabled]="busy">Create Another Scramble</button>
         }
         @if (step === 9) {
           <p>{{ scrambles.length }} saved scrambles · {{ participants }} participating players</p>
-          <app-league-standings [fixedLeagueId]="leagueId" [leagueName]="leagueName" />
-          @if (saved?.completedUtc) { <p role="status">This King Queen night is complete.</p> }
+          @if (saved?.completedUtc) {
+            <p role="status">This King Queen night is complete.</p>
+            <div class="completion-actions">
+              <button class="primary" type="button" (click)="finishAt('standings')">View Standings</button>
+              <button type="button" (click)="finishAt('home')">Go Home</button>
+              <a routerLink="/scrambler" [queryParams]="{ leagueId }">King Queen Management</a>
+            </div>
+          }
           @else if (!completeScores) { <p>All planned games need saved scores before this night can be completed.</p> }
         }
         <footer>
           @if (step > 1) { <button type="button" (click)="move(step - 1)" [disabled]="busy">Back</button> }
           @if (!saved?.completedUtc) {
-            <button type="button" class="primary" (click)="save(step === 9)" [disabled]="busy || (step === 9 && !completeScores)">
-              {{ step === 9 ? 'Complete King Queen Night' : 'Save and Continue' }}</button>
+            @if (step === 9) {
+              <button type="button" class="primary" (click)="save('standings')" [disabled]="busy || !completeScores">Complete and View Standings</button>
+              <button type="button" (click)="save('home')" [disabled]="busy || !completeScores">Complete and Go Home</button>
+            } @else {
+              <button type="button" class="primary" (click)="save()" [disabled]="busy || scrambler?.scoreSaveBusy || (step >= 2 && step <= 7 && !scrambler?.nightInputsReady)">{{ busy ? 'Saving…' : step >= 2 && step <= 7 && !scrambler?.nightInputsReady ? 'Loading settings…' : 'Save and Continue' }}</button>
+            }
           } @else if (step < 9) { <button type="button" (click)="move(step + 1)">Continue</button> }
         </footer>
       </main>

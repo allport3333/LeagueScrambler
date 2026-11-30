@@ -1,5 +1,8 @@
 <div class="dashboard-page">
   <h2>League Dashboard</h2>
+  @if (isAdminOrManager && selectedLeagueId) {
+    <a mat-stroked-button routerLink="/team-scores" [queryParams]="{leagueId: selectedLeagueId}">Teams &amp; Scores</a>
+  }
   @if (navigationError) {
     <p role="alert">{{ navigationError }}</p>
   }

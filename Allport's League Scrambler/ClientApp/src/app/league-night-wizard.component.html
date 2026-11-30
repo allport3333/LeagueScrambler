@@ -24,24 +24,32 @@
         @if (step >= 2) {
           <p>{{ scored }} of {{ total }} matchups scored · {{ total - scored }} awaiting complete scores</p>
         }
-        <div [hidden]="step === 1">
+        <div [hidden]="step === 1 || step === 5">
           <app-team-scores [scheduledNight]="night" [reviewOnly]="step !== 3 || !!saved?.completedUtc" />
         </div>
         @if (step === 2) {
           <a routerLink="/league-management" [queryParams]="{ leagueId, view: 'schedule' }">Manage the league schedule</a>
         }
         @if (step === 5) {
-          <app-league-team-standings [leagueId]="leagueId" />
           @if (saved?.completedUtc) {
             <p role="status">This league night is complete.</p>
+            <div class="completion-actions">
+              <button class="primary" type="button" (click)="finishAt('standings')">View Standings</button>
+              <button type="button" (click)="finishAt('home')">Go Home</button>
+              <a routerLink="/team-scores" [queryParams]="{leagueId}">Teams &amp; Scores</a>
+            </div>
             @if (dates[dates.indexOf(night.date) + 1]; as next) { <button type="button" (click)="selectNight(next, true)">Open Next Night</button> }
           }
         }
         <footer>
           @if (step > 1) { <button type="button" (click)="move(step - 1)" [disabled]="busy">Back</button> }
           @if (!saved?.completedUtc) {
-            <button type="button" class="primary" (click)="save(step === 5)"
-                  [disabled]="busy || (step === 5 && (scored !== total || !total))">{{ step === 5 ? 'Complete League Night' : 'Save and Continue' }}</button>
+            @if (step === 5) {
+              <button type="button" class="primary" (click)="save('standings')" [disabled]="busy || scored !== total || !total">Complete and View Standings</button>
+              <button type="button" (click)="save('home')" [disabled]="busy || scored !== total || !total">Complete and Go Home</button>
+            } @else {
+              <button type="button" class="primary" (click)="save()" [disabled]="busy">{{ busy ? 'Saving…' : 'Save and Continue' }}</button>
+            }
           } @else if (step < 5) {
             <button type="button" (click)="move(step + 1)">Continue</button>
           }

@@ -974,3 +974,29 @@ button[disabled].apply-top-button {
 :host .night-stage-tabs .score-editor-card { min-width:0; margin-inline:0; }
 :host .night-saved-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:.35rem; margin:.3rem 0; }
 :host .night-saved-actions button { max-width:100%; white-space:normal; }
+
+.management-scramble-rules { width: min(100%, 820px); margin: .45rem auto; }
+
+.night-preparation { display: grid; gap: .65rem; margin-block: .75rem; }
+.night-preparation p, .night-preparation h3, .night-preparation h4 { margin: 0; }
+.night-preparation-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .5rem; }
+.night-preparation-grid > * { min-width: 0; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .45rem; padding: .55rem; overflow-wrap: anywhere; }
+.night-preparation-grid article { display: grid; justify-items: start; align-content: start; gap: .4rem; }
+.night-roster { padding: 0; margin: 0; list-style: none; grid-template-columns: repeat(auto-fill,minmax(min(100%,9rem),1fr)); }
+.night-roster small { display: block; }
+.night-preparation-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.night-preparation-actions button { height: auto; min-height: 44px; white-space: normal; }
+.night-preparation label { display: grid; gap: .25rem; width: min(100%,22rem); }
+.night-preparation :is(select,input) { min-height: 42px; border: 1px solid var(--hub-border,#738397); border-radius: .35rem; padding: .35rem .6rem; color: inherit; background: var(--hub-surface,Canvas); }
+
+.night-preparation h3 { font-size: 1.15rem; }
+.night-preparation h4 { font-size: 1rem; }
+
+@media (max-width: 600px) {
+    .night-attendance-roster {
+        grid-template-columns: repeat(auto-fill,minmax(min(100%,8rem),1fr));
+        max-height: 24rem;
+        overflow-y: auto;
+        padding: .15rem;
+    }
+}

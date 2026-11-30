@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, combineLatest, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
 import { AttendanceLive } from './attendance-live.service';
@@ -50,6 +50,13 @@ export class SignInComponent implements OnInit {
     isSignInLocked = true;
     availability: LeagueAttendanceAvailability;
     savingSignInMode = false;
+    @Output() openingPlayerMode = new EventEmitter<void>();
+    @Input() wizardNight?: { leagueId: number; date: string };
+    get playerModeParams() {
+        return { leagueId: this.selectedLeague?.id,
+            wizardDate: this.wizardNight?.leagueId === this.selectedLeague?.id ? this.wizardNight.date : undefined };
+    }
+
     readonly playerMode = this.route.snapshot.data['playerMode'] === true;
     private readonly routeLeagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
     private roster: Player[] = [];
@@ -623,6 +630,13 @@ export class SignInComponent implements OnInit {
 
     async exitPlayerMode(): Promise<void> {
         if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+        const leagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
+        const date = this.route.snapshot.queryParamMap.get('wizardDate');
+        if (Number.isSafeInteger(leagueId) && leagueId > 0 && leagueId === this.selectedLeague?.id &&
+            date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            await this.router.navigate(['/king-queen', leagueId, 'wizard'], {queryParams: {date, attendance: '1'}, replaceUrl: true});
+            return;
+        }
         await this.router.navigate(['/sign-in'], { queryParams: this.isLoggedIn ? {} : { leagueId: this.selectedLeague?.id } });
     }
 

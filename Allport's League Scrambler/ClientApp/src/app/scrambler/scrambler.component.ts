@@ -98,6 +98,16 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightAttendance: Player[] = [];
     nightAttendanceLoaded = false;
     nightAttendanceError = '';
+    nightInputsReady = false;
+    nightAttendanceBusy = false;
+    nightAttendanceApplied = '';
+    nightRosterSearch = '';
+    nightTopSource: 'stored' | 'standings' = 'stored';
+    nightPrioritiesBusy = false;
+    nightTopPreviewed = false;
+    nightTopOverflow = 0;
+    nightPrioritiesFeedback = '';
+    private nightParticipantsEstablished = false;
     nightTopProposal: Player[] = [];
     private nightDrawRequestId?: string;
     private generatedConfiguration = '';
@@ -122,6 +132,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private restoreNightSettings(settings: NightScramblerSettings): void {
+        this.nightParticipantsEstablished = settings.players.length > 0;
         this.teamConfigurationMode = settings.mode;
         this.rememberedTeamSize = settings.size;
         this.rememberedTeamCount = settings.count;
@@ -148,18 +159,68 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.updateSelectedList();
     }
 
-    async reviewNightAttendance(date: string, selectDefaults = false): Promise<void> {
+    get visibleNightAttendance(): Player[] {
+        const search = this.nightRosterSearch.trim().toLowerCase();
+        return this.nightAttendance.filter(player => (player.firstName + ' ' + player.lastName).toLowerCase().includes(search));
+    }
+
+    get nightUsesSelectedRoster(): boolean { return this.nightParticipantsEstablished || this.selectedList.length > 0; }
+
+    get nightConfigurationRoster(): Player[] {
+        return this.nightUsesSelectedRoster ? this.selectedList : this.nightAttendance;
+    }
+
+    private nightPlan(size?: number, count?: number) {
+        const roster = this.nightConfigurationRoster;
+        const eligible = roster.filter(player => !this.nightUsesSelectedRoster || !player.isByePlayer);
+        let sizes: number[];
+        try { sizes = capacitiesFor(eligible.length, size, count); }
+        catch { return undefined; }
+        if (sizes.length < 2 || sizes.length % 2 !== 0 || sizes.some(value => value < 2) || eligible.length > 256) return undefined;
+        return { size, count, teams: sizes.length, matchups: Math.floor(sizes.length / 2),
+            threes: sizes.filter(value => value === 3).length, fours: sizes.filter(value => value === 4).length,
+            min: Math.min(...sizes), max: Math.max(...sizes), assigned: eligible.length,
+            byes: roster.length - eligible.length, men: eligible.filter(player => player.isMale).length };
+    }
+
+    get nightConfigurationEstimate() { return this.nightPlan(this.teamSize, this.numberOfTeams); }
+
+    get nightSuggestions() {
+        // Evaluate only inputs exposed by the existing configuration controls.
+        const plans = [this.nightPlan(3), this.nightPlan(4), ...this.maxNumberOfTeams
+            .filter(count => count % 2 === 0).map(count => this.nightPlan(undefined, count))]
+            .filter(plan => plan && plan.teams % 2 === 0 && plan.min >= 3 && plan.max <= 4);
+        const options = [
+            { title: 'Maximum participation', plan: plans.slice().sort((a,b) => b.assigned - a.assigned ||
+                Number(b.threes >= 2 && b.fours >= 2) - Number(a.threes >= 2 && a.fours >= 2) || b.matchups - a.matchups)[0] },
+            { title: 'More 3-player matchups', plan: plans.filter(plan => plan.threes >= 2).sort((a,b) => b.threes - a.threes || b.fours - a.fours)[0] },
+            { title: 'More 4-player matchups', plan: plans.filter(plan => plan.fours >= 2).sort((a,b) => b.fours - a.fours || b.threes - a.threes)[0] }
+        ];
+        return options.filter(option => !!option.plan);
+    }
+
+    applyNightSuggestion(plan: { size?: number; count?: number }): void {
+        this.teamConfigurationMode = plan.size ? 'size' : 'count';
+        if (plan.size) this.updateNumberOfTeams(plan.size);
+        else this.updateTeamSize(plan.count);
+    }
+
+    async reviewNightAttendance(date: string): Promise<void> {
+        if (this.nightAttendanceBusy) return;
+        this.nightAttendanceBusy = true;
         this.nightAttendanceError = '';
         try {
             const [year, month, day] = date.split('-').map(Number);
             this.nightAttendance = await firstValueFrom(this.playerService.getSelectedPlayersAsPlayers(
                 this.leagueId, new Date(year, month - 1, day, 12)));
             this.nightAttendanceLoaded = true;
-            if (selectDefaults && !this.selectedList.length && this.nightAttendance.length) await this.useNightAttendance();
-        } catch { this.nightAttendanceError = 'Could not load attendance for this date.'; }
+        } catch { this.nightAttendanceError = 'Could not load attendance for this date. Refresh Sign Ins to retry.'; }
+        finally { this.nightAttendanceBusy = false; }
     }
 
-    canPrepareNightDraw(): boolean { return this.currentGenerationCount() >= 2; }
+    canPrepareNightDraw(): boolean {
+        return this.selectedList.length > 0 && !!this.nightConfigurationEstimate;
+    }
 
     async useNightAttendance(): Promise<void> {
         if (this.selectedList.length && !await this.confirmAction({title:'Replace participants?',
@@ -167,32 +228,53 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             action:'Use signed-in players'})) return;
         const ids = new Set(this.nightAttendance.map(player => player.id));
         this.selectedList = this.queriedPlayers.filter(player => ids.has(player.id));
+        this.nightParticipantsEstablished = true;
         this.addPlayer(undefined);
         this.updateSelectedList();
+        this.nightAttendanceApplied = this.selectedList.length + ' players selected for this draw.';
     }
 
     async previewNightPriorities(): Promise<void> {
-        this.nightAttendanceError = '';
+        if (this.nightPrioritiesBusy) return;
+        this.nightPrioritiesBusy = true;
+        this.nightTopPreviewed = false;
+        this.nightPrioritiesFeedback = '';
         try {
-            const configured = await this.loadGenerationTopPriorities(this.leagueId);
-            const eligible = this.selectedList.filter(player => !player.isByePlayer);
-            const ordered = this.displayTopPlayers.filter(player => eligible.some(row => row.id === player.id));
-            const candidates = eligible.filter(player => !ordered.some(row => row.id === player.id) &&
-                (configured.some(row => row.playerId === player.id) ||
-                 [...this.maleStandings, ...this.femaleStandings].some(row => row.playerId === player.id)));
-            this.nightTopProposal = [...ordered, ...rankTopPlayers(candidates, configured,
-                [...this.maleStandings, ...this.femaleStandings]).map(row => candidates.find(player => player.id === row.id))].slice(0, this.currentGenerationCount());
-        } catch { this.nightAttendanceError = 'Could not load player priority data.'; }
+            const stored = this.nightTopSource === 'stored' ? await this.loadGenerationTopPriorities(this.leagueId) : [];
+            if (this.nightTopSource === 'standings') {
+                const result = await firstValueFrom(this.playerService.getStandingsByLeague(this.selectedLeague));
+                this.lastResult = result;
+                this.processStandings(result, this.getCurrentOptions());
+            }
+            const standings = this.nightTopSource === 'standings' ? this.maleStandings : [];
+            const candidates = this.selectedList.filter(player => !player.isByePlayer &&
+                (stored.some(row => row.playerId === player.id) || player.isMale && standings.some(row => row.playerId === player.id)));
+            const ranked = rankTopPlayers(candidates, stored, standings);
+            const capacity = this.nightConfigurationEstimate?.teams ?? 0;
+            this.nightTopProposal = ranked.slice(0, capacity).map(row => candidates.find(player => player.id === row.id));
+            this.nightTopOverflow = Math.max(0, ranked.length - capacity);
+            this.nightTopPreviewed = true;
+            if (!ranked.length) this.nightPrioritiesFeedback = this.nightTopSource === 'stored'
+                ? 'No stored Top players are eligible for this draw.' : 'No selected players are eligible in the men’s standings.';
+        } catch { this.nightPrioritiesFeedback = 'Could not load player priority data. Try again.'; }
+        finally { this.nightPrioritiesBusy = false; }
     }
 
     async applyNightPriorities(): Promise<void> {
+        if (!this.nightTopPreviewed || !this.nightTopProposal.length) return;
         if (this.displayTopPlayers.length && !await this.confirmAction({title:'Apply proposed priorities?',
-            message:'The proposed Top list will replace the current Top list for the next draw.',
+            message:'The previewed Top list will replace the current Top list for the next draw.',
             action:'Apply priorities'})) return;
         const ids = new Set(this.nightTopProposal.map(player => player.id));
-        this.queriedPlayers.forEach(player => { player.isTopPlayer = ids.has(player.id); });
+        this.queriedPlayers.forEach(player => {
+            player.isTopPlayer = ids.has(player.id);
+            if (player.isTopPlayer) player.isLowPlayer = false;
+        });
         this.displayTopPlayers = this.totalTopPlayers = this.nightTopProposal.slice();
+        this.displayLowPlayers = this.displayLowPlayers.filter(player => !ids.has(player.id));
+        this.totalLowPlayers = this.totalLowPlayers.filter(player => !ids.has(player.id));
         this.updateSelectedList();
+        this.nightPrioritiesFeedback = 'Applied ' + ids.size + ' Top priorities for this draw.';
     }
 
     async generateNightDraw(watch: boolean): Promise<void> {
@@ -404,7 +486,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     private scoreSnapshot:string=null;
     private scoreVersion=0;
     private scoreReader:Subscription;
-    private scoreSaver:Subscription;
     private scoreRestoreLeague=false;
     private scoreDestroyed=false;
     private scoreSignature():string { return JSON.stringify({rounds:this.scoreRoundCount,scores:this.kingQueenRoundScores.map(row=>[row.kingQueenTeamId,row.roundId,row.roundScore===null||String(row.roundScore).trim()===''?null:Number(row.roundScore),row.roundWon])}); }
@@ -449,23 +530,41 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.scoreVersion++;if(this.scoreReader)this.scoreReader.unsubscribe();this.scoreEditorLoading=false;this.scoringScramble=null;this.scoreTeams=[];this.scoreSnapshot=null;this.scoreRefreshRequired=false;this.scoreEditorFeedback='';this.mobileScoreMatchIndex=0;
         this.retrievedListOfTeams=[];this.kingQueenRoundScores=[];this.scrambleSelected=false;this.showSaveRoundScores=false;
     }
-    ngOnDestroy():void { this.managementAccess.unsubscribe(); this.scoreListReader?.unsubscribe(); this.generationVersion++; clearTimeout(this.scrambleNoticeTimer); if(this.existingPlayerBrowserRef)this.existingPlayerBrowserRef.close(); if(this.matchupResizeObserver)this.matchupResizeObserver.disconnect();if(this.matchupLayoutFrame!==null)cancelAnimationFrame(this.matchupLayoutFrame); if(this.matchupsDialogRef)this.matchupsDialogRef.close(); this.scoreDestroyed=true;this.draftDialog?.close();if(this.playerEditRef)this.playerEditRef.close();if(this.playerImportRef)this.playerImportRef.close();this.scoreVersion++;if(this.scoreReader)this.scoreReader.unsubscribe();if(this.scoreSaver)this.scoreSaver.unsubscribe(); }
+    ngOnDestroy():void { this.managementAccess.unsubscribe(); this.scoreListReader?.unsubscribe(); this.generationVersion++; clearTimeout(this.scrambleNoticeTimer); if(this.existingPlayerBrowserRef)this.existingPlayerBrowserRef.close(); if(this.matchupResizeObserver)this.matchupResizeObserver.disconnect();if(this.matchupLayoutFrame!==null)cancelAnimationFrame(this.matchupLayoutFrame); if(this.matchupsDialogRef)this.matchupsDialogRef.close(); this.scoreDestroyed=true;this.draftDialog?.close();if(this.playerEditRef)this.playerEditRef.close();if(this.playerImportRef)this.playerImportRef.close();this.scoreVersion++;if(this.scoreReader)this.scoreReader.unsubscribe(); }
     refreshSavedScoreIds():void {
         if(!this.scoringScramble||this.scoreSaveBusy)return;
         this.verifySavedScores();
     }
-    private verifySavedScores():void {
-        const version=this.scoreVersion;this.scoreSaveBusy=true;
-        this.scoreReader=this.playerService.getKingQueenTeamsByScrambleNumber(this.selectedLeague,this.scoringScramble.scrambleNumber).subscribe(response=>{
-            if(version!==this.scoreVersion||this.scoreDestroyed)return;
-            const saved:any[]=[];(response&&response.kingQueenTeams||[]).forEach(entry=>(entry.kingQueenTeam.kingQueenRoundScores||[]).forEach(row=>saved.push(row)));
-            const matches=this.kingQueenRoundScores.map(row=>saved.filter(stored=>stored.kingQueenTeamId===row.kingQueenTeamId&&stored.roundId===row.roundId));
-            if(matches.some(rows=>rows.length!==1||!(rows[0].id>0))){this.scoreSaveBusy=false;this.scoreRefreshRequired=true;this.scoreEditorFeedback='Scores were saved, but their saved record IDs could not be verified. Refresh saved records before saving again.';return;}
-            this.kingQueenRoundScores.forEach((row,index)=>row.id=matches[index][0].id);
-            this.scoreTeams.forEach(team=>team.kingQueenRoundScores=this.kingQueenRoundScores.filter(row=>row.kingQueenTeamId===team.kingQueenTeamId).map(row=>({...row})));
-            this.scoreSaveBusy=false;this.scoreRefreshRequired=false;this.scoreSnapshot=this.scoreSignature();this.scoreEditorFeedback='Round scores saved successfully.'; this.nightScoresSaved.emit();
-            this.snackBar.open('Standings have been saved.','OK',{duration:5000,verticalPosition:'top',horizontalPosition:'center'});this.initializeStandings();
-        },()=>{if(version===this.scoreVersion){this.scoreSaveBusy=false;this.scoreRefreshRequired=true;this.scoreEditorFeedback='Scores were saved, but saved records could not be refreshed. Refresh saved records before saving again.';}});
+    private async verifySavedScores(): Promise<boolean> {
+        const version = this.scoreVersion;
+        this.scoreSaveBusy = true;
+        try {
+            const response = await firstValueFrom(this.playerService.getKingQueenTeamsByScrambleNumber(
+                this.selectedLeague, this.scoringScramble.scrambleNumber));
+            if (version !== this.scoreVersion || this.scoreDestroyed) return false;
+            const saved = (response?.kingQueenTeams ?? []).flatMap(entry => entry.kingQueenTeam.kingQueenRoundScores ?? []);
+            const matches = this.kingQueenRoundScores.map(row => saved.filter(stored =>
+                stored.kingQueenTeamId === row.kingQueenTeamId && stored.roundId === row.roundId));
+            if (matches.some(rows => rows.length !== 1 || !(rows[0].id > 0))) throw new Error('Missing saved round');
+            this.kingQueenRoundScores.forEach((row,index) => row.id = matches[index][0].id);
+            this.scoreTeams.forEach(team => team.kingQueenRoundScores = this.kingQueenRoundScores
+                .filter(row => row.kingQueenTeamId === team.kingQueenTeamId).map(row => ({...row})));
+            this.scoreRefreshRequired = false;
+            this.scoreSnapshot = this.scoreSignature();
+            this.scoreEditorFeedback = 'Round scores saved successfully.';
+            this.nightScoresSaved.emit();
+            this.showSnackBar('Standings have been saved.');
+            if (!this.nightStep) this.initializeStandings();
+            return true;
+        } catch {
+            if (version === this.scoreVersion && !this.scoreDestroyed) {
+                this.scoreRefreshRequired = true;
+                this.scoreEditorFeedback = 'Scores were saved, but saved records could not be verified. Refresh saved records before saving again.';
+            }
+            return false;
+        } finally {
+            if (version === this.scoreVersion) this.scoreSaveBusy = false;
+        }
     }
     scheduleDrafts:any={};
     managementRoster: any[] = [];
@@ -532,6 +631,10 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     ngOnChanges(changes: SimpleChanges): void {
+        if (changes.nightStep && this.nightStep === 4) {
+            this.nightTopPreviewed = false;
+            this.nightPrioritiesFeedback = '';
+        }
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerEditRef) this.playerEditRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.playerImportRef) this.playerImportRef.close();
         if (changes.workspaceSection && this.workspaceSection !== 'league-management' && this.existingPlayerBrowserRef) this.existingPlayerBrowserRef.close();
@@ -1754,8 +1857,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.refreshManagementRoster();
         // Reset fetch state when switching leagues
         this.fetchClicked = false;
-        this.checkForSignedInPlayers();
-        if (this.leagueId) {
+        if (!this.nightStep) this.checkForSignedInPlayers();
+        if (this.leagueId && !this.nightStep) {
             this.playerService.hasTopPlayers(this.leagueId).subscribe(
                 available => this.hasTopPlayersAvailable = available,
                 err => {
@@ -1777,7 +1880,10 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.initialRosterLoading = false;
             void this.awaitSettingsAndInitialize().then(() => {
                 if (this.nightInitialSettings && !this.scoreDestroyed) this.restoreNightSettings(this.nightInitialSettings);
-                if (this.nightStep && this.nightDate && !this.scoreDestroyed) void this.reviewNightAttendance(this.nightDate);
+                if (this.nightStep && this.nightDate && !this.scoreDestroyed) {
+                    this.nightInputsReady = true;
+                    void this.reviewNightAttendance(this.nightDate);
+                }
             });
         }, () => {
             if (contextVersion !== this.generationVersion || this.scoreDestroyed) return;
@@ -1788,7 +1894,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.loadLeagueScrambles();
 
         // Initialize standings
-        this.initializeStandings();
+        if (!this.nightStep) this.initializeStandings();
     }
 
     initialRosterLoading = false;
@@ -1845,7 +1951,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     onTabChange(event: MatTabChangeEvent): void {
         this.manageScoresActive = event.tab.textLabel === 'Manage Scores';
         if (this.manageScoresActive) {
-            if (!this.scoreListLoading && (!this.scoringScramble || this.scoreReopenLatest)) this.loadLeagueScrambles();
+            if (this.nightStep && !this.scoreListLoading && !this.scoreListError) this.selectDefaultScoreScramble();
+            else if (!this.scoreListLoading && (!this.scoringScramble || this.scoreReopenLatest)) this.loadLeagueScrambles();
         } else if (event.tab.textLabel === 'Standings') {
             // Initialize standings for the Standings tab
             this.innerTabIndex = 0;
@@ -3482,18 +3589,51 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return true;
     }
 
-    saveKingQueenRoundScores():void {
-        if (this.nightDrawContext?.completed) return;
-        if(this.scoreSaveBusy||this.scoreSubBusy||this.scoreRefreshRequired||this.scoreEditorLoading||!this.kingQueenRoundScores.length)return;
-        if(this.kingQueenRoundScores.some(row=>row.roundScore===null||String(row.roundScore).trim()===''||!Number.isInteger(Number(row.roundScore)))){this.scoreEditorFeedback='Enter a whole-number score for every edited round before saving. A saved zero is allowed.';return;}
+    async saveKingQueenRoundScores(): Promise<boolean> {
+        if (this.nightDrawContext?.completed || this.scoreSaveBusy || this.scoreSubBusy || this.scoreRefreshRequired ||
+            this.scoreEditorLoading || !this.kingQueenRoundScores.length) return false;
+        const invalid = this.nightStep && this.scoringScramble
+            ? this.scoreTeams.flatMap(team => this.rounds.map(round => ({
+                team: team.sortingId, round, score: this.getScore(team.kingQueenTeamId, round)
+            }))).find(row => !this.validRoundScore(row.score, true))
+            : undefined;
+        if (invalid) {
+            this.mobileScoreMatchIndex = Math.floor((invalid.team - 1) / 2);
+            this.scoreEditorFeedback = 'Enter a nonnegative whole-number score for Team ' + invalid.team + ', Round ' + invalid.round + '.';
+            return false;
+        }
+        if (this.kingQueenRoundScores.some(row => !this.validRoundScore(row, !!this.nightStep))) {
+            this.scoreEditorFeedback = 'Enter a whole-number score for every edited round before saving. A saved zero is allowed.';
+            return false;
+        }
         this.recalculateRoundWinners();
-        this.scoreSaveBusy=true;this.scoreEditorFeedback='Saving round scores...';const version=this.scoreVersion;
-        this.scoreSaver=this.playerService.saveKingQueenRoundScores(this.kingQueenRoundScores,this.selectedLeague,
-            this.nightStep ? this.scoreTeams.flatMap(team => team.kingQueenRoundScores).filter(score => score.id > 0) : undefined).subscribe(result=>{
-            if(version!==this.scoreVersion||this.scoreDestroyed)return;
-            if(result&&result.success===false){this.scoreSaveBusy=false;this.scoreEditorFeedback='Round scores were not saved. Your entries are retained; please retry.';return;}
-            if(this.scoringScramble)this.verifySavedScores();else {this.scoreSaveBusy=false;this.showSnackBar('Standings have been saved.');this.initializeStandings();}
-        },error=>{if(version===this.scoreVersion){this.scoreSaveBusy=false;this.scoreEditorFeedback=error?.error?.message ?? 'Round scores could not be saved. Your entries are retained; please retry.';this.showSnackBar(this.scoreEditorFeedback,true);}});
+        this.scoreSaveBusy = true;
+        this.scoreEditorFeedback = 'Saving round scores…';
+        const version = this.scoreVersion;
+        try {
+            const result = await firstValueFrom(this.playerService.saveKingQueenRoundScores(this.kingQueenRoundScores,
+                this.selectedLeague, this.nightStep ? this.scoreTeams.flatMap(team => team.kingQueenRoundScores)
+                    .filter(score => score.id > 0) : undefined));
+            if (version !== this.scoreVersion || this.scoreDestroyed) return false;
+            if (result?.success === false) throw new Error('Save rejected');
+            if (this.scoringScramble) return await this.verifySavedScores();
+            this.showSnackBar('Standings have been saved.');
+            this.initializeStandings();
+            return true;
+        } catch (error) {
+            if (version === this.scoreVersion) {
+                this.scoreEditorFeedback = error?.error?.message ?? 'Round scores could not be saved. Your entries are retained; please retry.';
+                this.showSnackBar(this.scoreEditorFeedback,true);
+            }
+            return false;
+        } finally {
+            if (version === this.scoreVersion) this.scoreSaveBusy = false;
+        }
+    }
+
+    private validRoundScore(row: {roundScore: unknown} | undefined, nonnegative: boolean): boolean {
+        return row?.roundScore != null && String(row.roundScore).trim() !== '' && Number.isInteger(Number(row.roundScore)) &&
+            (!nonnegative || Number(row.roundScore) >= 0);
     }
 
     calculateTotalScore(teamId: number): number {

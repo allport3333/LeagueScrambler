@@ -52,14 +52,14 @@
           <ng-template #teamConfigurationHelp>
             <h2 mat-dialog-title id="team-configuration-help-title">Team Configuration</h2>
             <mat-dialog-content>
-              <p><strong>Maximum Team Size.</strong> Choose the most players allowed on each team. The Scrambler determines how many teams are needed. With 20 players and a maximum of 4 per team, it generally creates 5 teams.</p>
+              <p><strong>Maximum Team Size.</strong> Choose the most players allowed on each team. The Scrambler determines how many teams are needed. The Scrambler creates an even number of teams for paired matchups. For example, 20 players with a maximum of 4 per team can form 6 teams.</p>
               <p><strong>Number of Teams.</strong> Choose how many teams to create. The Scrambler distributes the selected players across them. With 20 players and 5 teams, that generally means 4 players per team.</p>
               <p>Actual results depend on the selected players and balancing constraints.</p>
             </mat-dialog-content>
             <mat-dialog-actions align="end"><button mat-button mat-dialog-close type="button">Close</button></mat-dialog-actions>
           </ng-template>
             <!-- Teams Needed Section -->
-            <div class="team-formation">
+            <div class="team-formation" [hidden]="!!nightStep">
               <button mat-stroked-button type="button" color="primary" (click)="toggleTeamFormationVisibility()" [attr.aria-expanded]="showTeamFormation">
                 Teams That Can Be Formed
               </button>
@@ -221,7 +221,7 @@
   <div class="scramble-rule"><mat-checkbox [(ngModel)]="allowMinimumRepeats" [disabled]="generationBusy" aria-describedby="minimum-rule-help">Allow minimum repeats if strict scrambling is impossible</mat-checkbox><p id="minimum-rule-help">For Scramble Players, allow a fallback only after the Scrambler proves it cannot avoid every selected teammate pair. The Avoid Repeat Teammates tab asks before retrying with this fallback.</p></div>
 </div></details>
     </ng-template>
-    @if (!nightStep) { <ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container> }
+    @if (!nightStep) { <div class="management-scramble-rules"><ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container></div> }
 <section class="scramble-workflow-actions" [hidden]="!!nightStep">
   <div class="selection-actions"><h2>Player Selection</h2><span class="fetch-availability-help" matTooltip="No players are currently signed in." [matTooltipDisabled]="hasSignedInPlayersAvailable || fetchClicked" [attr.tabindex]="!hasSignedInPlayersAvailable && !fetchClicked ? 0 : null" [attr.aria-label]="!hasSignedInPlayersAvailable && !fetchClicked ? 'Fetch Signed In Players unavailable: no players are currently signed in.' : null"><button mat-raised-button
   (click)="fetchSelectedList()"
@@ -337,32 +337,96 @@ Apply Top Players (Male Standings)
 </details>
 }
 @if (nightStep === 2) {
-  <p>{{ nightAttendance.length }} signed in · {{ selectedList.length }} selected for this draw.</p>
+  <section class="night-preparation">
+    @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
+    @else {
+      <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
+      @if (nightConfigurationEstimate; as plan) {
+        <p>{{ plan.teams }} teams · {{ plan.matchups }} matchups · {{ plan.assigned }} assigned · {{ plan.byes }} player byes</p>
+        <p>{{ plan.men }} male · {{ plan.assigned - plan.men }} female.
+          {{ completeRandom ? 'Random assignment is enabled.' : 'The draw balances available genders and pairs teams with similar compositions when possible.' }}
+        </p>
+      } @else { <p>The current configuration needs an even number of teams with at least two players per team.</p> }
+    }
+    @if (nightAttendanceError) {
+      <p role="alert">{{ nightAttendanceError }}</p>
+      <button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)">Refresh Sign Ins</button>
+    }
+    @if (nightSuggestions.length) {
+      <h3>Suggested configurations</h3>
+      <div class="night-preparation-grid">
+        @for (option of nightSuggestions; track option.title) {
+          <article>
+            <h4>{{ option.title }}</h4>
+            <p>{{ option.plan.teams }} teams · {{ option.plan.matchups }} matchups</p>
+            <p>{{ option.plan.threes }} three-player teams · {{ option.plan.fours }} four-player teams</p>
+            <p>Up to {{ (option.plan.threes - option.plan.threes % 2) / 2 }} 3 vs 3 and {{ (option.plan.fours - option.plan.fours % 2) / 2 }} 4 vs 4</p>
+            <p>{{ option.plan.assigned }} assigned · {{ option.plan.byes }} byes</p>
+            <p>{{ option.plan.men }} male · {{ option.plan.assigned - option.plan.men }} female@if (!completeRandom && (option.plan.men < option.plan.teams || option.plan.assigned - option.plan.men < option.plan.teams)) { · Some teams will have one gender }</p>
+            <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
+          </article>
+        }
+      </div>
+      <small>Team sizes follow the Scrambler’s allocation rules. Exact pairings depend on gender balance, priorities, and any teammate restrictions selected later.</small>
+    }
+  </section>
 }
 @if (nightStep === 3) {
-  <div class="toolbar">
-    <button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate, true)">Fetch Signed In Players</button>
-    <button mat-flat-button type="button" [disabled]="!nightAttendance.length" (click)="useNightAttendance()">Use Reviewed Sign-ins</button>
-  </div>
-  <p>{{ nightAttendance.length }} signed in · {{ selectedList.length }} selected for the next draw.</p>
-  <ul>@for (player of nightAttendance; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}
-    @if (isPlayerInSelectedList(player)) { <small>· Selected</small> }
-  </li> }</ul>
-  @if (nightUnconfirmedPlayers.length) {
-    <h3>Selected without a recorded sign-in</h3>
-    <ul>@for (player of nightUnconfirmedPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }</ul>
-  }
-  @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
+  <section class="night-preparation">
+    <div class="night-preparation-actions">
+      <button mat-flat-button color="primary" type="button" [disabled]="!nightAttendance.length || nightAttendanceBusy || !nightInputsReady" (click)="useNightAttendance()">Use Signed In Players for This Draw</button>
+      <button mat-stroked-button type="button" [disabled]="nightAttendanceBusy" (click)="reviewNightAttendance(nightDate)">{{ nightAttendanceBusy ? 'Refreshing…' : 'Refresh Sign Ins' }}</button>
+    </div>
+    <p>{{ nightAttendance.length }} signed in · {{ selectedList.length }} selected for this draw</p>
+    @if (nightAttendanceApplied) { <p role="status">{{ nightAttendanceApplied }} Save and Continue when ready.</p> }
+    @if (nightAttendance.length) {
+      <label>Search sign-ins <input type="search" [(ngModel)]="nightRosterSearch"></label>
+      <ul class="night-preparation-grid night-roster night-attendance-roster" tabindex="0" aria-label="Signed-in players">@for (player of visibleNightAttendance; track player.id) {
+        <li><strong>{{ player.firstName }} {{ player.lastName }}</strong>
+          <small>{{ player.isMale ? 'Male' : 'Female' }} @if (player.isSub) { · Substitute } · {{ isPlayerInSelectedList(player) ? 'Selected' : 'Signed in' }}</small>
+        </li>
+      }</ul>
+    }
+    @if (nightUnconfirmedPlayers.length) {
+      <details><summary>{{ nightUnconfirmedPlayers.length }} selected without a recorded sign-in</summary>
+        <ul class="night-preparation-grid night-roster">@for (player of nightUnconfirmedPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }</ul>
+      </details>
+    }
+    @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
+  </section>
 }
 @if (nightStep === 4) {
-  <button mat-stroked-button type="button" (click)="previewNightPriorities()">Preview Automatic Balancing</button>
-  <p>{{ selectedList.length }} selected · {{ malePlayerCount }} male · {{ femalePlayerCount }} female · {{ displayLowPlayers.length }} Low</p>
-  @if (nightTopProposal.length) {
-    <h3>Proposed Top players</h3>
-    <ol>@for (player of nightTopProposal; track player.id) { <li>{{ player.firstName }} {{ player.lastName }}</li> }</ol>
-    <button mat-flat-button type="button" (click)="applyNightPriorities()">Apply Balancing</button>
-  }
-  @if (nightAttendanceError) { <p role="alert">{{ nightAttendanceError }}</p> }
+  <section class="night-preparation">
+    <label>Top Player Source
+      <select [ngModel]="nightTopSource" (ngModelChange)="nightTopSource = $event; nightTopPreviewed = false; nightPrioritiesFeedback = ''" [disabled]="nightPrioritiesBusy">
+        <option value="stored">Use Stored Top Players</option>
+        <option value="standings">Use League Standings</option>
+      </select>
+    </label>
+    @if (nightTopSource === 'standings') { <p>Uses the men’s standings, as in King Queen Management.</p> }
+    <div class="night-preparation-actions"><button mat-stroked-button type="button" [disabled]="nightPrioritiesBusy" (click)="previewNightPriorities()">{{ nightPrioritiesBusy ? 'Loading priorities…' : 'Preview Automatic Balancing' }}</button></div>
+    <p>{{ selectedList.length }} selected · {{ malePlayerCount }} male · {{ femalePlayerCount }} female · {{ nightConfigurationEstimate?.teams ?? 0 }} Top positions available</p>
+    @if (displayTopPlayers.length || displayLowPlayers.length) {
+      <details><summary>Current priorities ({{ displayTopPlayers.length }} Top · {{ displayLowPlayers.length }} Low)</summary>
+        <ul class="night-preparation-grid night-roster">
+          @for (player of displayTopPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }} · Top</li> }
+          @for (player of displayLowPlayers; track player.id) { <li>{{ player.firstName }} {{ player.lastName }} · Low</li> }
+        </ul>
+      </details>
+    }
+    @if (nightTopPreviewed && nightTopProposal.length) {
+      <h3>Proposed Top players</h3>
+      <ol class="night-preparation-grid night-roster">@for (player of nightTopProposal; track player.id) {
+        <li>{{ $index + 1 }}. {{ player.firstName }} {{ player.lastName }}
+          <small>{{ player.isTopPlayer ? 'Already Top' : player.isLowPlayer ? 'Low → Top' : 'New Top' }}</small>
+        </li>
+      }</ol>
+      @if (nightTopOverflow) { <p>{{ nightTopOverflow }} additional eligible players will remain in the general pool.</p> }
+      @if (displayTopPlayers.length) { <p>Applying this preview replaces the current Top list. Low priorities are kept for players outside the proposed Top list.</p> }
+      <button mat-flat-button color="primary" type="button" (click)="applyNightPriorities()">Apply Balancing</button>
+    }
+    @if (nightPrioritiesFeedback) { <p role="status">{{ nightPrioritiesFeedback }}</p> }
+  </section>
 }
 @if (nightStep === 6) { <ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container> }
 @if (nightStep === 7) {

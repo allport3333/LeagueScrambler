@@ -107,7 +107,7 @@
           {{ showAddPlayerForm ? 'Hide Add Player' : 'Add New Player' }}
         </button>
       }
-      <a mat-flat-button color="primary" routerLink="/sign-in/player" [queryParams]="{ leagueId: selectedLeague.id }">
+      <a mat-flat-button color="primary" routerLink="/sign-in/player" [queryParams]="playerModeParams" (click)="openingPlayerMode.emit()">
         Open Player Sign In Mode
       </a>
     </div>

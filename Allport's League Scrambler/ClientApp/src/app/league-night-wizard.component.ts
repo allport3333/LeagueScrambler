@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit, ViewChild } from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { injectConfirmation } from './confirmation-dialog';
 import { LeagueService } from './services/league.service';
@@ -24,6 +24,7 @@ interface NightProgress {
 })
 export class LeagueNightWizardComponent implements OnInit {
     private readonly http = inject(HttpClient);
+    private readonly router = inject(Router);
     private readonly location = inject(Location);
     private readonly route = inject(ActivatedRoute);
     private readonly leagues = inject(LeagueService);
@@ -100,17 +101,23 @@ export class LeagueNightWizardComponent implements OnInit {
         if (this.busy || this.editor?.anySaving() || !this.steps[step - 1]?.available) return;
         this.step = step;
     }
-    async save(complete = false): Promise<void> {
+    async save(destination?: "standings" | "home"): Promise<void> {
+        const complete = !!destination;
         if (!this.night || this.busy || this.editor?.anySaving()) return;
         if (this.editor?.hasScoreDrafts()) { this.error = 'Save or clear the current matchup score entries before continuing.'; return; }
-        if (complete && !await this.confirm({ title: 'Complete league night?', message: 'The scheduled matchups and scores will be kept as recorded.', action: 'Complete Night' })) return;
         await this.run(async () => {
+            if (complete && !await this.confirm({ title: 'Complete league night?',
+                message: 'The scheduled matchups and scores will be kept as recorded.', action: 'Complete Night' })) return;
             const step = Math.min(this.step + 1, 5);
             const saved = await firstValueFrom(this.http.put<NightProgress>(this.api + '/' + this.night.date,
                 { version: this.saved?.version ?? null, step, complete }));
             this.progress = [saved, ...this.progress.filter(row => row.date.slice(0, 10) !== this.night.date)];
             this.step = saved.step;
         });
+        if (destination && this.saved?.completedUtc) await this.finishAt(destination);
+    }
+    finishAt(destination: "standings" | "home"): Promise<boolean> {
+        return this.router.navigate([destination === "standings" ? "/league-dashboard" : "/"], {queryParams: {leagueId: this.leagueId}});
     }
     private async run(work: () => Promise<void>): Promise<void> {
         this.error = '';
