@@ -113,7 +113,7 @@ withPickupTestHost(async origin => {
         await page.goto(origin+'/sign-in?leagueId='+league.id,{waitUntil:'domcontentloaded'});
         await page.getByRole('link',{name:'Open Player Sign In Mode'}).click();
         await button('Exit Sign In Mode').click();
-        await expect(page).toHaveURL(/\/sign-in$/);
+        await expect(page).toHaveURL(url => url.pathname === '/sign-in');
         await expect(page.locator('.signed-in-scroll')).toContainText('Night Player 1');
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         await step(1);
@@ -124,6 +124,7 @@ withPickupTestHost(async origin => {
         await continueWizard(2);
         await expect(page.getByText('Based on 8 signed-in players')).toBeVisible();
         await expect(page.locator('app-wizard-steps option[value="1"]')).toHaveText('1. Sign In');
+        await page.getByLabel('Maximum Courts Available').fill('1');
         await capture('king-queen-configuration',430); await continueWizard(3);
         await button('Use Signed In Players for This Draw').click();
         await expect(page.locator('.night-facts').filter({hasText:/8 signed in\s*8 selected\s*0 not selected/})).toBeVisible();
@@ -141,6 +142,13 @@ withPickupTestHost(async origin => {
         await page.setViewportSize({width:1440,height:900});
         await continueWizard(6);
         await page.reload({waitUntil:'domcontentloaded'}); await step(6);
+        const beforeDraw = (await json(api('get',kqRoot))).find(row=>row.date.startsWith(today));
+        assert.equal(JSON.parse(beforeDraw.configuration).maximumCourts,1);
+        const members=JSON.parse(beforeDraw.configuration).players.map(player=>player.id);
+        const overCapacity=await api('post',kqRoot+'/'+today+'/scrambles',{requestId:randomUUID(),version:beforeDraw.version,
+            expectedRounds:5,teams:[members.slice(0,2),members.slice(2,4),members.slice(4,6),members.slice(6,8)],byes:[],avoidScrambles:[],allowRepeats:false});
+        assert.equal(overCapacity.status(),400);
+        assert.match((await overCapacity.json()).message,/Only 1 courts/);
         await capture('king-queen-history',1440);
         await expect(page.getByRole('checkbox',{name:'Prioritize fewer previous teammates',exact:true})).toBeVisible();
         await continueWizard(7);
@@ -301,6 +309,7 @@ withPickupTestHost(async origin => {
         await expect(page.getByRole('heading',{name:'Signed-In Players 2'})).toBeVisible();
         await page.getByLabel('Attendance reviewed').check();
         await continueWizard(2);
+        await page.getByLabel('Maximum Courts Available').fill('1');
         await expect(page.locator('app-wizard-steps option[value="1"]')).toContainText('✓');
         await continueWizard(3);
         await button('Use Signed In Players for This Draw').click();
@@ -362,9 +371,16 @@ withPickupTestHost(async origin => {
         await button('Confirm Sign In Everyone').click();
         await continueWizard(2);
         await expect(page.getByText('Based on 61 signed-in players')).toBeVisible();
+        const courtLimit = page.getByLabel('Maximum Courts Available');
+        await courtLimit.fill('10');
+        await page.getByText('Number of Teams',{exact:true}).first().click();
+        await page.getByRole('combobox',{name:'Number of Teams'}).click();
+        await page.getByRole('option',{name:'20',exact:true}).click();
+        await courtLimit.fill('8');
+        await expect(page.getByText('20 teams require 10 courts. Only 8 courts are available.',{exact:true})).toBeVisible();
         await expect(page.locator('.night-preparation article')).toHaveCount(3);
         for (const width of widths) await capture('king-queen-61-configuration',width);
-        await page.getByRole('article').filter({hasText:'More 4-player matchups'}).getByRole('button',{name:'Use configuration'}).click();
+        await page.getByRole('article').filter({hasText:'Maximum participation'}).getByRole('button',{name:'Use configuration'}).click();
         await expect(page.locator('.night-preparation > p').filter({hasText:'61 players'})).toBeVisible();
         await continueWizard(3);
         await button('Use Signed In Players for This Draw').click();

@@ -87,7 +87,7 @@
   @if (date) {
     <div class="night-workspace">
       <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
-      <main [class.night-attendance-step]="step === 1">
+      <main [class.night-attendance-step]="step === 1" [class.night-configuration-step]="step === 2">
         <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
         @if (step === 1) {
           <p class="attendance-intro">{{ date | date:'fullDate' }} · Sign-ins are saved for this league night. Step 3 uses them to build the draw roster.</p>

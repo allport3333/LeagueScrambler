@@ -84,6 +84,8 @@ export class KingQueenNightWizardComponent implements OnInit {
         const settings: NightScramblerSettings = JSON.parse(this.saved.configuration);
         delete settings.attendanceReviewed;
         settings.topSource ??= 'stored';
+        settings.maximumCourts ??= null;
+        settings.targetPlaying ??= null;
         return JSON.stringify(this.scrambler.captureNightSettings()) !== JSON.stringify(settings);
     }
     get completeScores(): boolean { return this.scrambles.length > 0 && this.scrambles.every(row => row.expectedGames > 0 && row.expectedGames === row.scoredGames); }
@@ -239,8 +241,12 @@ export class KingQueenNightWizardComponent implements OnInit {
         const complete = !!destination;
         if (!this.date || this.busy || this.saved?.completedUtc || (this.step >= 2 && this.step <= 7 && !this.scrambler?.nightInputsReady)) return;
         if (this.scrambler?.scoreSaveBusy) return;
+        if (this.step === 2 && !this.scrambler?.hasNightCourtLimit) {
+            this.error = 'Enter the number of available courts before continuing.';
+            return;
+        }
         if (this.step === 5 && !this.scrambler?.canPrepareNightDraw()) {
-            this.error = 'Select enough eligible players for at least two teams or revise the team configuration.';
+            this.error = this.scrambler?.nightCapacityError || 'Select enough eligible players for at least two teams.';
             return;
         }
         if (this.step === 7 && (!this.scrambles.length || this.scrambler?.listOfTeams.length && !this.scrambler.isScrambleSaved)) { this.error = 'Generate and save a draw before continuing.'; return; }

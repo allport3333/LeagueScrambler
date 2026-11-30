@@ -30,6 +30,7 @@ export interface ScrambleInput {
     mode: 'balanced' | 'random';
     maxTeamSize?: number;
     numberOfTeams?: number;
+    maximumCourts?: number;
     balancePriorities?: boolean;
     topIds?: number[];
     lowIds?: number[];
@@ -282,6 +283,15 @@ export async function generateScramble(input: ScrambleInput, random: RandomInt =
         let caps: number[];
         try {
             caps = capacitiesFor(players.length, input.maxTeamSize, input.numberOfTeams);
+            if (input.maximumCourts != null) {
+                if (!Number.isInteger(input.maximumCourts) || input.maximumCourts < 1 || input.maximumCourts > 20)
+                    throw new Error('Enter a maximum of 1 to 20 available courts.');
+                const courts = Math.ceil(caps.length / 2);
+                if (courts > input.maximumCourts)
+                    throw new Error(caps.length + ' teams require ' + courts + ' courts. Only ' + input.maximumCourts + ' courts are available.');
+                if (caps.length % 2 || caps.some(size => size < 2 || size > 10))
+                    throw new Error('A simultaneous draw needs an even number of teams with two to ten players each.');
+            }
         }
         catch (error) {
             return finish('invalid-configuration', error.message);

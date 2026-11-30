@@ -40,8 +40,8 @@
               <mat-select [ngModel]="teamConfigurationMode === 'size' ? teamSize : numberOfTeams"
                 (ngModelChange)="teamConfigurationMode === 'size' ? updateNumberOfTeams($event) : updateTeamSize($event)"
                 aria-describedby="team-configuration-hint" placeholder="Choose a number">
-                @for (value of (teamConfigurationMode === 'size' ? teamSizePossible : maxNumberOfTeams); track value) {
-                  <mat-option [value]="value">{{ value }}</mat-option>
+                @for (value of (teamConfigurationMode === 'size' ? teamSizePossible : nightStep ? nightTeamCountOptions : maxNumberOfTeams); track value) {
+                  <mat-option [value]="value" [disabled]="!!nightStep && teamConfigurationMode === 'count' && (value % 2 !== 0 || value > 2 * nightMaximumCourts)">{{ value }}</mat-option>
                 }
               </mat-select>
             </mat-form-field>
@@ -49,6 +49,13 @@
               {{ teamConfigurationMode === 'size' ? 'Set the most players allowed on each team.' : 'Set how many teams to divide the selected players into.' }}
             </p>
           </div>
+          @if (nightStep) {
+            <mat-form-field appearance="outline" class="night-court-limit">
+              <mat-label>Maximum Courts Available</mat-label>
+              <input matInput type="number" inputmode="numeric" min="1" max="20" step="1" [(ngModel)]="nightMaximumCourts" [disabled]="!nightInputsReady">
+              <mat-hint>One matchup per court</mat-hint>
+            </mat-form-field>
+          }
           <ng-template #teamConfigurationHelp>
             <h2 mat-dialog-title id="team-configuration-help-title">Team Configuration</h2>
             <mat-dialog-content>
@@ -109,7 +116,7 @@
 
             </div>
 
-        @if (teamCount) {
+        @if (!nightStep && teamCount) {
       <div class="row">
           <div class="col text-center mt-2">
             <mat-card appearance="outlined" style="background-color: var(--hub-section, lightgray);" class="d-flex flex-column align-items-center">
@@ -341,8 +348,9 @@ Apply Top Players (Male Standings)
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
     @else {
       <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
-      @if (nightConfigurationEstimate; as plan) {
-        <p class="night-facts"><span><b>{{ plan.assigned }}</b> players</span>  <span><b>{{ plan.teams }}</b> teams</span>  <span><b>{{ plan.matchups }}</b> matchups</span>  <span><b>{{ plan.byes }}</b> byes</span> </p>
+      @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
+      @else if (nightConfigurationEstimate; as plan) {
+        <p class="night-facts"><span><b>{{ nightMaximumCourts }}</b> courts available</span> <span><b>{{ plan.assigned }}</b> players</span>  <span><b>{{ plan.teams }}</b> teams</span>  <span><b>{{ plan.matchups }}</b> matchups</span>  <span><b>{{ plan.byes }}</b> byes</span> </p>
 
       } @else { <p>The current configuration needs an even number of teams with at least two players per team.</p> }
     }
@@ -351,18 +359,21 @@ Apply Top Players (Male Standings)
       <button mat-stroked-button type="button" (click)="reviewNightAttendance(nightDate)">Refresh Sign Ins</button>
     }
     @if (nightSuggestions.length) {
-      <h3>Suggested configurations</h3>
+      <h3 class="night-suggestion-heading">Suggested configurations</h3>
       <div class="night-preparation-grid">
         @for (option of nightSuggestions; track option.title) {
           <article>
             <h4>{{ option.title }}</h4>
-            <p>{{ option.plan.teams }} teams · {{ option.plan.matchups }} matchups</p>
+            <p>{{ option.plan.matchups }} courts · {{ option.plan.matchups }} matchups · {{ option.plan.teams }} teams</p>
 
-            <p>{{ option.plan.assigned }} players · {{ option.plan.byes }} byes</p>
+            <p>{{ option.plan.assigned }} playing · {{ option.plan.byes }} byes</p>
+            @if (option.plan.extraByes) { <p>Choose {{ option.plan.extraByes }} additional byes in Step 5.</p> }
+            @if (option.plan.threes === option.plan.teams) { <p>{{ option.plan.matchups }} matchups of 3 vs 3</p> }
+            @else if (option.plan.fours === option.plan.teams) { <p>{{ option.plan.matchups }} matchups of 4 vs 4</p> }
+            @else { <p>Up to {{ (option.plan.threes - option.plan.threes % 2) / 2 }} of 3 vs 3 and {{ (option.plan.fours - option.plan.fours % 2) / 2 }} of 4 vs 4.</p> }
             <details><summary>Details</summary>
-              <p>{{ option.plan.threes }} teams of 3 · {{ option.plan.fours }} teams of 4</p>
+              <p>Team sizes {{ option.plan.minSize }}–{{ option.plan.maxSize }} · {{ option.plan.threes }} teams of 3 · {{ option.plan.fours }} teams of 4</p>
               @if (option.plan.threes % 2) { <p>At least one mixed-size matchup.</p> }
-              @if (!completeRandom && (option.plan.men < option.plan.teams || option.plan.assigned - option.plan.men < option.plan.teams)) { <p>Some teams will have one gender.</p> }
             </details>
             <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
           </article>
@@ -451,6 +462,9 @@ Apply Top Players (Male Standings)
     @if (nightPrioritiesFeedback) { <p role="status">{{ nightPrioritiesFeedback }}</p> }
   </section>
 }
+@if (nightStep === 5 && nightCapacityError) {
+  <p class="night-preparation" role="status">{{ nightCapacityError }}</p>
+}
 @if (nightStep === 6) { <ng-container *ngTemplateOutlet="scrambleRuleContent"></ng-container> }
 @if (nightStep === 7) {
   <section class="night-preparation">
@@ -469,6 +483,7 @@ Apply Top Players (Male Standings)
       <h3>{{ listOfTeams.length ? (isScrambleSaved ? 'Saved assignments' : 'Proposed assignments') : 'Ready to draw' }}</h3>
       <p class="night-facts"><span><b>{{ selectedList.length }}</b> selected</span>  <span><b>{{ nightConfigurationEstimate?.teams ?? 0 }}</b> teams</span>
         <span><b>{{ displayTopPlayers.length }}</b> Top players</span>  <span><b>{{ listOfScrambleNumbers.length }}</b> teammate restrictions</span> </p>
+      @if (nightCapacityError) { <p role="status">{{ nightCapacityError }}</p> }
       <div class="night-preparation-actions">
         <button mat-flat-button color="primary" type="button" [disabled]="generationBusy || teamSaveBusy || !canPrepareNightDraw()" (click)="generateNightDraw(false)">Generate Teams</button>
         @if (!listOfTeams.length) {
@@ -481,6 +496,7 @@ Apply Top Players (Male Standings)
     @if (scoreEditorFeedback) { <p role="status">{{ scoreEditorFeedback }}</p> }
     @if (generationFeedback) { <p role="status">{{ generationFeedback }}</p> }
     @if (listOfTeams.length) {
+      <p>{{ matchupCount }} courts used · {{ nightDrawMatchupSizes.threes }} of 3 vs 3 · {{ nightDrawMatchupSizes.fours }} of 4 vs 4 · {{ byePlayers.length }} byes</p>
       <div><button mat-stroked-button type="button" (click)="replayNightProposal()">{{ isScrambleSaved ? 'Replay Saved Draw' : 'Replay Draw' }}</button></div>
       <ul class="night-preparation-grid night-roster">
         @for (team of listOfTeams; track team.sortingId) {

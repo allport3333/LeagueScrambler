@@ -56,6 +56,8 @@ export interface NightScramblerSettings {
     lockResults: boolean;
     rounds: number;
     attendanceReviewed?: boolean;
+    maximumCourts?: number | null;
+    targetPlaying?: number | null;
     topSource?: 'stored' | 'standings';
 }
 
@@ -102,6 +104,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightAttendanceLoaded = false;
     nightAttendanceError = '';
     nightInputsReady = false;
+    nightMaximumCourts: number | null = null;
+    nightTargetPlaying: number | null = null;
     nightAttendanceBusy = false;
     nightAttendanceApplied = '';
     nightRosterSearch = '';
@@ -135,12 +139,13 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     this.selectedList.some(selected => selected.id === player.id)),
             top: this.displayTopPlayers.map(player => player.id), low: this.displayLowPlayers.map(player => player.id),
             history: this.listOfScrambleNumbers.slice(), prioritize: this.prioritizePreviousTeammates,
-            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightTopSource };
+            fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightTopSource, maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying };
     }
 
     private restoreNightSettings(settings: NightScramblerSettings): void {
         this.nightParticipantsEstablished = settings.players.length > 0;
         this.nightTopSource = settings.topSource ?? 'stored';
+        this.nightMaximumCourts = settings.maximumCourts ?? null;
         this.teamConfigurationMode = settings.mode;
         this.rememberedTeamSize = settings.size;
         this.rememberedTeamCount = settings.count;
@@ -162,6 +167,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.allowMinimumRepeats = settings.fallback;
         this.completeRandom = settings.random;
         this.lockedResults = !!settings.lockResults;
+        this.nightTargetPlaying = settings.targetPlaying ?? null;
         this.onRoundsChange(settings.rounds);
         this.addPlayer(undefined);
         this.updateSelectedList();
@@ -186,39 +192,84 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return this.nightUsesSelectedRoster ? this.selectedList : this.nightAttendance;
     }
 
-    private nightPlan(size?: number, count?: number) {
-        const roster = this.nightConfigurationRoster;
-        const eligible = roster.filter(player => !this.nightUsesSelectedRoster || !player.isByePlayer);
+    get hasNightCourtLimit(): boolean {
+        return Number.isInteger(this.nightMaximumCourts) && this.nightMaximumCourts >= 1 && this.nightMaximumCourts <= 20;
+    }
+
+    get nightTeamCountOptions(): number[] {
+        const options = this.hasNightCourtLimit ? Array.from({length: this.nightMaximumCourts}, (_, index) => (index + 1) * 2) : [];
+        if (this.numberOfTeams && !options.includes(this.numberOfTeams)) options.push(this.numberOfTeams);
+        return options;
+    }
+
+    private get nightEligibleRoster(): Player[] {
+        return this.nightConfigurationRoster.filter(player => !this.nightUsesSelectedRoster || !player.isByePlayer);
+    }
+
+    private nightPlan(size?: number, count?: number, playing = this.nightEligibleRoster.length) {
         let sizes: number[];
-        try { sizes = capacitiesFor(eligible.length, size, count); }
+        try { sizes = capacitiesFor(playing, size, count); }
         catch { return undefined; }
-        if (sizes.length < 2 || sizes.length % 2 !== 0 || sizes.some(value => value < 2) || eligible.length > 256) return undefined;
-        return { size, count, teams: sizes.length, matchups: Math.floor(sizes.length / 2),
+        if (sizes.length < 2 || sizes.length % 2 || sizes.some(value => value < 2 || value > 10) || playing > 256) return undefined;
+        return { size, count, teams: sizes.length, matchups: sizes.length / 2,
             threes: sizes.filter(value => value === 3).length, fours: sizes.filter(value => value === 4).length,
-            min: Math.min(...sizes), max: Math.max(...sizes), assigned: eligible.length,
-            byes: roster.length - eligible.length, men: eligible.filter(player => player.isMale).length };
+            minSize: Math.min(...sizes), maxSize: Math.max(...sizes),
+            assigned: playing, byes: this.nightConfigurationRoster.length - playing,
+            extraByes: this.nightEligibleRoster.length - playing };
     }
 
     get nightConfigurationEstimate() { return this.nightPlan(this.teamSize, this.numberOfTeams); }
 
-    get nightSuggestions() {
-        // Evaluate only inputs exposed by the existing configuration controls.
-        const plans = [this.nightPlan(3), this.nightPlan(4), ...this.maxNumberOfTeams
-            .filter(count => count % 2 === 0).map(count => this.nightPlan(undefined, count))]
-            .filter(plan => plan && plan.teams % 2 === 0 && plan.min >= 3 && plan.max <= 4);
-        const options = [
-            { title: 'Maximum participation', plan: plans.slice().sort((a,b) => b.assigned - a.assigned ||
-                Number(b.threes >= 2 && b.fours >= 2) - Number(a.threes >= 2 && a.fours >= 2) || b.matchups - a.matchups)[0] },
-            { title: 'More 3-player matchups', plan: plans.filter(plan => plan.threes >= 2).sort((a,b) => b.threes - a.threes || b.fours - a.fours)[0] },
-            { title: 'More 4-player matchups', plan: plans.filter(plan => plan.fours >= 2).sort((a,b) => b.fours - a.fours || b.threes - a.threes)[0] }
-        ];
-        return options.filter(option => !!option.plan);
+    get nightCapacityError(): string {
+        if (!this.hasNightCourtLimit) return 'Enter the number of available courts (1–20).';
+        const plan = this.nightConfigurationEstimate;
+        if (plan?.matchups > this.nightMaximumCourts) {
+            const limit = plan.size ? this.nightMaximumCourts * 2 * plan.size : 0;
+            const base = plan.teams + ' teams require ' + plan.matchups + ' courts. Only ' + this.nightMaximumCourts + ' courts are available.';
+            return limit ? base + ' This team size can seat up to ' + limit + ' players. Choose a different configuration or mark ' +
+                (plan.assigned - limit) + ' more players as byes in Step 5.' : base;
+        }
+        if (this.nightTargetPlaying && this.nightEligibleRoster.length !== this.nightTargetPlaying) {
+            const difference = this.nightEligibleRoster.length - this.nightTargetPlaying;
+            return 'This suggestion uses ' + this.nightTargetPlaying + ' players. ' + (difference > 0
+                ? 'Mark ' + difference + ' more players as byes in Step 5.' : 'Review the selected roster or choose a different configuration.');
+        }
+        return plan ? '' : 'Choose an even number of teams with at least two players per team.';
     }
 
-    applyNightSuggestion(plan: { size?: number; count?: number }): void {
+    get nightSuggestions() {
+        if (!this.hasNightCourtLimit) return [];
+        const available = this.nightEligibleRoster.length;
+        const max = [4, 5].map(size => this.nightPlan(size, undefined, Math.min(available, this.nightMaximumCourts * 2 * size)))
+            .filter(plan => !!plan).sort((a,b) => b.assigned - a.assigned)[0];
+        const fullThrees = this.nightPlan(3, undefined, Math.min(Math.floor(available / 6), this.nightMaximumCourts) * 6);
+        const fullFours = this.nightPlan(4, undefined, Math.min(Math.floor(available / 8), this.nightMaximumCourts) * 8);
+        const options = [
+            {title: 'Maximum participation', plan: max},
+            {title: 'More 3-player matchups', plan: fullThrees},
+            {title: 'More 4-player matchups', plan: fullFours}
+        ];
+        const key = (plan: ReturnType<ScramblerComponent['nightPlan']>) => plan && [plan.assigned, plan.teams, plan.threes, plan.fours].join(':');
+        return options.filter((option, index) => option.plan &&
+            options.findIndex(other => key(other.plan) === key(option.plan)) === index);
+    }
+
+    get nightDrawMatchupSizes(): {threes: number; fours: number} {
+        let threes = 0, fours = 0;
+        for (let index = 0; index + 1 < this.listOfTeams.length; index += 2) {
+            const size = this.listOfTeams[index].players.length;
+            if (size !== this.listOfTeams[index + 1].players.length) continue;
+            if (size === 3) threes++;
+            if (size === 4) fours++;
+        }
+        return {threes, fours};
+    }
+
+    applyNightSuggestion(plan: { size?: number; count?: number; assigned: number; extraByes: number }): void {
         this.teamConfigurationMode = plan.size ? 'size' : 'count';
         if (plan.size) this.updateNumberOfTeams(plan.size);
         else this.updateTeamSize(plan.count);
+        this.nightTargetPlaying = plan.extraByes ? plan.assigned : null;
     }
 
     async reviewNightAttendance(date: string): Promise<void> {
@@ -233,7 +284,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     canPrepareNightDraw(): boolean {
-        return this.selectedList.length > 0 && !!this.nightConfigurationEstimate;
+        return this.selectedList.length > 0 && !this.nightCapacityError;
     }
 
     async useNightAttendance(): Promise<void> {
@@ -294,6 +345,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     async generateNightDraw(watch: boolean): Promise<void> {
+        if (!this.canPrepareNightDraw()) return;
         if (this.listOfTeams.length && !this.isScrambleSaved && !await this.confirmAction({title:'Replace the unsaved draw?',
             message:'A new proposal will replace the displayed teams. Saved scrambles stay in league history.', action:'Generate a new proposal'})) return;
         this.watchScramble = watch;
@@ -379,7 +431,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private updateConfigurationSignature(): string {
-        return JSON.stringify([this.generationSignature(), this.teamConfigurationMode,
+        return JSON.stringify([this.generationSignature(), this.teamConfigurationMode, this.nightMaximumCourts, this.nightTargetPlaying,
             this.rememberedTeamSize, this.rememberedTeamCount, this.lockedResults]);
     }
 
@@ -425,7 +477,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             if(leagueId&&this.selectedList.some(p=>!this.queriedPlayers.some(member=>member.id===p.id)))
                 throw new Error('Wait for this league roster to load and select its eligible players.');
             const selected=this.selectedList.slice(),topIds=Array.from(new Set(this.displayTopPlayers.map(p=>p.id).concat(selected.filter(p=>p.isTopPlayer).map(p=>p.id)))),lowIds=Array.from(new Set(this.displayLowPlayers.map(p=>p.id).concat(selected.filter(p=>p.isLowPlayer).map(p=>p.id))));
-            const input:ScrambleInput={players:selected.map(p=>({...p})),mode:this.completeRandom?'random':'balanced',maxTeamSize:this.teamSize,numberOfTeams:this.numberOfTeams,
+            const input:ScrambleInput={players:selected.map(p=>({...p})),mode:this.completeRandom?'random':'balanced',maxTeamSize:this.teamSize,numberOfTeams:this.numberOfTeams, maximumCourts:this.nightStep ? this.nightMaximumCourts : undefined,
                 topIds,lowIds,configuredTop:[],standings:[...(this.maleStandings||[]),...(this.femaleStandings||[])],prioritizeHistory:this.prioritizePreviousTeammates,allowMinimumRepeats:allowFallback,
                 cancelled:()=>version!==this.generationVersion||this.scoreDestroyed};
             if(!this.completeRandom&&topIds.length) input.configuredTop = this.nightStep ?
@@ -3753,6 +3805,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     updateNumberOfTeams(selectedTeamSize: number): void {
+        this.nightTargetPlaying = null;
         this.rememberedTeamSize = selectedTeamSize;
         this.teamSize = selectedTeamSize;
         this.maxTeamSize = selectedTeamSize;
@@ -3762,6 +3815,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
 
     updateTeamSize(selectedNumberOfTeams: number): void {
+        this.nightTargetPlaying = null;
         this.rememberedTeamCount = selectedNumberOfTeams;
         this.numberOfTeams = selectedNumberOfTeams;
         this.maxTeamSize = null;

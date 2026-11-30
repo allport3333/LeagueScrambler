@@ -48,6 +48,8 @@ namespace Allport_s_League_Scrambler.Controllers
         {
             if (!TryNightDate(date, out var day) || progress == null || progress.Step < 1 || progress.Step > 9 ||
                 progress.Configuration?.Length > 50000) return BadRequest();
+            if (!ReadNightCourtLimit(progress.Configuration, out _))
+                return BadRequest(new { message = "Maximum courts must be a whole number from 1 to 20." });
             using var db = new DataContext();
             if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
             using var transaction = db.Database.BeginTransaction(IsolationLevel.Serializable);
@@ -104,8 +106,13 @@ namespace Allport_s_League_Scrambler.Controllers
                 .Select(row => row.PlayerID).Distinct().Count() != participants.Length)
                 return BadRequest(new { message = "Every participant must belong to this league." });
 
+            if (!ReadNightCourtLimit(night.Configuration, out var limit) || limit is not int maximumCourts)
+                return Conflict(new { message = "Save a valid maximum court count in Team Configuration before saving a draw." });
+            if (draw.Teams.Length / 2 > maximumCourts)
+                return BadRequest(new { message = $"{draw.Teams.Length} teams require {draw.Teams.Length / 2} courts. Only {maximumCourts} courts are available." });
+
             var numbers = (draw.AvoidScrambles ?? Array.Empty<int>()).Distinct().ToArray();
-            if (!MatchesReviewedSettings(night.Configuration, participants, numbers, draw.AllowRepeats))
+            if (!MatchesReviewedSettings(night.Configuration, participants, byes, numbers, draw.AllowRepeats))
                 return Conflict(new { message = "The draw differs from the saved participants or history options. Review and save those settings before generating again." });
             if (numbers.Length > 150) return BadRequest(new { message = "Select no more than 150 prior scrambles." });
             if (numbers.Length != 0)
@@ -143,15 +150,37 @@ namespace Allport_s_League_Scrambler.Controllers
             return Ok(DrawResponse(db, leagueId, number, night.Version));
         }
 
-        private static bool MatchesReviewedSettings(string configuration, int[] participants, int[] history, bool allowRepeats)
+        private static bool ReadNightCourtLimit(string configuration, out int? maximumCourts)
+        {
+            maximumCourts = null;
+            if (string.IsNullOrWhiteSpace(configuration)) return true;
+            try
+            {
+                using var document = JsonDocument.Parse(configuration);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+                if (!document.RootElement.TryGetProperty("maximumCourts", out var limit) || limit.ValueKind == JsonValueKind.Null)
+                    return true;
+                if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out var count) || count is < 1 or > 20)
+                    return false;
+                maximumCourts = count;
+                return true;
+            }
+            catch (JsonException) { return false; }
+        }
+
+        private static bool MatchesReviewedSettings(string configuration, int[] participants, int[] byes, int[] history, bool allowRepeats)
         {
             if (string.IsNullOrWhiteSpace(configuration)) return false;
             try
             {
                 using var document = JsonDocument.Parse(configuration);
                 var settings = document.RootElement;
-                return participants.ToHashSet().SetEquals(settings.GetProperty("players").EnumerateArray()
-                        .Select(player => player.GetProperty("id").GetInt32())) &&
+                var players = settings.GetProperty("players").EnumerateArray().ToArray();
+                if (settings.TryGetProperty("targetPlaying", out var target) && target.ValueKind != JsonValueKind.Null &&
+                    target.GetInt32() != participants.Length - byes.Length) return false;
+                return participants.ToHashSet().SetEquals(players.Select(player => player.GetProperty("id").GetInt32())) &&
+                    byes.ToHashSet().SetEquals(players.Where(player => player.TryGetProperty("bye", out var flag) &&
+                        flag.ValueKind == JsonValueKind.True).Select(player => player.GetProperty("id").GetInt32())) &&
                     history.ToHashSet().SetEquals(settings.GetProperty("history").EnumerateArray().Select(number => number.GetInt32())) &&
                     (!allowRepeats || settings.GetProperty("fallback").GetBoolean());
             }

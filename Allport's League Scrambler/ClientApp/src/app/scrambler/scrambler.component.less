@@ -981,7 +981,9 @@ button[disabled].apply-top-button {
 .night-preparation p, .night-preparation h3, .night-preparation h4 { margin: 0; }
 .night-preparation-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .5rem; }
 .night-preparation-grid > * { min-width: 0; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .45rem; padding: .55rem; overflow-wrap: anywhere; }
-.night-preparation-grid article { display: grid; justify-items: start; align-content: start; gap: .4rem; }
+.night-preparation-grid article { display: flex; flex-direction: column; align-items: flex-start; gap: .4rem; }
+.night-suggestion-heading, .night-preparation-grid article h4 { align-self: center; text-align: center; }
+.night-preparation-grid article button { margin: auto auto 0; max-width: 100%; }
 .night-roster { padding: 0; margin: 0; list-style: none; grid-template-columns: repeat(auto-fill,minmax(min(100%,9rem),1fr)); }
 .night-roster small { display: block; }
 .night-preparation-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
@@ -1007,3 +1009,5 @@ button[disabled].apply-top-button {
 .night-roster-filters label { flex: 1 1 9rem; min-width: 0; }
 .night-roster-check { float: inline-end; padding-inline: .35rem; font-weight: 700; }
 .night-roster .night-player-selected { border-color: var(--hub-link,#315e8a); background: var(--hub-surface-alt,#e5eef8); }
+
+.night-court-limit { display: flex; width: min(100%, 15rem); margin: .65rem auto 0; }
