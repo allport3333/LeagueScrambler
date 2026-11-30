@@ -11,7 +11,7 @@ withPickupTestHost(async (origin, restart) => {
     const browser = await chromium.launch({channel:'chrome'});
     try {
         const context = await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',viewport:{width:1366,height:900}});
-        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        await context.route('**/*', route => [origin,'https://fonts.googleapis.com','https://fonts.gstatic.com'].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
         const page = await context.newPage();
         page.setDefaultTimeout(15000);
         page.setDefaultNavigationTimeout(30000);
@@ -151,6 +151,34 @@ withPickupTestHost(async (origin, restart) => {
         await page.getByRole('link',{name:'Ladder Management',exact:true}).click();
         await expect(metric('Signed in')).toHaveText('25');
         await expect(page.getByText('Signed in 25 players.',{exact:true})).toBeHidden({timeout:10000});
+        let printCalled=false;
+        await page.exposeFunction('recordCourtPrint',()=>{ printCalled=true; });
+        await page.evaluate(()=>{ window.print=()=>window.recordCourtPrint(); });
+        await button('Print Courts').focus();
+        await expect(button('Print Courts')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect.poll(()=>printCalled).toBe(true);
+        await page.emulateMedia({media:'print'});
+        await expect(page.locator('.managed-courts .ladder-card')).toHaveCount(4);
+        await expect(button('Print Courts')).toBeHidden();
+        await page.emulateMedia({media:'screen'});
+        for (const width of [390,430,768,1024,1440,1920,2560]) {
+            await page.setViewportSize({width,height:920});
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            const toolbar=page.locator('.management-court-toolbar');
+            await expect(toolbar.locator('button,a')).toHaveCount(4);
+            await expect(button('Save Substitute Changes')).toBeDisabled();
+            await expect.poll(()=>toolbar.evaluate(element=>{
+                const items=[...element.children].map(item=>item.getBoundingClientRect());
+                const box=element.getBoundingClientRect(), left=Math.min(...items.map(item=>item.left)), right=Math.max(...items.map(item=>item.right));
+                return Math.abs((left+right)/2-(box.left+box.right)/2)<2 &&
+                    items.every(item=>item.left>=box.left && item.right<=box.right+1) &&
+                    new Set(items.map(item=>item.top)).size===(innerWidth<768?2:1);
+            })).toBe(true);
+            const columns=width<768?1:width<1280?2:4;
+            await expect.poll(()=>page.locator('.managed-courts').evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(columns);
+            await page.screenshot({path:path.join(screenshots,'management-'+width+'.png'),fullPage:true});
+        }
         for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {
             await page.setViewportSize({width,height:900});
             await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
@@ -187,6 +215,61 @@ withPickupTestHost(async (origin, restart) => {
                 assert.equal(changed.slots.find(slot=>slot.subPlaying).substituteName,'Jamie');
                 await page.reload();
                 await expect(name).toHaveValue('Jamie');
+                const mobile=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',
+                    isMobile:true,hasTouch:true,viewport:{width:390,height:900},storageState:await context.storageState()});
+                try {
+                    const phone=await mobile.newPage();
+                    await phone.goto(origin+'/ladder/'+id+'?view=courts');
+                    const phoneSection=phone.getByLabel('Manage section');
+                    await expect(phoneSection).toHaveValue('courts');
+                    await expect(phone.getByRole('button',{name:'Save Substitute Changes',exact:true})).toBeDisabled();
+                    const firstPlayer='Ladder Player 06 '+token, secondPlayer='Ladder Player 07 '+token;
+                    const firstSub=phone.getByRole('checkbox',{name:'Sub playing tonight for '+firstPlayer,exact:true});
+                    await expect(firstSub).toBeHidden();
+                    await phone.getByRole('button',{name:'Show details for '+firstPlayer,exact:true}).tap();
+                    await expect(firstSub).toBeChecked();
+                    await phone.getByLabel('Substitute name (optional) for '+firstPlayer,{exact:true}).fill('Jamie phone');
+                    await phone.getByRole('button',{name:'Show details for '+secondPlayer,exact:true}).tap();
+                    await phone.getByRole('checkbox',{name:'Sub playing tonight for '+secondPlayer,exact:true}).check();
+                    await expect(phone.getByRole('button',{name:'Hide details for '+firstPlayer,exact:true})).toBeDisabled();
+                    await expect(phone.getByRole('button',{name:'Hide details for '+secondPlayer,exact:true})).toBeDisabled();
+                    await phoneSection.selectOption('games');
+                    await expect(phoneSection).toHaveValue('courts');
+                    await expect(phone.getByRole('link',{name:'Manage Attendance',exact:true})).toBeVisible();
+                    await expect(phone.getByRole('button',{name:'Refresh Attendance',exact:true})).toBeVisible();
+                    await phone.getByRole('button',{name:'Refresh Attendance',exact:true}).tap();
+                    await expect(phone.getByText('Attendance refreshed.',{exact:true})).toBeVisible();
+                    await expect(phone.getByLabel('Substitute name (optional) for '+firstPlayer,{exact:true})).toHaveValue('Jamie phone');
+                    await expect(phone.getByRole('button',{name:'Print Courts',exact:true})).toBeVisible();
+                    await phone.screenshot({path:path.join(screenshots,'management-expanded-phone.png'),fullPage:true});
+                    await phone.setViewportSize({width:430,height:900});
+                    await expect(phone.getByLabel('Substitute name (optional) for '+firstPlayer,{exact:true})).toHaveValue('Jamie phone');
+                    await expect(phone.getByRole('checkbox',{name:'Sub playing tonight for '+secondPlayer,exact:true})).toBeChecked();
+                    await phone.screenshot({path:path.join(screenshots,'management-expanded-phone-430.png'),fullPage:true});
+                    await phone.setViewportSize({width:1440,height:900});
+                    await expect(phone.getByRole('tab',{name:'Courts',exact:true,selected:true})).toBeVisible();
+                    await expect(phone.getByLabel('Substitute name (optional) for '+firstPlayer,{exact:true})).toHaveValue('Jamie phone');
+                    await phone.setViewportSize({width:390,height:900});
+                    await expect(phoneSection).toHaveValue('courts');
+                    await phone.getByRole('button',{name:'Save Substitute Changes',exact:true}).tap();
+                    await expect(phone.getByText('Substitute changes saved.',{exact:true})).toBeVisible();
+                    await phone.reload();
+                    await phone.getByRole('button',{name:'Show details for '+firstPlayer,exact:true}).tap();
+                    const phoneName=phone.getByLabel('Substitute name (optional) for '+firstPlayer,{exact:true});
+                    await expect(phoneName).toHaveValue('Jamie phone');
+                    await phoneName.fill('Jamie');
+                    await phone.getByRole('button',{name:'Show details for '+secondPlayer,exact:true}).tap();
+                    const secondSub=phone.getByRole('checkbox',{name:'Sub playing tonight for '+secondPlayer,exact:true});
+                    await expect(secondSub).toBeChecked();
+                    await secondSub.uncheck();
+                    await phone.getByRole('button',{name:'Save Substitute Changes',exact:true}).tap();
+                    await expect(phone.getByText('Substitute changes saved.',{exact:true})).toBeVisible();
+                    await expect(phone.getByRole('button',{name:'Save Substitute Changes',exact:true})).toBeDisabled();
+                    await phoneSection.selectOption('games');
+                    await expect(phone.getByRole('heading',{name:'Weekly Games',exact:true})).toBeVisible();
+                    await expect.poll(()=>phone.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+                } finally { await mobile.close(); }
+                await page.reload();
                 await page.getByRole('tab',{name:'Games',exact:true}).click();
                 await choose('Print courts','Court 2');
                 const popup = page.waitForEvent('popup');

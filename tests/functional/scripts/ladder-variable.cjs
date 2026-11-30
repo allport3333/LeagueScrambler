@@ -120,7 +120,7 @@ withPickupTestHost(async origin => {
         expect(await tabs.allTextContents()).toEqual(['Courts','Attendance','Games','Schedule','Results','Standings','Movement','Corrections']);
         const screenshots=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'leaguehub-ladder-layout-'));
         console.log('Ladder layout screenshots '+screenshots);
-        for(const width of [2560,1920,1440,1024,768,390]) {
+        for(const width of [2560,1920,1440,1024,768,430,390]) {
             await page.setViewportSize({width,height:900});
             try { await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
             catch(error) {
@@ -129,14 +129,20 @@ withPickupTestHost(async origin => {
                     .filter(el=>el.right>innerWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)));
                 throw error;
             }
-            await expect.poll(()=>strip.evaluate(element=>{
-                const viewport=element.getBoundingClientRect();
-                const items=[...element.querySelectorAll('[role="tab"]')];
-                const active=element.querySelector('[aria-selected="true"]').getBoundingClientRect();
-                return items.every(item=>item.getBoundingClientRect().top===items[0].getBoundingClientRect().top) &&
-                    active.left>=viewport.left-1 && active.right<=viewport.right+1 &&
-                    (innerWidth!==390 || element.scrollWidth>element.clientWidth);
-            })).toBe(true);
+            if (width < 768) {
+                await expect(strip).toBeHidden();
+                await expect(page.getByLabel('Manage section')).toHaveValue('corrections');
+                await expect(page.getByLabel('Manage section').locator('option')).toHaveCount(8);
+            } else {
+                await expect.poll(()=>strip.evaluate(element=>{
+                    const viewport=element.getBoundingClientRect();
+                    const items=[...element.querySelectorAll('[role="tab"]')];
+                    const first=items[0].getBoundingClientRect(), last=items.at(-1).getBoundingClientRect();
+                    return items.every(item=>item.getBoundingClientRect().top===first.top) &&
+                        first.left>=viewport.left && last.right<=viewport.right &&
+                        Math.abs((first.left+last.right)/2-(viewport.left+viewport.right)/2)<2;
+                })).toBe(true);
+            }
             await expect(page.locator('.correction-editor')).toBeVisible();
             if(width >= 1440) {
                 const bounds=await page.locator('.correction-editor').boundingBox();
@@ -144,20 +150,10 @@ withPickupTestHost(async origin => {
             }
             await page.screenshot({path:require('path').join(screenshots,'corrections-'+width+'.png'),fullPage:true});
         }
-        const touch=await context.newCDPSession(page);
-        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
-        await strip.scrollIntoViewIfNeeded();
-        const bounds=await strip.boundingBox();
-        const startScroll=await strip.evaluate(element=>element.scrollLeft);
-        const swipeX=Math.round(bounds.x+40), swipeY=Math.round(bounds.y+bounds.height/2);
-        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:swipeX,y:swipeY}]});
-        for(const distance of [25,55,90,130,160]) {
-            await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:swipeX+distance,y:swipeY}]});
-        }
-        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-        await expect.poll(()=>strip.evaluate(element=>element.scrollLeft)).toBeLessThan(startScroll);
-        await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
-        await touch.detach();
+        await page.getByLabel('Manage section').selectOption('attendance');
+        await expect(page.getByRole('tabpanel').getByRole('heading',{name:'Attendance and Substitutes'})).toBeVisible();
+        await page.getByLabel('Manage section').selectOption('corrections');
+        await page.setViewportSize({width:1440,height:900});
         await expectSelectedTab('Corrections');
         await tab('Corrections').focus();
         await page.keyboard.press('Home');

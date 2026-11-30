@@ -1,5 +1,5 @@
 import { openLadderScoreSheets } from './ladder-score-sheet';
-import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, HostListener, Input, OnInit, Output, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
 import { DatePipe, DecimalPipe, formatDate, Location, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -10,6 +10,7 @@ import { LadderApi, LadderCalendar, LadderDetails, LadderGame, LadderMove, Ladde
 import { LadderScoreCorrectionComponent } from '../scrambler/ladder-score-correction.component';
 import { EventFacilityComponent } from '../facilities/event-facility.component';
 import { MatDialog } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
 import { ExistingPlayerBrowserComponent } from '../league-management/existing-player-browser.component';
 import { LeagueAttendanceAvailability, PlayerService } from '../services/player.service';
 import { WizardStep, WizardStepsComponent } from '../wizard-steps.component';
@@ -23,7 +24,7 @@ type View = 'Courts' | 'Weekly Games' | 'Results' | 'Ladder Standings' | 'Moveme
 @Component({
     selector: 'app-ladder',
     imports: [FormsModule, DatePipe, DecimalPipe, NgTemplateOutlet, RouterLink, LadderScoreCorrectionComponent,
-        EventFacilityComponent, WizardStepsComponent, LadderWeekReviewComponent],
+        EventFacilityComponent, WizardStepsComponent, LadderWeekReviewComponent, MatIconModule],
     changeDetection: ChangeDetectionStrategy.Eager,
     templateUrl: './ladder.component.html',
     styleUrls: ['./ladder.component.css','./ladder-wizard.css','./ladder-results.css']
@@ -58,11 +59,8 @@ export class LadderComponent implements OnInit {
         { key: 'corrections', label: 'Corrections', view: 'Corrections' }
     ];
     focusedSection?: string;
-    private sectionStrip?: HTMLElement;
-    @ViewChild('sectionTabs') set sectionTabs(ref: ElementRef<HTMLElement> | undefined) {
-        this.sectionStrip = ref?.nativeElement;
-        this.revealSelectedSection();
-    }
+    readonly expandedPlayers = new Set<number>();
+    @ViewChild('sectionTabs') private sectionTabs?: ElementRef<HTMLElement>;
     get activeSection(): string {
         return this.sections.find(section => section.view === this.view)?.key ?? 'courts';
     }
@@ -174,6 +172,7 @@ export class LadderComponent implements OnInit {
             break;
         }
         if (this.selectedWeek !== id) { this.resultsCourt = null; this.resultGamePage = 0; this.showCorrections = false; }
+        if (this.selectedWeek !== id) { this.expandedPlayers.clear(); }
         this.selectedWeek = id;
         if (!this.playerView && !this.guided && !this.home) { try { sessionStorage.setItem(this.cursorKey('review-week'),String(id)); } catch {} }
         this.details = details;
@@ -662,8 +661,22 @@ export class LadderComponent implements OnInit {
         if (changed) {
             this.focusedSection = undefined;
             this.saveSectionInUrl();
-            this.revealSelectedSection();
         }
+    }
+    selectManagementSection(key: string, select: HTMLSelectElement): void {
+        const section = this.sections.find(item => item.key === key);
+        if (section && section.view !== this.view) this.openView(section.view);
+        select.value = this.activeSection;
+    }
+    playerDetailsPinned(slot: LadderSlot): boolean {
+        const saved = this.details?.slots.find(row => row.playerId === slot.playerId);
+        return !!saved && (saved.subPlaying !== slot.subPlaying || (saved.substituteName ?? '') !== (slot.substituteName ?? '') ||
+            saved.deduction !== slot.deduction || saved.deductionReason !== slot.deductionReason);
+    }
+    togglePlayerDetails(slot: LadderSlot): void {
+        if (this.playerDetailsPinned(slot)) return;
+        if (this.expandedPlayers.has(slot.playerId)) this.expandedPlayers.delete(slot.playerId);
+        else this.expandedPlayers.add(slot.playerId);
     }
     setWeeklyStanding(weekly: boolean): void {
         this.weeklyStanding = weekly;
@@ -677,7 +690,7 @@ export class LadderComponent implements OnInit {
         this.location.replaceState(path, query.toString());
     }
     onSectionKeydown(event: KeyboardEvent): void {
-        const strip = this.sectionStrip;
+        const strip = this.sectionTabs?.nativeElement;
         if (!strip || !(event.target instanceof HTMLButtonElement)) return;
         const tabs = Array.from(strip.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const index = tabs.indexOf(event.target);
@@ -690,25 +703,9 @@ export class LadderComponent implements OnInit {
         const tab = tabs[next];
         this.focusedSection = tab.dataset['section'];
         tab.focus({preventScroll: true});
-        this.revealSection(strip, tab);
     }
     onSectionFocusout(event: FocusEvent): void {
-        if (!this.sectionStrip?.contains(event.relatedTarget as Node | null)) this.focusedSection = undefined;
-    }
-    @HostListener('window:resize')
-    revealSelectedSection(): void {
-        const strip = this.sectionStrip;
-        if (!strip) return;
-        requestAnimationFrame(() => {
-            const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]');
-            if (tab) this.revealSection(strip, tab);
-        });
-    }
-    private revealSection(strip: HTMLElement, tab: HTMLElement): void {
-        const viewport = strip.getBoundingClientRect();
-        const item = tab.getBoundingClientRect();
-        if (item.left < viewport.left) strip.scrollLeft += item.left - viewport.left;
-        else if (item.right > viewport.right) strip.scrollLeft += item.right - viewport.right;
+        if (!this.sectionTabs?.nativeElement?.contains(event.relatedTarget as Node | null)) this.focusedSection = undefined;
     }
     private defaultCourt(view: View): number | null {
         if (view === 'Weekly Games') return this.nextUnfinished?.court ?? 1;

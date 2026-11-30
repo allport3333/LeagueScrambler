@@ -18,7 +18,7 @@
     }
     @if (loaded && !home && !playerView) {
       <div class="hero-actions no-print">
-        <span class="status-pill">{{ weekStatus }}</span>
+        @if (guided || !details) { <span class="status-pill">{{ weekStatus }}</span> }
         @if (guided) { <a [routerLink]="['/ladder',leagueId]" [queryParams]="{week:selectedWeek || null}">Return to Ladder Management</a> }
         @else if (canManage && !home) {
           <a class="wizard-entry" [class.primary-action]="!details" [routerLink]="['/ladder',leagueId,'wizard']" [queryParams]="{week:selectedWeek || null}">{{ wizardEntryLabel }}</a>
@@ -170,6 +170,7 @@
       <div class="week-toolbar">
         <div class="week-label"><h2>Week {{ current.week.weekNumber }}</h2>
           <span>{{ current.week.gameDate + 'T12:00:00Z' | date:'mediumDate':'UTC' }} · {{ current.rules.courts }} courts</span>
+          <span class="week-state">{{ weekStatus }}</span>
         </div>
         <div class="week-controls no-print">
           <label>League week
@@ -179,7 +180,7 @@
               }
             </select>
           </label>
-          <button type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">Reload Week</button>
+          <button class="reload-week" type="button" (click)="selectWeek(selectedWeek)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">Reload Week</button>
           @if (weeks[0]?.id !== selectedWeek) {
             <button type="button" (click)="selectWeek(weeks[0].id)" [disabled]="busy || correctionDraftPending || finalizedCorrection?.busy">Open Current Week</button>
           }
@@ -188,9 +189,9 @@
           }
         </div>
         @if (view === 'Courts' && canEditCourts && attendanceReady && !current.games.length) {
-          <button class="primary-action no-print" type="button" (click)="generate()" [disabled]="busy || assignmentsDirty">Generate Games</button>
+          <button class="primary-action week-primary no-print" type="button" (click)="generate()" [disabled]="busy || assignmentsDirty">Generate Games</button>
         } @else if (canManage && view !== nextAction.view) {
-          <button class="primary-action no-print" type="button" (click)="openView(nextAction.view)">{{ nextAction.label }}</button>
+          <button class="primary-action week-primary no-print" type="button" (click)="openView(nextAction.view)">{{ nextAction.label }}</button>
         }
       </div>
       @if (view === 'Courts') { <dl class="metrics week-metrics">
@@ -206,6 +207,13 @@
         }
       </dl> }
     </section>
+    <label class="mobile-section no-print">Manage section
+      <select #sectionSelect aria-controls="ladder-section-panel" [ngModel]="activeSection" (ngModelChange)="selectManagementSection($event, sectionSelect)">
+        @for (section of sections; track section.key) {
+          @if (section.view !== 'Corrections' || canManage) { <option [value]="section.key">{{ section.label }}</option> }
+        }
+      </select>
+    </label>
     <div #sectionTabs class="week-navigation no-print" role="tablist" aria-label="Ladder Management sections"
          (keydown)="onSectionKeydown($event)" (focusout)="onSectionFocusout($event)">
       @for (section of sections; track section.key) {
@@ -218,7 +226,7 @@
         }
       }
     </div>
-    <section id="ladder-section-panel" role="tabpanel" [attr.aria-labelledby]="'ladder-tab-' + activeSection" tabindex="0">
+    <section id="ladder-section-panel" role="tabpanel" [attr.aria-label]="view" tabindex="0">
     @switch (view) {
       @case ('Season Schedule') { <ng-container *ngTemplateOutlet="seasonCalendar"></ng-container> }
       @case ('Courts') {
@@ -294,20 +302,27 @@
 </ng-template>
 
 <ng-template #courtWorkspace let-current>
-        <div class="week-heading">@if (!guided) { <h2>Courts</h2> }<div class="toolbar no-print">
-          @if (current.slots.length && !guided) { <button type="button" (click)="print()" [disabled]="assignmentsDirty">Print Courts</button> }
+        @if (!guided) {
+          <div class="court-heading">
+            <h2 class="court-title">Courts</h2>
+            @if (canManage && canEditCourts && showPlacementTools && current.slots.length) {
+              <button class="no-print" type="button" (click)="editingCourts = !editingCourts" [disabled]="!!substituteDrafts.length">{{ editingCourts ? 'Hide Assignment Editor' : 'Edit Court Assignments' }}</button>
+            }
+          </div>
+        }
+        <div class="court-toolbar no-print" [class.management-court-toolbar]="!guided">
           @if (!guided && !editingCourts && canEditSubstitutes) {
-            <button type="button" [disabled]="busy || !substituteDrafts.length || !!scoreDrafts.length" (click)="saveSubstitutes()">Save Substitute Changes</button>
-            @if (substituteDrafts.length) { <span>{{ substituteDrafts.length }} unsaved</span> }
+            <button class="primary-action save-substitutes" type="button" [disabled]="busy || !substituteDrafts.length || !!scoreDrafts.length" (click)="saveSubstitutes()">Save Substitute Changes</button>
+          }
+          @if (current.slots.length && !guided) {
+            <button class="court-action-outline" type="button" (click)="print()" [disabled]="assignmentsDirty"><mat-icon aria-hidden="true">print</mat-icon> Print Courts</button>
           }
           @if (canManage && (!guided || !showPlacementTools)) {
-            <a routerLink="/sign-in" [queryParams]="{leagueId}">Manage Attendance</a>
-            <button type="button" (click)="refreshAttendance()" [disabled]="busy">Refresh Attendance</button>
+            <a class="court-action-outline" routerLink="/sign-in" [queryParams]="{leagueId}">Manage Attendance</a>
+            <button class="court-action-utility" type="button" (click)="refreshAttendance()" [disabled]="busy"><mat-icon aria-hidden="true">refresh</mat-icon> Refresh Attendance</button>
           }
-          @if (canManage && canEditCourts && showPlacementTools && current.slots.length) {
-            <button type="button" (click)="editingCourts = !editingCourts" [disabled]="!!substituteDrafts.length">{{ editingCourts ? 'Hide Assignment Editor' : 'Edit Court Assignments' }}</button>
-          }
-        </div></div>
+        </div>
+        @if (!guided && substituteDrafts.length) { <p class="court-draft-count muted no-print" role="status">{{ substituteDrafts.length }} unsaved</p> }
         @if (!awaitingRegistration) {
         @if (canEditCourts && editingCourts && showPlacementTools) {
           <section class="ladder-panel assignment-editor no-print" aria-label="Court assignment editor">
@@ -353,7 +368,7 @@
             @else if (current.slots.length && !current.games.length && assignmentsDirty) { <p class="muted">Save court changes before generating games.</p> }
           </section>
         }
-        <div class="courts court-overview">
+        <div class="courts court-overview" [class.managed-courts]="!guided && !home && !playerView">
           @for (court of courts; track court) {
             <section class="ladder-card" [attr.aria-label]="'Court '+court">
               <div class="week-heading"><h3>Court {{ court }}</h3>
@@ -367,10 +382,21 @@
                 </div>
               }
               @for (slot of occupiedSlots(court); track slot.seat) {
-                <div class="slot">
+                @let pinned = !guided && playerDetailsPinned(slot);
+                @let expanded = expandedPlayers.has(slot.playerId) || pinned;
+                <div class="slot" [class.slot-expanded]="expanded">
+                  <div class="slot-summary">
+                    <strong>{{ name(slot.playerId) }}@if (substituteLabel(slot); as sub) { <span class="print-only"> ({{ sub }})</span> }</strong>
+                    @if (!guided) {
+                      @if (substituteLabel(slot)) { <small class="mobile-sub no-print">Sub</small> }
+                      <button class="slot-toggle no-print" type="button" [attr.aria-expanded]="expanded" [attr.aria-controls]="'ladder-player-'+slot.playerId"
+                              [attr.aria-label]="(expanded ? 'Hide details for ' : 'Show details for ') + name(slot.playerId)"
+                              [disabled]="pinned" (click)="togglePlayerDetails(slot)">{{ pinned ? 'Unsaved' : expanded ? 'Hide' : 'Details' }}</button>
+                    }
+                  </div>
+                  <div class="slot-details" [id]="'ladder-player-'+slot.playerId">
                   <div class="slot-content">
                     <div class="slot-identity">
-                      <strong>{{ name(slot.playerId) }}@if (substituteLabel(slot); as sub) { <span class="print-only"> ({{ sub }})</span> }</strong>
                       @if (!editingCourts && canEditSubstitutes && (!guided || reviewingAttendance)) {
                         <label class="no-print"><input type="checkbox" [ngModel]="!!substituteLabel(slot)" (ngModelChange)="setSubstitute(slot,$event)"
                           [attr.aria-label]="'Sub playing tonight for '+name(slot.playerId)" [disabled]="busy || slot.playingPlayerId !== slot.playerId"> Sub</label>
@@ -409,6 +435,7 @@
                       </div>
                     }
                   }
+                  </div>
                 </div>
               }
               @if (placedOnCourt(court) < playersPerCourt) {
