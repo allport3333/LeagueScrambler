@@ -15,6 +15,8 @@ namespace Allport_s_League_Scrambler.Data
         public DbSet<PickupGameSet> PickupGameSets { get; set; }
         public DbSet<PickupVenue> PickupVenues { get; set; }
         public DbSet<FacilityProfile> FacilityProfiles { get; set; }
+        public DbSet<LeagueNightScramble> LeagueNightScrambles { get; set; }
+        public DbSet<LeagueNightWorkflow> LeagueNightWorkflows { get; set; }
         public DbSet<LadderWeek> LadderWeeks { get; set; }
         public DbSet<LadderWeekSlot> LadderWeekSlots { get; set; }
         public DbSet<LadderGame> LadderGames { get; set; }
@@ -84,6 +86,17 @@ namespace Allport_s_League_Scrambler.Data
             facility.HasOne(row => row.Venue).WithOne().HasForeignKey<FacilityProfile>(row => row.VenueId)
                 .OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<LadderScoreCorrection>().ToTable("LadderScoreCorrection", "dbo");
+            var nightly = modelBuilder.Entity<LeagueNightWorkflow>().ToTable("LeagueNightWorkflow", "dbo");
+            nightly.HasKey(row => new { row.LeagueId, row.Activity, row.Date });
+            nightly.Property(row => row.Activity).HasMaxLength(16);
+            nightly.Property(row => row.Date).HasColumnType("date");
+            nightly.Property(row => row.Version).IsConcurrencyToken();
+            nightly.HasOne<LeagueType>().WithMany().HasForeignKey(row => row.LeagueId).OnDelete(DeleteBehavior.Restrict);
+            var nightScramble = modelBuilder.Entity<LeagueNightScramble>().ToTable("LeagueNightScramble", "dbo");
+            nightScramble.HasKey(row => new { row.LeagueId, row.Activity, row.Date, row.RequestId });
+            nightScramble.Property(row => row.Activity).HasMaxLength(16);
+            nightScramble.Property(row => row.Date).HasColumnType("date");
+            nightScramble.HasOne<LeagueNightWorkflow>().WithMany().HasForeignKey(row => new { row.LeagueId, row.Activity, row.Date }).OnDelete(DeleteBehavior.Restrict);
             var ladderWeek = modelBuilder.Entity<LadderWeek>().ToTable("LadderWeek", "dbo");
             ladderWeek.Property(row => row.Version).IsConcurrencyToken();
             ladderWeek.HasIndex(row => new { row.LeagueId, row.WeekNumber }).IsUnique();

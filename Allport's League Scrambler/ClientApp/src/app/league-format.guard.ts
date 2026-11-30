@@ -1,8 +1,9 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { catchError, of, switchMap, take } from 'rxjs';
+import { catchError, map, of, switchMap, take } from 'rxjs';
 import { AuthService } from './auth.service';
 import { supportsFixedTeams, supportsKingQueen } from './data-models/league-format';
+import { LoginService } from './services/login.service';
 import { LeagueService } from './services/league.service';
 import { PlayerService } from './services/player.service';
 
@@ -28,4 +29,13 @@ export const leagueFormatGuard: CanActivateFn = route => {
             return of(true);
         }));
     }), catchError(() => of(home())));
+};
+
+export const nightManagementGuard: CanActivateFn = route => {
+    const router = inject(Router);
+    const fallback = router.createUrlTree(['/access-denied']);
+    const leagueId = Number(route.paramMap.get('leagueId'));
+    return inject(LoginService).getManagementAccess(leagueId).pipe(
+        map(access => access.canManage || fallback),
+        catchError(() => of(fallback)));
 };

@@ -263,11 +263,12 @@ export class PlayerService {
 
     public saveKingQueenRoundScores(
         roundScores: KingQueenRoundScore[],
-        leagueName: string
+        leagueName: string,
+        expectedNightScores?: KingQueenRoundScore[]
     ): Observable<KingQueenRoundScoresResponse> {
         // Prepare the request object
         const request: KingQueenRoundScoresRequest = {
-            roundScores: roundScores
+            roundScores, expectedNightScores
         };
 
         // Send the request and expect a response of type KingQueenRoundScoresResponse

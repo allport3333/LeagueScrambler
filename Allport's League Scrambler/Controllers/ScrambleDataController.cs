@@ -697,8 +697,8 @@ namespace Allport_s_League_Scrambler.Controllers
         [FromRoute] string leagueName,
         [FromBody] KingQueenRoundScoresRequest request)
         {
-            var context = new DataContext();
-            if (request == null || request.RoundScores == null || !request.RoundScores.Any())
+            using var context = new DataContext();
+            if (request == null || request.RoundScores == null || !request.RoundScores.Any() || request.RoundScores.Any(score => score == null))
             {
                 return BadRequest("Invalid round scores data.");
             }
@@ -711,6 +711,37 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (!Services.LeagueFormatPolicy.AllowsKingQueen(league.Format))
                 return Conflict("This league format does not use King/Queen scoring.");
+
+            using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+            context.Database.ExecuteSqlRaw(
+                "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000, 'King Queen scoring is busy.', 1;",
+                "LeagueScrambler:KingQueenNight:" + league.ID);
+            if (request.ExpectedNightScores != null)
+            {
+                var ids = request.RoundScores.Select(row => row.KingQueenTeamId).Distinct().ToArray();
+                var teams = context.KingQueenTeam.Where(row => row.LeagueID == league.ID && ids.Contains(row.Id))
+                    .Select(team => new { team.Id, team.ScrambleNumber }).ToList();
+                if (teams.Count != ids.Length || teams.Select(team => team.ScrambleNumber).Distinct().Count() != 1 ||
+                    teams.Count == 0)
+                    return BadRequest(new { message = "Select one saved nightly scramble." });
+                var nightly = context.LeagueNightScrambles.SingleOrDefault(link => link.LeagueId == league.ID &&
+                    link.ScrambleNumber == teams[0].ScrambleNumber);
+                if (nightly == null || request.RoundScores.Any(row => row.RoundId < 1 ||
+                    row.RoundId > nightly.ExpectedRounds || row.RoundScore < 0))
+                    return BadRequest(new { message = "Score the configured rounds of one saved nightly scramble." });
+                if (context.LeagueNightWorkflows.Find(nightly.LeagueId, nightly.Activity, nightly.Date)?.CompletedUtc != null)
+                    return Conflict(new { message = "The night is complete. Review the saved scramble through King Queen Management." });
+                var expected = request.ExpectedNightScores;
+                var stored = context.KingQueenRoundScores.AsNoTracking().Where(score => ids.Contains(score.KingQueenTeamId)).ToList();
+                if (stored.Count != expected.Count || stored.Any(score => !expected.Any(row => row != null && row.Id == score.Id &&
+                    row.KingQueenTeamId == score.KingQueenTeamId && row.RoundId == score.RoundId &&
+                    row.RoundScore == score.RoundScore && row.RoundWon == score.RoundWon)))
+                    return Conflict(new { message = "Saved round scores changed. Refresh the scramble before saving again." });
+                if (request.RoundScores.GroupBy(row => (row.KingQueenTeamId, row.RoundId)).Any(group => group.Count() > 1) ||
+                    request.RoundScores.Any(row => row.Id > 0 ? !stored.Any(score => score.Id == row.Id && score.KingQueenTeamId == row.KingQueenTeamId && score.RoundId == row.RoundId) :
+                        stored.Any(score => score.KingQueenTeamId == row.KingQueenTeamId && score.RoundId == row.RoundId)))
+                    return Conflict(new { message = "Round score identifiers changed. Reload the scramble before saving again." });
+            }
 
             foreach (var score in request.RoundScores)
             {
@@ -756,6 +787,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 }
 
                 await context.SaveChangesAsync();
+                transaction.Commit();
 
                 return Ok(new KingQueenRoundScoresResponse
                 {

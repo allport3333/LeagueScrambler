@@ -29,7 +29,7 @@ import { GoogleSignInComponent } from './google-auth/google-sign-in.component';
 import { HomeComponent } from './home/home.component';
 import { AccountRecoveryComponent } from './account-recovery.component';
 import { ScramblerComponent } from './scrambler/scrambler.component';
-import { leagueFormatGuard } from './league-format.guard';
+import { leagueFormatGuard, nightManagementGuard } from './league-format.guard';
 import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
 import { ladderManagementGuard } from './ladder/ladder-management.guard';
 import { LadderComponent } from './ladder/ladder.component';
@@ -68,6 +68,9 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatTreeModule } from '@angular/material/tree';
+import { KingQueenNightWizardComponent } from './king-queen-night-wizard.component';
+import { LeagueNightWizardComponent } from './league-night-wizard.component';
+import { WizardStepsComponent } from './wizard-steps.component';
 import { TeamScoresComponent } from './team-scores/team-scores.component';
 import { PlayerScoresComponent } from './player-scores/player-scores.component';
 import { ScheduleComponent } from './schedule/schedule.component';
@@ -100,6 +103,8 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         ScramblerComponent,
         FetchDataComponent,
         TeamScoresComponent,
+        LeagueNightWizardComponent,
+        KingQueenNightWizardComponent,
         PlayerScoresComponent,
         ScheduleComponent,
         ForgotPasswordDialogComponent,
@@ -131,7 +136,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         WorkspaceRouteComponent,
         LeagueManagementDeniedComponent
     ],
-    bootstrap: [AppComponent], imports: [BrowserModule, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
+    bootstrap: [AppComponent], imports: [BrowserModule, WizardStepsComponent, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
         EventHomeComponent,
         EventFacilityComponent,
         FacilityPickerComponent,
@@ -208,6 +213,10 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                 canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
             { path: 'ladder/:leagueId/wizard', component: LadderComponent, data: {guided: true}, canActivate: [ladderManagementGuard],
                 canDeactivate: [(component: LadderComponent) => component.canLeaveWizard()] },
+            { path: 'king-queen/:leagueId/wizard', component: KingQueenNightWizardComponent, canActivate: [nightManagementGuard],
+                canDeactivate: [(component: KingQueenNightWizardComponent) => component.canLeave()] },
+            { path: 'league-play/:leagueId/wizard', component: LeagueNightWizardComponent, canActivate: [nightManagementGuard],
+                canDeactivate: [(component: LeagueNightWizardComponent) => component.canLeave()] },
             { path: 'team-scores', component: TeamScoresComponent, canActivate: [leagueFormatGuard], data: { competition: 'team' }, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'player-scores', component: PlayerScoresComponent },
             { path: 'schedule', component: ScheduleComponent },

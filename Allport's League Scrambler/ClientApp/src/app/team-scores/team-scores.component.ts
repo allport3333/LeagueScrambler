@@ -1,7 +1,7 @@
 import { injectConfirmation } from '../confirmation-dialog';
 import { MatSelect } from '@angular/material/select';
 import { onLeagueResume, protectPendingWork } from '../pwa/pending-work.service';
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { combineLatest, forkJoin, of, Subscription, switchMap } from 'rxjs';
 import { StatisticsService } from '../services/statistics.service';
 import { LeagueTeams } from '../data-models/leagueTeams.model';
@@ -30,7 +30,9 @@ interface MatchupEditor {
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false
 })
-export class TeamScoresComponent implements OnInit, OnDestroy {
+export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
+    @Input() scheduledNight?: { leagueId: number; leagueName: string; date: string };
+    @Input() reviewOnly = false;
     selectedWorkspaceTab = 0;
 
     revealWorkspaceTab(workspace: HTMLElement, index: number): void {
@@ -61,10 +63,24 @@ export class TeamScoresComponent implements OnInit, OnDestroy {
             (matchup.manual && (!!matchup.team1Id || !!matchup.team2Id) ||
                 matchup.games.length !== this.numberOfGames ||
                 matchup.games.some(game => game.team1Score !== null || game.team2Score !== null))));
-        onLeagueResume(() => { if (this.isActionAllowed && !this.loadingMatchups) this.loadMatchups(); });
+        onLeagueResume(() => { if (this.isActionAllowed && !this.loadingMatchups && !this.hasScoreDrafts() && !this.anySaving()) this.loadMatchups(); });
+    }
+
+    ngOnChanges() {
+        if (!this.scheduledNight || (this.leagueID === this.scheduledNight.leagueId &&
+            this.dateKey(this.gameDate) === this.scheduledNight.date)) return;
+        const { leagueId, leagueName, date } = this.scheduledNight;
+        const [year, month, day] = date.split('-').map(Number);
+        this.leagueID = leagueId;
+        this.selectedLeague = leagueName;
+        this.gameDate = new Date(year, month - 1, day, 12);
+        this.isActionAllowed = true;
+        this.loading = false;
+        this.loadMatchups();
     }
 
     ngOnInit() {
+        if (this.scheduledNight) return;
         this.subscriptions.add(combineLatest([
             this.authService.authenticationState$, this.leagueService.selectedLeague$
         ]).pipe(switchMap(([loggedIn, selected]) => {
@@ -88,7 +104,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy {
         return date.getFullYear() + '-' + ('0' + (date.getMonth() + 1)).slice(-2) + '-' + ('0' + date.getDate()).slice(-2);
     }
 
-    private hasScoreDrafts(): boolean {
+    hasScoreDrafts(): boolean {
         return this.matchups.some(m => !this.hasSaved(m) &&
             m.games.some(g => g.team1Score !== null || g.team2Score !== null));
     }
@@ -146,14 +162,14 @@ export class TeamScoresComponent implements OnInit, OnDestroy {
             });
             this.scheduledCount = this.matchups.length;
             // Include saved unscheduled matches so refresh never hides their saved status.
-            this.savedScores.forEach(score => {
+            if (!this.scheduledNight) this.savedScores.forEach(score => {
                 if (!this.matchups.some(m => this.isPair(m, score.teamId, score.opponentsTeamId))) {
                     const editor = this.newEditor(true);
                     editor.team1Id = score.teamId; editor.team2Id = score.opponentsTeamId;
                     this.matchups.push(editor);
                 }
             });
-            if (!this.scheduledCount) this.addManualMatchup();
+            if (!this.scheduledNight && !this.scheduledCount) this.addManualMatchup();
             this.loadingMatchups = false;
         }, error => {
             if (version !== this.requestVersion) return;
@@ -206,7 +222,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy {
     }
     anySaving(): boolean { return this.matchups.some(m => m.saving); }
     saveMatchup(matchup: MatchupEditor) {
-        if (!this.valid(matchup) || this.hasSaved(matchup) || matchup.saving || this.loadError || this.loadingMatchups) return;
+        if (this.reviewOnly || !this.valid(matchup) || this.hasSaved(matchup) || matchup.saving || this.loadError || this.loadingMatchups) return;
         const version = this.requestVersion;
         matchup.saving = true; matchup.error = ''; matchup.message = '';
         const payload = { leagueId: this.leagueID, date: this.dateKey(this.loadedDate),

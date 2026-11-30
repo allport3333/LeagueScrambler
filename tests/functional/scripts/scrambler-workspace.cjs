@@ -703,7 +703,7 @@ const printBaselinePath=process.env.LEAGUE_PRINT_BASELINE?path.resolve(process.e
   await seed();const prior=await evaluate(c=>JSON.stringify({players:c.selectedList,teams:c.listOfTeams,size:c.teamSize,rounds:c.selectedRounds,print:c.selectedMatchupsPerPage}));
   await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'League Management',exact:true}).click();await expect(page.locator('.league-management-page')).toBeVisible();
   assert.equal(await evaluate(c=>c.__workspaceToken),'retained');assert.equal(await evaluate(c=>JSON.stringify({players:c.selectedList,teams:c.listOfTeams,size:c.teamSize,rounds:c.selectedRounds,print:c.selectedMatchupsPerPage})),prior);
-  await shot('league-management');await page.locator('app-nav-menu').getByRole('link',{name:'Scrambler',exact:true}).click();assert.equal(await evaluate(c=>c.__workspaceToken),'retained');
+  await shot('league-management');await page.locator('app-nav-menu').getByRole('link',{name:'King Queen Management',exact:true}).click();assert.equal(await evaluate(c=>c.__workspaceToken),'retained');
   await expect(page.locator('app-scrambler-component').getByRole('tab',{name:'Standings',exact:true})).toHaveCount(0);checks.push('Management route and return preserve the same live Scrambler state; duplicate standings tab removed');
  }else if(mode==='setup'){
   await expect(page.locator('.scramble-empty-state')).toHaveCount(0);await expect(page.locator('.scrambler-results-shell')).toBeHidden();

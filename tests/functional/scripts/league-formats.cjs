@@ -63,7 +63,7 @@ withPickupTestHost(async origin => {
                 await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
                 await expect(button('Save League Format')).toBeVisible();
             }
-            await page.setViewportSize({width:1366,height:850});
+            await page.setViewportSize({width:1920,height:850});
         }
         await page.goto(origin+'/standings?leagueId='+team.id);
         await expect(page).toHaveURL(origin+'/?leagueId='+team.id);
@@ -127,6 +127,14 @@ withPickupTestHost(async origin => {
         await button('Save Schedule').click();
         await save('/schedulemanagement/',()=>page.getByRole('alertdialog').getByRole('button',{name:'Save Schedule',exact:true}).click());
         await page.getByRole('link',{name:'Teams & Scores'}).click();
+        await page.getByRole('link',{name:'Run League Night'}).click();
+        await expect(page.getByRole('heading',{name:'Step 1 · Select League Night'})).toBeVisible();
+        await button('Save and Continue').click();
+        await expect(page.getByRole('heading',{name:'Step 2 · Review Matchups'})).toBeVisible();
+        await page.reload();
+        await expect(page.getByRole('heading',{name:'Step 2 · Review Matchups'})).toBeVisible();
+        await button('Save and Continue').click();
+        await expect(page.getByRole('heading',{name:'Step 3 · Enter Scores'})).toBeVisible();
         const card = page.locator('.matchup-card').first();
         await expect(card).toContainText('Format A');
         await expect(card).toContainText('Format B');
@@ -134,6 +142,15 @@ withPickupTestHost(async origin => {
         for (let index=0; index<await scores.count(); index++) await scores.nth(index).fill(index%2===0?'21':'16');
         await save('/recordmatchupscores',()=>button('Save matchup scores').click());
         await expect(page.getByRole('region',{name:'Saved Matchup Results'})).toBeVisible();
+        await button('Save and Continue').click();
+        await expect(page.getByRole('heading',{name:'Step 4 · Review Night Results'})).toBeVisible();
+        await button('Save and Continue').click();
+        await expect(page.getByRole('heading',{name:'Step 5 · Standings and Complete'})).toBeVisible();
+        await button('Complete League Night').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Complete Night',exact:true}).click();
+        await expect(page.getByText('This league night is complete.')).toBeVisible();
+        await page.reload();
+        await expect(page.getByText('This league night is complete.')).toBeVisible();
         assert.equal((await put('/api/ScrambleData/UpdateLeagueFormat/'+team.id,{format:2})).status(),409);
         await page.goto(origin+'/league-dashboard?leagueId='+team.id);
         await expect(page.getByText('Format A',{exact:true}).first()).toBeVisible();
@@ -153,7 +170,7 @@ withPickupTestHost(async origin => {
         await button('Sign In Everyone').click();
         await button('Confirm Sign In Everyone').click();
         await expect(page.getByText(/Format Player 0/).first()).toBeVisible();
-        await page.getByRole('link',{name:'Scrambler',exact:true}).click();
+        await page.getByRole('link',{name:'King Queen Management',exact:true}).click();
         await expect(tab('Create Teams and Scores')).toHaveCount(0);
         await button('Select All').click();
         await page.getByRole('radio',{name:'Number of Teams',exact:true}).check();

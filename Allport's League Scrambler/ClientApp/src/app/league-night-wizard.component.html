@@ -1,0 +1,52 @@
+<section class="night-wizard">
+  <header>
+    <div><h1>League Play Wizard</h1><p>{{ leagueName }} @if (night) { · {{ night.date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
+    <a routerLink="/team-scores" [queryParams]="{ leagueId }">Teams &amp; Scores</a>
+  </header>
+  @if (error) { <p role="alert">{{ error }}</p> }
+  @if (busy && !dates.length) { <p role="status">Loading scheduled nights…</p> }
+  @if (!busy && !dates.length && !error) { <p>No scheduled matchups are available.</p> }
+  @if (night) {
+    <div class="night-workspace">
+      <app-wizard-steps label="League Play steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
+      <main>
+        <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
+        @if (step === 1) {
+          <label>Scheduled league night
+            <select #nightSelector [ngModel]="night.date" (ngModelChange)="changeNight($event,nightSelector)" [disabled]="busy">
+              @for (date of dates; track date) {
+                <option [value]="date">{{ date }} · {{ counts.get(date) }} matchups{{ isComplete(date) ? ' · Completed' : '' }}</option>
+              }
+            </select>
+          </label>
+          <p>{{ scored }} of {{ total }} matchups have complete saved score series.</p>
+        }
+        @if (step >= 2) {
+          <p>{{ scored }} of {{ total }} matchups scored · {{ total - scored }} awaiting complete scores</p>
+        }
+        <div [hidden]="step === 1">
+          <app-team-scores [scheduledNight]="night" [reviewOnly]="step !== 3 || !!saved?.completedUtc" />
+        </div>
+        @if (step === 2) {
+          <a routerLink="/league-management" [queryParams]="{ leagueId, view: 'schedule' }">Manage the league schedule</a>
+        }
+        @if (step === 5) {
+          <app-league-team-standings [leagueId]="leagueId" />
+          @if (saved?.completedUtc) {
+            <p role="status">This league night is complete.</p>
+            @if (dates[dates.indexOf(night.date) + 1]; as next) { <button type="button" (click)="selectNight(next, true)">Open Next Night</button> }
+          }
+        }
+        <footer>
+          @if (step > 1) { <button type="button" (click)="move(step - 1)" [disabled]="busy">Back</button> }
+          @if (!saved?.completedUtc) {
+            <button type="button" class="primary" (click)="save(step === 5)"
+                  [disabled]="busy || (step === 5 && (scored !== total || !total))">{{ step === 5 ? 'Complete League Night' : 'Save and Continue' }}</button>
+          } @else if (step < 5) {
+            <button type="button" (click)="move(step + 1)">Continue</button>
+          }
+        </footer>
+      </main>
+    </div>
+  }
+</section>

@@ -1,0 +1,54 @@
+<section class="night-wizard">
+  <header>
+    <div><h1>King Queen Wizard</h1><p>{{ leagueName }} @if (date) { · {{ date }} · {{ saved?.completedUtc ? 'Completed' : 'In progress' }} }</p></div>
+    <a routerLink="/scrambler" [queryParams]="{ leagueId }">King Queen Management</a>
+  </header>
+  @if (error) { <p role="alert">{{ error }}</p> }
+  @if (!date && busy) { <p role="status">Loading King Queen nights…</p> }
+  @if (date) {
+    <div class="night-workspace">
+      <app-wizard-steps label="King Queen steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="move($event)" />
+      <main>
+        <h2>Step {{ step }} · {{ titles[step - 1] }}</h2>
+        @if (step === 1) {
+          <label>League night <input type="date" [ngModel]="date" (ngModelChange)="selectNight($event)" [disabled]="busy"></label>
+          @if (dates.length > 1) { <label>Resume a saved night
+            <select [ngModel]="date" (ngModelChange)="selectNight($event)" [disabled]="busy">
+              @for (day of dates; track day) { <option [value]="day">{{ day }}</option> }
+            </select>
+          </label> }
+          @if (date === today && !saved?.completedUtc) { <app-sign-in /> }
+          @else { <p>Review the selected night’s saved sign-ins in Fetch Signed In Players.</p> }
+        }
+        @for (nightDate of [date]; track nightDate) {
+          <div [hidden]="step === 1 || step === 9">
+            <app-scrambler-component [nightDate]="nightDate" [nightStep]="step" [nightDrawContext]="drawContext"
+                [nightInitialSettings]="initialSettings" [nightSavedScrambles]="scrambles"
+                (nightDrawSaved)="drawSaved($event)" (nightScoresSaved)="refreshScrambles()" />
+          </div>
+        }
+        @if (step === 8 || step === 9) {
+          <ul>@for (scramble of scrambles; track scramble.scrambleNumber) {
+            <li>Scramble {{ scramble.scrambleNumber }} · {{ scramble.scoredGames }} of {{ scramble.expectedGames }} games scored</li>
+          }</ul>
+        }
+        @if (step === 8 && !saved?.completedUtc) {
+          <button type="button" (click)="save(false, true)" [disabled]="busy">Create Another Scramble</button>
+        }
+        @if (step === 9) {
+          <p>{{ scrambles.length }} saved scrambles · {{ participants }} participating players</p>
+          <app-league-standings [fixedLeagueId]="leagueId" [leagueName]="leagueName" />
+          @if (saved?.completedUtc) { <p role="status">This King Queen night is complete.</p> }
+          @else if (!completeScores) { <p>All planned games need saved scores before this night can be completed.</p> }
+        }
+        <footer>
+          @if (step > 1) { <button type="button" (click)="move(step - 1)" [disabled]="busy">Back</button> }
+          @if (!saved?.completedUtc) {
+            <button type="button" class="primary" (click)="save(step === 9)" [disabled]="busy || (step === 9 && !completeScores)">
+              {{ step === 9 ? 'Complete King Queen Night' : 'Save and Continue' }}</button>
+          } @else if (step < 9) { <button type="button" (click)="move(step + 1)">Continue</button> }
+        </footer>
+      </main>
+    </div>
+  }
+</section>

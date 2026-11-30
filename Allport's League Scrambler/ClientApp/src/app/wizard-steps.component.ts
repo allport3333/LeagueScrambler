@@ -20,7 +20,7 @@ export interface WizardStep { title: string; complete: boolean; available: boole
           <select [attr.aria-label]="label()" [value]="active()" [disabled]="busy()"
               (change)="choose($event)">
             @for (item of steps(); track item.title; let index = $index) {
-              <option [value]="index + 1" [disabled]="!item.available">{{ index + 1 }}. {{ item.title }}{{ item.complete ? ' ✓' : '' }}</option>
+              <option [value]="index + 1" [selected]="active() === index + 1" [disabled]="!item.available">{{ index + 1 }}. {{ item.title }}{{ item.complete ? ' ✓' : '' }}</option>
             }
           </select>
         </label>
