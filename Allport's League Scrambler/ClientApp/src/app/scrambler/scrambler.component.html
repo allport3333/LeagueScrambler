@@ -144,162 +144,51 @@
             <h2 mat-dialog-title id="team-configuration-help-title">Team Configuration</h2>
             <mat-dialog-content>
               <p><strong>Maximum Team Size.</strong> Choose the most players allowed on each team. The Scrambler determines how many teams are needed. The Scrambler creates an even number of teams for paired matchups. For example, 20 players with a maximum of 4 per team can form 6 teams.</p>
-              <p><strong>Number of Teams.</strong> Choose how many teams to create. The Scrambler distributes the selected players across them. With 20 players and 5 teams, that generally means 4 players per team.</p>
-              <p>Actual results depend on the selected players and balancing constraints.</p>
+              <p><strong>Number of Teams.</strong> Choose how many teams to create. The Scrambler distributes the selected players across them. With 24 players and 6 teams, that means 4 players per team.</p>
+              <p>Each matchup uses one court. With mixed team sizes, the draw determines the opposing teams according to the balancing rules.</p>
             </mat-dialog-content>
             <mat-dialog-actions align="end"><button mat-button mat-dialog-close type="button">Close</button></mat-dialog-actions>
           </ng-template>
-            <!-- Teams Needed Section -->
-            <div class="team-formation" [hidden]="!!nightStep">
-              <button mat-stroked-button type="button" color="primary" (click)="toggleTeamFormationVisibility()" [attr.aria-expanded]="showTeamFormation">
-                Teams That Can Be Formed
-              </button>
-
-              <!-- Toggleable content -->
-              @if (showTeamFormation) {
-                <div class="d-flex justify-content-center align-items-center mt-3" style="gap: 20px;">
-                  <!-- 2 Player Teams -->
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">2 Player Teams</p>
-                    <p [ngStyle]="{'color': remainderTwo === 0 ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ teamsNeededTwo }}
-                    </p>
-                    @if (remainderTwo !== 0) {
-                      <p style="color: red; font-size: 12px;">
-                        Add {{ 2 - remainderTwo }} more player(s) for even teams.
-                      </p>
+          @if (!nightStep) {
+            @let configuration = managementConfigurationSummary;
+            <section class="management-configuration-summary" aria-labelledby="management-configuration-summary-heading">
+              <h3 id="management-configuration-summary-heading">Team Configuration Summary</h3>
+              @if (configuration.message) {
+                <p [class.configuration-warning]="configuration.invalid" [attr.role]="configuration.invalid ? 'alert' : null">{{ configuration.message }}</p>
+              } @else {
+                <p class="configuration-game-count"><strong>{{ configuration.games }}</strong> {{ configuration.games === 1 ? 'Game' : 'Games' }}
+                  <span>{{ configuration.generated ? 'Generated' : 'Planned' }}</span>
+                </p>
+                <ul class="configuration-totals" aria-label="Draw totals">
+                  <li><strong>{{ configuration.teams }}</strong> Teams</li>
+                  @if (configuration.maximumCourts) {
+                    <li><strong>{{ configuration.games }} of {{ configuration.maximumCourts }}</strong> Courts Used</li>
+                  }
+                  <li><strong>{{ configuration.players }}</strong> Players Participating</li>
+                  @if (configuration.byes) {
+                    <li><strong>{{ configuration.byes }}</strong> {{ configuration.byes === 1 ? 'Bye' : 'Byes' }}</li>
+                  } @else if (configuration.noByes) {
+                    <li>All selected players fit</li>
+                  }
+                </ul>
+                <ul class="configuration-composition" aria-label="Team sizes">
+                  @for (group of configuration.teamSizes; track group.size) {
+                    <li>{{ group.count }} {{ group.count === 1 ? 'team' : 'teams' }} of {{ group.size }}</li>
+                  }
+                </ul>
+                @if (configuration.pairingMayVary) {
+                  <p>Matchup sizes are confirmed after the draw.</p>
+                } @else if (configuration.matchups.length) {
+                  <ul class="configuration-composition" aria-label="Matchup formats">
+                    @for (pair of configuration.matchups; track $index) {
+                      <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
                     }
-                  </div>
-                  <!-- 3 Player Teams -->
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">3 Player Teams</p>
-                    <p [ngStyle]="{'color': remainderThree === 0 ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ teamsNeededThree }}
-                    </p>
-                    @if (remainderThree !== 0) {
-                      <p style="color: red; font-size: 12px;">
-                        Add {{ 3 - remainderThree }} more player(s) for even teams.
-                      </p>
-                    }
-                  </div>
-                  <!-- 4 Player Teams -->
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">4 Player Teams</p>
-                    <p [ngStyle]="{'color': remainderFour === 0 ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ teamsNeededFour }}
-                    </p>
-                    @if (remainderFour !== 0) {
-                      <p style="color: red; font-size: 12px;">
-                        Add {{ 4 - remainderFour }} more player(s) for even teams.
-                      </p>
-                    }
-                  </div>
-                </div>
+                  </ul>
+                }
+                @if (configuration.unpaired) { <p>One team has no opponent.</p> }
               }
-
-
-            </div>
-
-        @if (!nightStep && teamCount) {
-      <div class="row">
-          <div class="col text-center mt-2">
-            <mat-card appearance="outlined" style="background-color: var(--hub-section, lightgray);" class="d-flex flex-column align-items-center">
-              <h4>Team Breakdown</h4>
-              <div class="team-breakdown-sizes d-flex flex-wrap justify-content-center align-items-center">
-                <!-- 10 Player Teams -->
-                @if (tenPlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">10 Player Teams</p>
-                    <p [ngStyle]="{'color': (tenPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ tenPlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 9 Player Teams -->
-                @if (ninePlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">9 Player Teams</p>
-                    <p [ngStyle]="{'color': (ninePlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ ninePlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 8 Player Teams -->
-                @if (eightPlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">8 Player Teams</p>
-                    <p [ngStyle]="{'color': (eightPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ eightPlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 7 Player Teams -->
-                @if (sevenPlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">7 Player Teams</p>
-                    <p [ngStyle]="{'color': (sevenPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ sevenPlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 6 Player Teams -->
-                @if (sixPlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">6 Player Teams</p>
-                    <p [ngStyle]="{'color': (sixPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ sixPlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 5 Player Teams -->
-                @if (fivePlayerTeams > 0) {
-                  <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                    <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">5 Player Teams</p>
-                    <p [ngStyle]="{'color': (fivePlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                      {{ fivePlayerTeams }}
-                    </p>
-                  </div>
-                }
-                <!-- 4 Player Teams -->
-                <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                  <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">4 Player Teams</p>
-                  <p [ngStyle]="{'color': (fourPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                    {{ fourPlayerTeams }}
-                  </p>
-                </div>
-                <!-- 3 Player Teams -->
-                <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                  <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">3 Player Teams</p>
-                  <p [ngStyle]="{'color': (threePlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                    {{ threePlayerTeams }}
-                  </p>
-                </div>
-                <!-- 2 Player Teams -->
-                <div style="background-color: var(--hub-surface, #eeeeee); border: 1px solid gray; border-radius: 5px; padding: 10px 15px; text-align: center;">
-                  <p style="margin: 0; font-weight: bold; font-size: 14px; color: var(--hub-muted, gray);">2 Player Teams</p>
-                  <p [ngStyle]="{'color': (twoPlayerTeams % 2 === 0 && leftoverPlayers === 0) ? 'green' : 'red'}" style="margin: 0; font-size: 16px; font-weight: bold;">
-                    {{ twoPlayerTeams }}
-                  </p>
-                </div>
-              </div>
-              <div class="team-breakdown-total">
-                @if (this.teamCount !== undefined && selectedList.length > 0) {
-                  <div>
-                    <h5>Number of Teams: {{ teamCount }}</h5>
-                  </div>
-                }
-                @if (leftoverPlayers > 0) {
-                  <div>
-                    <p style="color: red; font-size: 12px;">
-                      Not all teams are full. {{ leftoverPlayers }} player(s) remain unassigned.
-                    </p>
-                  </div>
-                }
-              </div>
-            </mat-card>
-          </div>
-      </div>
-    }
+            </section>
+          }
     </mat-card>
     </div>
     <ng-template #scrambleRuleContent>

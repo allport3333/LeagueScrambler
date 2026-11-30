@@ -454,6 +454,7 @@ withPickupTestHost(async origin => {
         await button('Unlock Sign In').click();
         await button('Sign In Everyone').click();
         await button('Confirm Sign In Everyone').click();
+        await expect.poll(async () => (await json(api('get','/api/ScrambleData/GetSignedInPlayers?leagueId='+large.id+'&date='+today))).length).toBe(61);
         for (let i=0;i<2;i++) await json(api('post','/api/ScrambleData/AddPlayer/'+large.leagueName,
             {firstName:'Extra Player '+i,lastName:token,gender:'Male',isMale:true}));
         await page.reload({waitUntil:'domcontentloaded'});
@@ -685,7 +686,59 @@ withPickupTestHost(async origin => {
         assert.equal(finishedDraws[1].playerIds.length,59);
         assert.ok(!finishedDraws[1].playerIds.includes(attendanceRows.find(row=>row.firstName==='Roster Player 60').playerId));
         assert.ok(!finishedDraws[1].playerIds.includes(attendanceRows.find(row=>row.firstName==='Roster Player 59').playerId));
-        await page.goto(origin+'/scrambler?leagueId='+large.id,{waitUntil:'domcontentloaded'});
+        const restoredPlayer = attendanceRows.find(row => row.firstName === 'Roster Player 59');
+        assert.ok((await api('post','/api/ScrambleData/SignInPlayer?date='+today,
+            {leagueId:large.id,playerId:restoredPlayer.playerId})).ok());
+        const managementConfigUrl = origin+'/scrambler?leagueId='+large.id+'&date='+today;
+        await page.goto(managementConfigUrl,{waitUntil:'domcontentloaded'});
+        await page.setViewportSize({width:1440,height:900});
+        await button('Fetch Signed In Players').click();
+        const previouslyExcluded = page.locator('.roster-player').filter({hasText:'Roster Player 60 '+token});
+        await expect(previouslyExcluded).toHaveAttribute('aria-selected','false');
+        await previouslyExcluded.locator('.desktop-player-name').click();
+        await expect(page.locator('.selection-summary')).toContainText('61 selected');
+        const managementSummary = page.getByRole('region',{name:'Team Configuration Summary'});
+        const managementCourts = page.getByLabel('Maximum Courts Available');
+        await managementCourts.fill('8');
+        await page.getByRole('radio',{name:'Maximum Team Size'}).check();
+        await page.getByRole('combobox',{name:'Maximum Team Size'}).click();
+        await page.getByRole('option',{name:'5',exact:true}).click();
+        await page.getByRole('checkbox',{name:'No Byes'}).check();
+        await expect(managementSummary).toContainText('7 Games Planned');
+        await expect(managementSummary).toContainText('14 Teams');
+        await expect(managementSummary).toContainText('7 of 8 Courts Used');
+        await expect(managementSummary).toContainText('61 Players Participating');
+        await expect(managementSummary).toContainText('5 teams of 5');
+        await expect(managementSummary).toContainText('9 teams of 4');
+        await expect(managementSummary).toContainText('Matchup sizes are confirmed after the draw.');
+        await expect(managementSummary.getByRole('alert')).toHaveCount(0);
+        await expect(button('Teams That Can Be Formed')).toHaveCount(0);
+        await managementCourts.fill('6');
+        await expect(managementSummary.getByRole('alert')).toContainText('14 teams require 7 courts. Only 6 courts are available.');
+        await managementCourts.fill('8');
+        await page.getByRole('radio',{name:'Number of Teams'}).check();
+        await page.getByRole('combobox',{name:'Number of Teams'}).click();
+        await page.getByRole('option',{name:'16',exact:true}).click();
+        await expect(managementSummary).toContainText('8 Games Planned');
+        await page.getByRole('radio',{name:'Maximum Team Size'}).check();
+        await expect(managementSummary).toContainText('7 Games Planned');
+        for (const width of [390,1440]) await capture('management-configuration-planned',width);
+        await button('Scramble Players').click();
+        await expect(managementSummary).toContainText('7 Games Generated');
+        await button('View Matchups').click();
+        const generatedMatchups = page.getByRole('dialog');
+        await expect(generatedMatchups.locator('.viewer-match-number')).toHaveCount(7);
+        const actualSizes = await generatedMatchups.locator('.viewer-match-number').evaluateAll(nodes =>
+            nodes.map(node => [...node.parentElement.querySelectorAll('.viewer-team-table')].map(table => table.tBodies[0].rows.length)
+                .sort((a,b) => b-a).join(' vs ')));
+        await generatedMatchups.getByRole('button',{name:'Close matchups'}).click();
+        const expectedMatchupFormats = [...new Set(actualSizes)].sort().reverse().map(pair => {
+            const count = actualSizes.filter(size => size === pair).length;
+            return count + (count === 1 ? ' game of ' : ' games of ') + pair;
+        });
+        await expect(managementSummary.getByRole('list',{name:'Matchup formats'}).locator('li')).toHaveText(expectedMatchupFormats);
+        for (const width of [390,1440]) await capture('management-configuration-generated',width);
+        await page.goto(managementConfigUrl,{waitUntil:'domcontentloaded'});
         await expect(page.getByText('Scramble Rules',{exact:true})).toBeVisible();
         await expect.poll(() => page.evaluate(() => {
             const heading = document.querySelector('#team-configuration-heading');

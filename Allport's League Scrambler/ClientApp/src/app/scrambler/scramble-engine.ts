@@ -160,6 +160,18 @@ export function capacitiesFor(count: number, maxSize?: number, requested?: numbe
         throw new Error('Choose a valid team count or maximum size; every team needs a player.');
     return Array.from({ length: teams }, (_, i) => Math.floor(count / teams) + (i < count % teams ? 1 : 0));
 }
+export function validateScrambleCapacities(sizes: number[], maximumCourts?: number, noByes?: boolean): void {
+    if (maximumCourts != null) {
+        if (!Number.isInteger(maximumCourts) || maximumCourts < 1 || maximumCourts > 20)
+            throw new Error('Enter a maximum of 1 to 20 available courts.');
+        const courts = Math.ceil(sizes.length / 2);
+        if (courts > maximumCourts)
+            throw new Error(sizes.length + ' teams require ' + courts + ' courts. Only ' + maximumCourts + ' courts are available.');
+    }
+    if ((noByes || maximumCourts != null) && (sizes.length % 2 || sizes.some(size => size < 2 || size > 10)))
+        throw new Error('A simultaneous draw needs an even number of teams with two to ten players each.');
+}
+
 /** Matchups are pairs of adjacent teams in the draw's display order. */
 export function matchupSizeBreakdown(sizes: number[]): { first: number; second: number; count: number }[] {
     const groups = new Map<string, { first: number; second: number; count: number }>();
@@ -300,15 +312,7 @@ export async function generateScramble(input: ScrambleInput, random: RandomInt =
         let caps: number[];
         try {
             caps = capacitiesFor(players.length, input.maxTeamSize, input.numberOfTeams);
-            if (input.maximumCourts != null) {
-                if (!Number.isInteger(input.maximumCourts) || input.maximumCourts < 1 || input.maximumCourts > 20)
-                    throw new Error('Enter a maximum of 1 to 20 available courts.');
-                const courts = Math.ceil(caps.length / 2);
-                if (courts > input.maximumCourts)
-                    throw new Error(caps.length + ' teams require ' + courts + ' courts. Only ' + input.maximumCourts + ' courts are available.');
-            }
-            if ((input.noByes || input.maximumCourts != null) && (caps.length % 2 || caps.some(size => size < 2 || size > 10)))
-                throw new Error('A simultaneous draw needs an even number of teams with two to ten players each.');
+            validateScrambleCapacities(caps, input.maximumCourts, input.noByes);
         }
         catch (error) {
             return finish('invalid-configuration', error.message);

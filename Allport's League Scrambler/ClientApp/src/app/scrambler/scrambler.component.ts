@@ -42,7 +42,7 @@ import { KingQueenTeamsResponse } from '../data-models/kingQueenTeamsResponse';
 import { Subject, Observable, firstValueFrom, forkJoin, of, Subscription, combineLatest, switchMap } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { timeout } from 'rxjs/operators';
-import { generateScramble as runScrambleV2, rankTopPlayers, capacitiesFor, matchupSizeBreakdown, historyIndex, pairKey, validateAllocation, ScrambleInput, ScrambleResult, ScrambleIssue, TopPriority } from './scramble-engine';
+import { generateScramble as runScrambleV2, rankTopPlayers, capacitiesFor, validateScrambleCapacities, matchupSizeBreakdown, historyIndex, pairKey, validateAllocation, ScrambleInput, ScrambleResult, ScrambleIssue, TopPriority } from './scramble-engine';
 export interface NightScramblerSettings {
     mode: 'size' | 'count';
     size: number;
@@ -515,6 +515,37 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             pairingMayVary: sizes.length >= 4 && sizes[1] !== sizes[sizes.length - 2],
             assigned: playing, byes: this.nightConfigurationRoster.length - playing,
             extraByes: this.nightEligibleRoster.length - playing };
+    }
+
+    get managementConfigurationSummary() {
+        if (!this.selectedList.length) return {message: 'Select players to see the team configuration.'};
+        if (this.selectedList.length > 256) return {message: 'Select up to 256 players for a scramble.', invalid: true};
+        const players = this.selectedList.filter(player => !player.isByePlayer).length;
+        const byes = this.selectedList.length - players;
+        const maximumCourts = this.usesNightWorkflow ? this.nightMaximumCourts : undefined;
+        const noByes = this.usesNightWorkflow && this.nightNoByes;
+        if (noByes && byes) return {message: 'No Byes is enabled. Remove the bye designations or turn off No Byes.', invalid: true};
+        if (this.usesNightWorkflow && !this.hasNightCourtLimit)
+            return {message: 'Enter a maximum of 1 to 20 available courts.', invalid: true};
+        let sizes: number[];
+        try {
+            sizes = capacitiesFor(players, this.teamSize, this.numberOfTeams);
+            validateScrambleCapacities(sizes, maximumCourts, noByes);
+        } catch (error) {
+            return {message: error.message, invalid: true};
+        }
+
+        const generated = this.generationResult?.status === 'success' && this.listOfTeams.length > 0 &&
+            this.generatedConfiguration === this.updateConfigurationSignature();
+        if (generated) sizes = this.listOfTeams.map(team => team.players.length);
+        const teamSizes = [...new Set(sizes)].sort((a, b) => b - a)
+            .map(size => ({size, count: sizes.filter(value => value === size).length}));
+        const unpaired = sizes.length % 2 === 1;
+        const pairingMayVary = !generated && (unpaired ? teamSizes.length > 1 :
+            sizes.length >= 4 && sizes[1] !== sizes[sizes.length - 2]);
+        return {generated, games: Math.floor(sizes.length / 2), teams: sizes.length, players: sizes.reduce((total, size) => total + size, 0), byes,
+            maximumCourts, noByes, teamSizes, pairingMayVary, unpaired,
+            matchups: pairingMayVary ? [] : matchupSizeBreakdown(sizes)};
     }
 
     get nightConfigurationEstimate() { return this.nightPlan(this.teamSize, this.numberOfTeams); }
@@ -1331,7 +1362,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     showSaveRoundScores: boolean = false;
     scrambleSelected: boolean = false;
     showPlayerTeams = false; // Controls the visibility of the player teams section
-    showTeamFormation = false; // Controls the visibility of the team formation section
     userRole: string;
     numberOfSubsAllowed: number = 100; // Default value
     dropLowest: number = 0; // Default value
@@ -1359,16 +1389,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     selectedList: Player[] = new Array();
     malePlayers1: Player[] = new Array();
     femalePlayers1: Player[] = new Array();
-    fourPlayerTeams: number;
-    threePlayerTeams: number;
-    twoPlayerTeams: number;
-    fivePlayerTeams: number;
-    sixPlayerTeams: number;
-    tenPlayerTeams: number;
-    ninePlayerTeams: number;
-    sevenPlayerTeams: number;
-    eightPlayerTeams: number;
-    leftoverPlayers: number;
     queriedPlayers: Player[] = new Array();
     queriedScrambles: KingQueenTeam[] = new Array();
     leaguesAvailable: Leagues[] = [];
@@ -1427,12 +1447,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             }
         });
     }
-    teamsNeededTwo: number = 0;
-    teamsNeededThree: number = 0;
-    teamsNeededFour: number = 0;
-    remainderTwo: number = 0;
-    remainderThree: number = 0;
-    remainderFour: number = 0;
     listOfScrambleNumbers: number[] = [];
     listOfRetrievedScrambleNumbers: number[] = [];
     listOfByePlayers: Player[] = [];
@@ -2585,9 +2599,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.showPlayerTeams = !this.showPlayerTeams;
     }
 
-    toggleTeamFormationVisibility(): void {
-        this.showTeamFormation = !this.showTeamFormation;
-    }
 
     // Helper method to get the current options
     private getCurrentOptions(): { dropLowestNumber: number; numberOfSubsAllowed: number; subScorePercent: number } {
@@ -3262,70 +3273,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
     }
 
-    // Method to calculate teams based on selected players
-    calculateTeamsNeeded(): void {
-        let totalPlayers = this.selectedList.length - this.byePlayers.length;
-
-        // Calculate the number of teams and remainder for each team size
-        this.teamsNeededTwo = Math.floor(totalPlayers / 2);
-        this.remainderTwo = totalPlayers % 2;
-
-        this.teamsNeededThree = Math.floor(totalPlayers / 3);
-        this.remainderThree = totalPlayers % 3;
-
-        this.teamsNeededFour = Math.floor(totalPlayers / 4);
-        this.remainderFour = totalPlayers % 4;
-
-
-
-
-        this.fourPlayerTeams = 0;
-        this.threePlayerTeams = 0;
-        this.twoPlayerTeams = 0;
-        this.fivePlayerTeams = 0;
-        this.sixPlayerTeams = 0;
-        this.sevenPlayerTeams = 0;
-        this.eightPlayerTeams = 0;
-        this.ninePlayerTeams = 0;
-        this.tenPlayerTeams = 0;
-        // 1) Basic details
-        const totalTeams = this.teamCount; // e.g., 14 or 16, etc.
-        // Edge case: If totalTeams is 0 or negative, abort to avoid division errors
-        if (totalTeams <= 0) {
-            console.warn('teamCount is zero or negative. Cannot distribute players.');
-            return;
-        }
-
-        // 2) Base players per team + leftover players
-        const basePlayersPerTeam = Math.floor(totalPlayers / totalTeams);
-        this.leftoverPlayers = totalPlayers % totalTeams;
-
-        // 3) Create an array for the size of each team (start everyone at `basePlayersPerTeam`)
-        const forcedTeamSizes = new Array(totalTeams).fill(basePlayersPerTeam);
-
-        // 4) Distribute leftover players (one per team) until we run out of leftover
-        const maxTeamSize = this.maxTeamSize !== null && this.maxTeamSize !== undefined ? this.maxTeamSize : 4; // Default max team size to 10
-        for (let i = 0; i < forcedTeamSizes.length && this.leftoverPlayers > 0; i++) {
-            if (forcedTeamSizes[i] < maxTeamSize) {
-                forcedTeamSizes[i]++;
-                this.leftoverPlayers--;
-                i = i === forcedTeamSizes.length - 1 ? -1 : i; // Reset to start if leftover remains and not all teams are filled
-            }
-        }
-
-        // 5) Count how many teams ended up with 2 to 10 players
-        this.twoPlayerTeams = forcedTeamSizes.filter(size => size === 2).length;
-        this.threePlayerTeams = forcedTeamSizes.filter(size => size === 3).length;
-        this.fourPlayerTeams = forcedTeamSizes.filter(size => size === 4).length;
-        this.fivePlayerTeams = forcedTeamSizes.filter(size => size === 5).length;
-        this.sixPlayerTeams = forcedTeamSizes.filter(size => size === 6).length;
-        this.sevenPlayerTeams = forcedTeamSizes.filter(size => size === 7).length;
-        this.eightPlayerTeams = forcedTeamSizes.filter(size => size === 8).length;
-        this.ninePlayerTeams = forcedTeamSizes.filter(size => size === 9).length;
-        this.tenPlayerTeams = forcedTeamSizes.filter(size => size === 10).length;
-    }
-
-
     addPlayer(player) {
         this.malePlayersDisplayCount = new Array();
         this.femalePlayersDisplayCount = new Array();
@@ -3341,7 +3288,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
         this.malePlayerCount = this.malePlayersDisplayCount.length;
         this.femalePlayerCount = this.femalePlayersDisplayCount.length;
-        this.calculateTeamsNeeded();
     }
 
     setHistoricalScrambleSelected(number: number, selected: boolean): void {
@@ -3496,7 +3442,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         if (this.usesNightWorkflow) { void this.changeAllNightPlayers(false); return; }
         this.selectedList = [];
         this.updateSelectedList();
-        this.calculateTeamsNeeded();
     }
 
     applyTopPlayers(): void { this.applyRankedTopPlayers(false); }
@@ -3618,7 +3563,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.malePlayerCount = this.malePlayers1.filter(player => !/open/i.test(player.firstName)).length;
         this.femalePlayerCount = this.femalePlayers1.filter(player => !/open/i.test(player.firstName)).length;
 
-        this.calculateTeamsNeeded();
         this.updateSelectedList();
     }
 
@@ -4316,7 +4260,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.maxTeamSize = null;
         this.teamSize = null;
         this.teamCount = selectedNumberOfTeams;
-        this.calculateTeamsNeeded();
     }
 
 
@@ -4746,13 +4689,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     addPlayerToByeList(player: Player) {
         player.isByePlayer = true;
         this.byePlayers.push(player);
-        this.calculateTeamsNeeded();
     }
 
     removePlayerFromByeList(player: Player) {
         player.isByePlayer = false;
         this.byePlayers = this.byePlayers.filter(p => p !== player);
-        this.calculateTeamsNeeded();
     }
 
 
@@ -4833,7 +4774,6 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
             }
         }
-        this.calculateTeamsNeeded();
     }
 
     get selectedTopPlayers(): Player[] {
