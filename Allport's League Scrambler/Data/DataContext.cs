@@ -12,6 +12,7 @@ namespace Allport_s_League_Scrambler.Data
     public class DataContext : DbContext
     {
 
+        public DbSet<HistoricalActivityClassification> HistoricalActivityClassifications { get; set; }
         public DbSet<PickupGameSet> PickupGameSets { get; set; }
         public DbSet<PickupVenue> PickupVenues { get; set; }
         public DbSet<FacilityProfile> FacilityProfiles { get; set; }

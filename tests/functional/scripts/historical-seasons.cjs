@@ -38,7 +38,7 @@ const archivePath = '/historical-seasons/' + expected.slug;
         const profileArchive = await context.request.get(origin + '/api/historical-seasons/players/' + linked.playerId);
         assert.ok(profileArchive.ok());
         assert.deepEqual((await profileArchive.json()).find(entry => entry.slug === expected.slug), {
-            slug: expected.slug, name: expected.name, division: linked.division, rank: linked.rank, score: linked.score, total: linked.total
+            slug: expected.slug, name: expected.name, division: linked.division, rank: linked.rank, score: linked.score, total: linked.total, sourceLeagueId: null
         });
         const page = await context.newPage();
         await page.addInitScript(() => {
@@ -157,6 +157,40 @@ const archivePath = '/historical-seasons/' + expected.slug;
         await page.goto(origin + '/profile/' + noah.playerId);
         await expect(page.getByRole('heading', {name: 'Noah Michon'})).toBeVisible();
         await expect(page.getByRole('heading', {name: 'Account Settings'})).toHaveCount(0);
+        await expect(page.getByText('No tournament history recorded.')).toBeVisible();
+        await expect(page.getByText('No pickup sessions recorded.')).toBeVisible();
+        await page.screenshot({path: path.join(output, 'activity-profile-minimal.png'), fullPage: true});
+        const reviewed = await context.request.get(origin + '/api/player-activity/1');
+        assert.equal(reviewed.status(), 200);
+        const history = await reviewed.json();
+        for (const [eventId, activityType] of [[2, 3], [26, 3], [30, 2], [37, 1]]) {
+            assert.equal(history.activities.filter(activity => activity.id === eventId).length, 1);
+            assert.equal(history.activities.find(activity => activity.id === eventId).activityType, activityType);
+        }
+        assert.ok(history.legacyPickupDates > 0);
+        assert.ok([401, 403].includes((await context.request.get(origin + '/api/player-activity/classifications')).status()));
+        await page.goto(origin + '/profile/1');
+        const tournamentHistory = page.getByRole('region', {name: 'Tournament History'});
+        const pickupHistory = page.getByRole('region', {name: 'Pickup History'});
+        await expect(tournamentHistory.getByText('Advanced 3s Tourney Jan 2025', {exact: true})).toBeVisible();
+        await expect(pickupHistory.getByText('Saturday Pickup', {exact: true})).toBeVisible();
+        await expect(pickupHistory.getByText('Sunday Night Pickup', {exact: true})).toBeVisible();
+        await expect(page.getByRole('region', {name: 'League History'}).getByText('Saturday Pickup', {exact: true})).toHaveCount(0);
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: 950});
+            await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), {message: "Profile fits at " + width + " px"}).toBe(true);
+            await page.screenshot({path: path.join(output, 'activity-profile-' + width + '.png'), fullPage: true});
+        }
+
+        await tournamentHistory.getByRole('article').filter({hasText: 'Advanced 3s Tourney Jan 2025'})
+            .getByRole('link', {name: 'View Tournament Results'}).click();
+        await expect(page).toHaveURL(origin + '/profile/1/event/30');
+        await expect(page.getByRole('heading', {name: 'Advanced 3s Tourney Jan 2025'})).toBeVisible();
+        await expect(page.getByRole('heading', {name: /^Draw /}).first()).toBeVisible();
+        await page.getByRole('link', {name: 'Back to Profile'}).click();
+        await pickupHistory.getByRole('link', {name: 'View Pickup Session'}).first().click();
+        await expect(page).toHaveURL(new RegExp('/profile/1/event/(2|26)$'));
+        await expect(page.getByText('Pickup Results', {exact: true})).toBeVisible();
         console.log('Historical Chrome verification and PNGs:', output);
     } finally {
         await browser.close();

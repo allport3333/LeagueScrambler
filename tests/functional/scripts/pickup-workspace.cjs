@@ -232,6 +232,15 @@ withPickupTestHost(async origin => {
         assert.deepEqual(set.board.teams.map(t => t.length), [4, 4]);
         assert.equal(new Set(set.board.teams.flat().map(p => p.id)).size, 8);
         assert.equal(original.gamesPlayed, 0);
+        const profilePlayer = set.board.teams.flat().find(row => row.name === 'SelectedPlayer ' + token);
+        assert.ok(profilePlayer?.playerId);
+        const profileUrl = '/api/pickup/players/' + profilePlayer.playerId + '/history';
+        const resultsUrl = session.api + '/players/' + profilePlayer.playerId + '/results';
+        const unscoredProfile = (await api(organizer, profileUrl)).data.find(row => session.api.endsWith('/' + row.id));
+        assert.equal(unscoredProfile.sets, 1);
+        assert.equal(unscoredProfile.scoredGames, 0);
+        assert.equal(unscoredProfile.losses, 0);
+        assert.equal((await api(organizer, resultsUrl)).data.sets[0].scores.length, 0);
         await organizer.getByRole('button', {name: 'Enter Scores'}).click();
         await organizer.getByLabel('Team 1 score').first().fill('21');
         await organizer.getByLabel('Team 2 score').first().fill('17');
@@ -239,6 +248,11 @@ withPickupTestHost(async origin => {
         await expect(organizer.getByText('Game 1 · 21 – 17')).toBeVisible();
         const scored = (await api(organizer, session.api + '/workspace')).data.sets[0];
         assert.deepEqual(scored.scores, [{matchup: 1, game: 1, first: 21, second: 17}]);
+        const profileSet = (await api(organizer, resultsUrl)).data.sets[0];
+        const teamIndex = scored.board.teams.findIndex(team => team.some(row => row.playerId === profilePlayer.playerId));
+        assert.deepEqual(profileSet.team, scored.board.teams[teamIndex].map(row => row.name));
+        assert.deepEqual(profileSet.scores, [{game: 1, for: teamIndex === 0 ? 21 : 17, against: teamIndex === 0 ? 17 : 21}]);
+        assert.equal((await api(outsider, resultsUrl)).status, 404);
         assert.equal((await api(organizer, session.api + '/sets/' + set.id + '/scores', 'PUT', {version: set.version, scores: []})).status, 409);
         const layout = set.board.teams.map(t => t.map(p => p.id));
         assert.equal((await api(organizer, session.api + '/sets/' + set.id + '/teams', 'PUT', {version: scored.version, teams: layout})).status, 409);

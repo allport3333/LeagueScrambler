@@ -43,14 +43,15 @@ namespace Allport_s_League_Scrambler.Controllers
 
         [HttpGet("players/{playerId:int}")]
         public IActionResult PlayerSeasons(int playerId) => Ok(Read(@"
-            SELECT s.Slug, s.Name, p.Division, p.Rank, p.Score, p.Total
+            SELECT s.Slug, s.Name, p.Division, p.Rank, p.Score, p.Total, TRY_CONVERT(int, JSON_VALUE(s.Payload,'$.sourceLeagueId'))
             FROM dbo.HistoricalSeason s
             CROSS APPLY OPENJSON(s.Payload,'$.players') WITH (
                 PlayerId int '$.playerId', Division nvarchar(16) '$.division', Rank int '$.rank',
                 Score decimal(19,4) '$.score', Total decimal(19,4) '$.total') p
             WHERE p.PlayerId = @value ORDER BY s.SeasonYear DESC, s.Name",
             row => new { slug = row.GetString(0), name = row.GetString(1), division = row.GetString(2),
-                rank = row.GetInt32(3), score = row.GetDecimal(4), total = row.GetDecimal(5) }, playerId));
+                rank = row.GetInt32(3), score = row.GetDecimal(4), total = row.GetDecimal(5),
+                sourceLeagueId = row.IsDBNull(6) ? (int?)null : row.GetInt32(6) }, playerId));
 
         [HttpGet("players/{playerId:int}/results")]
         public IActionResult PlayerResults(int playerId) => Ok(Read(@"

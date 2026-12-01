@@ -566,17 +566,19 @@ namespace Allport_s_League_Scrambler.Controllers
         public async Task<IActionResult> GetPlayerLeagues(int playerId)
         {
             using var _context = new DataContext();
-            var leagues = await (from pl in _context.PlayersLeagues
-                                 join l in _context.Leagues on pl.LeagueID equals l.ID
-                                 where pl.PlayerID == playerId && l.EventTypeId == 1
-                                 select new
-                                 {
-                                     Id = l.ID,
-                                     l.LeagueName,
-                                     l.IsActive,
-                                     l.Format,
-                                     pl.IsSub
-                                 }).Distinct().OrderByDescending(l => l.IsActive).ThenBy(l => l.LeagueName).ToListAsync();
+            var roster = _context.PlayersLeagues.AsNoTracking().Where(row => row.PlayerID == playerId);
+            var leagueIds = roster.Select(row => row.LeagueID)
+                .Union(_context.KingQueenTeam.Where(team => team.ScrambleWithScoresToBeSaved &&
+                    team.KingQueenPlayers.Any(row => row.PlayerId == playerId)).Select(team => team.LeagueID))
+                .Union(_context.Set<PlayerSignIn>().Where(row => row.PlayerId == playerId).Select(row => row.LeagueId))
+                .Union(PlayerActivityController.LeagueEvidence(_context, playerId));
+            var leagues = await _context.Leagues.AsNoTracking().Where(row => row.EventTypeId == 1 && leagueIds.Contains(row.ID)
+                && (_context.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
+                    .OrderByDescending(entry => entry.Id).Select(entry => (int?)entry.ActivityType).FirstOrDefault() ?? row.EventTypeId) == 1)
+                .OrderByDescending(row => row.IsActive).ThenBy(row => row.LeagueName).Select(row => new {
+                    Id = row.ID, row.LeagueName, row.IsActive, row.Format,
+                    IsSub = roster.Any(member => member.LeagueID == row.ID && member.IsSub == true)
+                }).ToListAsync();
 
             return Ok(leagues);
         }

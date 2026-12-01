@@ -1,0 +1,190 @@
+using System;
+using System.ComponentModel.DataAnnotations;
+using System.Collections.Generic;
+using System.Data;
+using System.Linq;
+using System.Threading.Tasks;
+using Allport_s_League_Scrambler.Data;
+using Allport_s_League_Scrambler.Models;
+using Allport_s_League_Scrambler.Security;
+using Allport_s_League_Scrambler.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Allport_s_League_Scrambler.Controllers;
+
+[ApiController, Route("api/player-activity")]
+public sealed class PlayerActivityController : ControllerBase
+{
+    [HttpGet("{playerId:int}")]
+    public async Task<IActionResult> History(int playerId)
+    {
+        await using var db = new DataContext();
+        var events = await Events(db, playerId);
+        var assigned = await Assignments(db, playerId, events.Select(row => row.Id).ToArray())
+            .Select(team => new { team.LeagueID, team.ScrambleNumber, team.DateOfTeam,
+                Games = team.KingQueenRoundScores.Count(), Wins = team.KingQueenRoundScores.Count(score => score.RoundWon == true) })
+            .ToListAsync();
+        var eventIds = events.Select(row => row.Id).ToArray();
+        var attendance = await db.Set<PlayerSignIn>().AsNoTracking().Where(row => row.PlayerId == playerId && eventIds.Contains(row.LeagueId))
+            .Select(row => new { row.LeagueId, row.DateTime }).ToListAsync();
+        var recordedLeagueEvents = await LeagueEvidence(db, playerId).Where(id => eventIds.Contains(id)).ToListAsync();
+        var nativeTournaments = events.Where(row => row.OriginalType == 2).Select(row => row.Id).ToArray();
+        var configurations = await db.TournamentConfigurations.AsNoTracking().Where(row => nativeTournaments.Contains(row.LeagueId))
+            .ToDictionaryAsync(row => row.LeagueId);
+        var tournamentRounds = await db.TournamentRounds.AsNoTracking().Where(row =>
+            nativeTournaments.Contains(row.LeagueId) && row.VoidedAtUtc == null).ToListAsync();
+        var tournamentTeams = await db.KingQueenTeam.AsNoTracking().Where(team => nativeTournaments.Contains(team.LeagueID) &&
+            db.TournamentRounds.Any(round => round.LeagueId == team.LeagueID && round.ScrambleNumber == team.ScrambleNumber &&
+                round.VoidedAtUtc == null))
+            .Select(team => new { team.LeagueID, team.ScrambleNumber,
+                Games = team.KingQueenRoundScores.Count(),
+                FirstGame = team.KingQueenRoundScores.Min(score => (int?)score.RoundId),
+                LastGame = team.KingQueenRoundScores.Max(score => (int?)score.RoundId),
+                DistinctGames = team.KingQueenRoundScores.Select(score => score.RoundId).Distinct().Count() }).ToListAsync();
+        var teamsByRound = tournamentTeams.ToLookup(team => (team.LeagueID, team.ScrambleNumber));
+        var roundsByEvent = tournamentRounds.ToLookup(round => round.LeagueId);
+        string TournamentStatus(int eventId, TournamentConfiguration config)
+        {
+            var rounds = roundsByEvent[eventId].ToArray();
+            if (config == null && rounds.Length == 0) return null;
+            var completed = rounds.Count(round =>
+            {
+                var teams = teamsByRound[(round.LeagueId, round.ScrambleNumber)].ToArray();
+                return teams.Length >= 2 && teams.Length % 2 == 0 && teams.All(team =>
+                    team.Games == round.GamesPerMatchup && team.FirstGame == 1 &&
+                    team.LastGame == round.GamesPerMatchup && team.DistinctGames == round.GamesPerMatchup);
+            });
+            var planned = config?.RoundSettingsJson == null ? rounds.Length : TournamentsController.DecodeSettings(config).NumberOfRounds;
+            return TournamentMatchupResults.TournamentStatus(planned, rounds.Length, completed, config?.WorkflowStep ?? 1);
+        }
+        var byEvent = assigned.ToLookup(row => row.LeagueID);
+        var checkIns = attendance.ToLookup(row => row.LeagueId);
+        var items = events.Select(row =>
+        {
+            var teams = byEvent[row.Id];
+            var config = configurations.GetValueOrDefault(row.Id);
+            var configured = config?.EventDate ?? default;
+            var checkedIn = configured != default
+                ? checkIns[row.Id].Any(entry => DateOnly.FromDateTime(entry.DateTime) == configured)
+                : checkIns.Contains(row.Id);
+            var firstTeamDate = teams.Select(team => (DateOnly?)DateOnly.FromDateTime(team.DateOfTeam)).Min();
+            return new { row.Id, row.Name, row.ActivityType, row.IsActive, row.Format, row.IsSub, row.Registered,
+                Legacy = row.OriginalType == 1 && row.ActivityType != 1,
+                Participated = teams.Any() || checkedIn || (row.ActivityType == 1 && recordedLeagueEvents.Contains(row.Id)),
+                Assigned = teams.Any(), CheckedIn = checkedIn,
+                TournamentStatus = row.OriginalType == 2 ? TournamentStatus(row.Id, config) : null,
+                Date = configured == default ? firstTeamDate : configured,
+                Scrambles = teams.Select(team => team.ScrambleNumber).Distinct().Count(),
+                ScoredRounds = teams.Sum(team => team.Games), RoundWins = teams.Sum(team => team.Wins) };
+        }).ToArray();
+        // A recurring legacy pickup event is shown once, with a separate count of verified dates.
+        var pickupIds = items.Where(row => row.ActivityType == 3).Select(row => row.Id).ToHashSet();
+        var legacyPickupDates = assigned.Where(row => pickupIds.Contains(row.LeagueID))
+            .Select(row => (row.LeagueID, row.DateOfTeam.Date))
+            .Concat(attendance.Where(row => pickupIds.Contains(row.LeagueId)).Select(row => (row.LeagueId, row.DateTime.Date)))
+            .Distinct().Count();
+        return Ok(new { activities = items, legacyPickupDates });
+    }
+
+    [HttpGet("{playerId:int}/events/{eventId:int}")]
+    public async Task<IActionResult> Results(int playerId, int eventId)
+    {
+        await using var db = new DataContext();
+        var activity = (await Events(db, playerId, eventId)).SingleOrDefault();
+        if (activity == null || activity.ActivityType == 1) return NotFound();
+        var teams = await Assignments(db, playerId, new[] { eventId }).OrderByDescending(team => team.DateOfTeam)
+            .ThenBy(team => team.Id).Select(team => new {
+                team.DateOfTeam, team.ScrambleNumber,
+                Players = team.KingQueenPlayers.OrderBy(player => player.Id).Select(player => player.Player.FirstName + " " + player.Player.LastName),
+                Scores = team.KingQueenRoundScores.OrderBy(score => score.RoundId).Select(score => new { score.RoundId, score.RoundScore, score.RoundWon })
+            }).ToListAsync();
+        return Ok(new { activity.Name, activity.ActivityType, teams });
+    }
+
+    private async Task<Activity[]> Events(DataContext db, int playerId, int? eventId = null)
+    {
+        LeagueAccess.TryGetAccountId(User, out var account);
+        var roster = db.PlayersLeagues.AsNoTracking().Where(row => row.PlayerID == playerId);
+        var eventIds = roster.Select(row => row.LeagueID)
+            .Union(db.KingQueenTeam.Where(row => row.ScrambleWithScoresToBeSaved &&
+                row.KingQueenPlayers.Any(player => player.PlayerId == playerId)).Select(row => row.LeagueID))
+            .Union(db.Set<PlayerSignIn>().Where(row => row.PlayerId == playerId).Select(row => row.LeagueId))
+            .Union(LeagueEvidence(db, playerId));
+        var candidates = await db.Leagues.AsNoTracking().Where(row => eventIds.Contains(row.ID) &&
+                (!eventId.HasValue || row.ID == eventId.Value))
+            .OrderByDescending(row => row.IsActive).ThenBy(row => row.LeagueName).Select(row => new {
+                row.ID, row.LeagueName, row.EventTypeId, row.IsActive, row.Format,
+                Registration = roster.Any(member => member.LeagueID == row.ID),
+                IsSub = roster.Any(member => member.LeagueID == row.ID && member.IsSub == true),
+                Member = db.PlayersLeagues.Any(member => member.LeagueID == row.ID &&
+                    db.UsersPlayer.Any(link => link.UserId == account && link.PlayerId == member.PlayerID)),
+                HistoricalType = db.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
+                    .OrderByDescending(entry => entry.Id).Select(entry => (int?)entry.ActivityType).FirstOrDefault()
+            }).ToListAsync();
+
+        return candidates.Where(row => row.EventTypeId != 2 || row.Member || LeagueAccess.CanManage(User, db, row.ID))
+            .Select(row => new Activity(row.ID, row.LeagueName, row.EventTypeId, row.HistoricalType ?? row.EventTypeId,
+                row.IsActive, row.Format, row.IsSub, row.Registration)).ToArray();
+    }
+
+    internal static IQueryable<int> LeagueEvidence(DataContext db, int playerId)
+    {
+        var fixedTeams = from membership in db.LeagueTeamPlayer.AsNoTracking()
+                         join team in db.LeagueTeam.AsNoTracking() on membership.LeagueTeamId equals team.Id
+                         where membership.PlayerId == playerId
+                         select team.LeagueID;
+        var finalizedLadder = from slot in db.LadderWeekSlots.AsNoTracking()
+                              join week in db.LadderWeeks.AsNoTracking() on slot.WeekId equals week.Id
+                              where slot.PlayingPlayerId == playerId && slot.Court > 0 && week.FinalizedUtc != null
+                              select week.LeagueId;
+        return fixedTeams.Union(finalizedLadder);
+    }
+
+    private static IQueryable<KingQueenTeam> Assignments(DataContext db, int playerId, int[] events) =>
+        db.KingQueenTeam.AsNoTracking().Where(team => events.Contains(team.LeagueID) &&
+            team.ScrambleWithScoresToBeSaved && team.KingQueenPlayers.Any(player => player.PlayerId == playerId) &&
+            !db.TournamentRounds.Any(round => round.LeagueId == team.LeagueID && round.ScrambleNumber == team.ScrambleNumber &&
+                round.VoidedAtUtc != null));
+
+    [Authorize(Roles = "Admin,Manager"), HttpGet("classifications")]
+    public async Task<IActionResult> Classifications()
+    {
+        await using var db = new DataContext();
+        var events = await db.Leagues.AsNoTracking().Where(row => row.EventTypeId == 1).OrderBy(row => row.LeagueName)
+            .Select(row => new { row.ID, row.LeagueName, row.EventTypeId,
+                Latest = db.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
+                    .OrderByDescending(entry => entry.Id).FirstOrDefault(),
+                Fixtures = db.LeagueSchedule.Count(game => game.LeagueId == row.ID),
+                HasTournamentSetup = db.TournamentConfigurations.Any(entry => entry.LeagueId == row.ID) }).ToListAsync();
+        return Ok(events.Where(row => LeagueAccess.CanManage(User, db, row.ID)));
+    }
+
+    public sealed record ClassificationChange(int ActivityType, int? ExpectedRevision, [Required, StringLength(400)] string Reason);
+
+    [Authorize(Roles = "Admin,Manager"), SameOrigin, HttpPost("classifications/{eventId:int}")]
+    public async Task<IActionResult> Classify(int eventId, ClassificationChange change)
+    {
+        if (change.ActivityType is < 1 or > 3 || string.IsNullOrWhiteSpace(change.Reason)) return BadRequest();
+        await using var db = new DataContext();
+        if (!LeagueAccess.TryGetAccountId(User, out var account) || !LeagueAccess.CanManage(User, db, eventId)) return Forbid();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var activity = await db.Leagues.SingleOrDefaultAsync(row => row.ID == eventId && row.EventTypeId == 1);
+        if (activity == null) return NotFound();
+        var previous = await db.HistoricalActivityClassifications.Where(row => row.LeagueId == eventId && row.OriginalType == activity.EventTypeId)
+            .OrderByDescending(row => row.Id).FirstOrDefaultAsync();
+        if (previous?.Id != change.ExpectedRevision) return Conflict(new { message = "Classification changed. Reload and review it again." });
+        if ((previous?.ActivityType ?? activity.EventTypeId) == change.ActivityType) return NoContent();
+        db.HistoricalActivityClassifications.Add(new HistoricalActivityClassification {
+            LeagueId = eventId, OriginalType = activity.EventTypeId, ActivityType = change.ActivityType,
+            Reason = change.Reason.Trim(), ChangedBy = "account:" + account, ChangedUtc = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return NoContent();
+    }
+
+    private sealed record Activity(int Id, string Name, int OriginalType, int ActivityType, bool IsActive,
+        LeagueFormat Format, bool IsSub, bool Registered);
+}
