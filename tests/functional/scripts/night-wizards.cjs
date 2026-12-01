@@ -784,7 +784,7 @@ withPickupTestHost(async origin => {
         await expect(topChips).toHaveText(expectedTop.slice(0,-1));
         const teamOnly = await json(api('post','/api/ScrambleData/AddNewLeague/TeamBulk-'+token+'?format=1'));
         for (let index=0;index<8;index++) {
-            const division = index<4?'Gold':'Silver';
+            const division = index < 3 || index === 7 ? 'Gold' : 'Silver';
             const home = index === 0 ? 'Is It Sunday Yet? A Very Long Team Name for Matchup Review' : 'Home '+index;
             sql("DECLARE @h int,@a int; INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('"+home+"',0,0,"+teamOnly.id+",'"+division+"'); SET @h=SCOPE_IDENTITY(); "+
                 "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Away "+index+"',0,0,"+teamOnly.id+",'"+division+"'); SET @a=SCOPE_IDENTITY(); "+
@@ -796,16 +796,34 @@ withPickupTestHost(async origin => {
         await continueWizard(2);
         const overview = page.locator('.night-matchup-overview');
         await expect(overview.locator('article')).toHaveCount(8);
-        await expect(overview.getByRole('heading',{name:/^Gold/})).not.toHaveCount(0);
-        await expect(overview.getByRole('heading',{name:/^Silver/})).not.toHaveCount(0);
+        await expect(overview.locator('.night-matchup-division > h3')).toHaveText(['Gold', 'Silver']);
+        for (const [division, numbers] of [['Gold', [1, 2, 3, 8]], ['Silver', [4, 5, 6, 7]]]) {
+            const group = overview.locator('.night-matchup-division').filter({has: page.getByRole('heading', {name: division, exact: true})});
+            await expect(group.locator('article h4')).toHaveText(numbers.map(number => division + ' · Matchup ' + number));
+        }
+        const eighthMatchup = overview.locator('article').filter({has: page.getByRole('heading', {name: 'Gold · Matchup 8', exact: true})});
+        await expect(eighthMatchup.locator('.night-matchup-pair strong')).toHaveText(['Home 7', 'Away 7']);
         await expect(overview.locator('.night-matchup-status').filter({hasText:'Awaiting Scores'})).toHaveCount(8);
         for (const width of widths) await capture('team-eight-matchups',width);
+        for (const [width, columns] of [[390, 1], [1440, 2]]) {
+            await page.setViewportSize({width, height: 900});
+            await expect.poll(() => overview.locator('.night-matchup-grid').first().evaluate(
+                grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(columns);
+        }
         await page.setViewportSize({width:1440,height:900});
         await continueWizard(3);
         await expect(button('Save All Matchups')).toBeDisabled();
+        const scoreGroups = page.locator('.night-score-entry .night-matchup-division');
+        await expect(scoreGroups.locator('h3').filter({hasText: /^(Gold|Silver)$/})).toHaveText(['Gold', 'Silver']);
+        for (const [index, expected] of [[0, ['0', '1', '2', '7']], [1, ['3', '4', '5', '6']]]) {
+            await expect.poll(() => scoreGroups.nth(index).locator('.matchup-card').evaluateAll(cards =>
+                cards.map(card => card.getAttribute('data-matchup-index')))).toEqual(expected);
+        }
+        await expect(scoreGroups.nth(0).locator('[data-matchup-index="7"] .team-names strong')).toHaveText(['Home 7', 'Away 7']);
+        const scoreCard = index => page.locator('.night-score-entry [data-matchup-index="' + index + '"]');
         const enterScores = async (start,end) => {
             for (let card=start;card<end;card++) {
-                const inputs = page.locator('.matchup-card').nth(card).locator('input[type=number]');
+                const inputs = scoreCard(card).locator('input[type=number]');
                 for (let index=0;index<6;index++) await inputs.nth(index).fill(index%2?'11':'15');
             }
         };
@@ -817,19 +835,21 @@ withPickupTestHost(async origin => {
         await step(3);
         const cards = page.locator('.night-score-entry .matchup-card');
         const firstSave = cards.nth(0).getByRole('button',{name:'Save Matchup',exact:true});
-        const secondDraft = cards.nth(1).locator('input[type=number]');
+        const secondDraft = scoreCard(7).locator('input[type=number]');
         await firstSave.click();
         await expect(cards.nth(0).getByRole('alert')).toContainText('Enter valid scores');
-        await enterScores(0,3);
+        await enterScores(0,1);
+        await enterScores(2,3);
+        await enterScores(7,8);
         await secondDraft.first().fill('27');
         await button('Reload Scores').click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
         await expect(secondDraft.first()).toHaveValue('27');
         const defaultGames = page.getByRole('combobox',{name:'Default games per matchup'});
-        await cards.nth(1).getByRole('combobox',{name:'Number of games'}).click();
+        await scoreCard(7).getByRole('combobox',{name:'Number of games'}).click();
         await page.getByRole('option',{name:'4',exact:true}).click();
         await expect(page.getByRole('option',{name:'4',exact:true})).toBeHidden();
-        await cards.nth(1).getByRole('combobox',{name:'Number of games'}).click();
+        await scoreCard(7).getByRole('combobox',{name:'Number of games'}).click();
         await page.getByRole('option',{name:'3',exact:true}).click();
         await defaultGames.click();
         await page.getByRole('option',{name:'2',exact:true}).click();
@@ -846,7 +866,7 @@ withPickupTestHost(async origin => {
         await page.getByRole('option',{name:'2',exact:true}).click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Change game count'}).click();
         await expect(secondDraft).toHaveCount(6);
-        await expect(cards.nth(2).locator('input[type=number]')).toHaveCount(4);
+        await expect(scoreCard(2).locator('input[type=number]')).toHaveCount(4);
         await expect(cards.nth(0).getByRole('region',{name:'Saved Matchup Results'})).toBeVisible();
         await defaultGames.click();
         await page.getByRole('option',{name:'3',exact:true}).click();
@@ -875,8 +895,11 @@ withPickupTestHost(async origin => {
         await page.setViewportSize({width:1440,height:900});
         await page.locator('app-wizard-steps').getByRole('button',{name:/Review Matchups/}).click();
         await expect(overview.locator('.night-matchup-status').filter({hasText:'Completed'})).toHaveCount(3);
+        await expect(eighthMatchup.locator('.night-matchup-status')).toHaveText('Completed');
+        await expect(eighthMatchup.locator('.night-matchup-scores').first()).toContainText('27');
         await continueWizard(3);
-        await enterScores(3,8);
+        await enterScores(1,2);
+        await enterScores(3,7);
         await continueWizard(4);
         await expect(page.locator('.saved-results')).toHaveCount(8);
 
@@ -909,7 +932,7 @@ withPickupTestHost(async origin => {
         await continueWizard(2);
         await expect(overview.locator('.night-matchup-status')).toHaveText('Partially Scored');
         await expect(overview.locator('.night-matchup-scores')).toHaveText('15');
-        await expect(overview.locator('.night-matchup-division > h3')).toHaveCount(0);
+        await expect(overview.locator('.night-matchup-division > h3')).toHaveText('Gold');
         const concurrent = todayMatches[1];
         sql("INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
             teamOnly.id+",0,'"+historicalDate+"',"+concurrent.team1Id+","+concurrent.team2Id+",'Court 2');");

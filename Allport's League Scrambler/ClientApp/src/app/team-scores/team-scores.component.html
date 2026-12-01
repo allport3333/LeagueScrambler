@@ -95,9 +95,9 @@
               <span>Completed <strong>{{ completedMatchups }}</strong></span>
               <span>Awaiting scores <strong>{{ scheduledCount - completedMatchups }}</strong></span>
             </div>
-            @for (group of matchupGroups; track $index) {
+            @for (group of matchupGroups; track group.division) {
               <section class="night-matchup-division">
-                @if (group.division) { <h3>{{ group.division }}</h3> }
+                <h3>{{ group.division || 'Unassigned Division' }}</h3>
                 <div class="night-matchup-grid">
                   @for (entry of group.entries; track entry.matchup.scheduleId) {
                     <article class="matchup-card night-matchup-card">
@@ -131,8 +131,25 @@
         @if (scheduledCount && !scheduledNight) {
           <p class="scheduled-count">{{ scheduledCount }} scheduled {{ scheduledCount === 1 ? 'matchup' : 'matchups' }}</p>
         }
-        <div class="scorecard-collection">
-        @for (matchup of matchups; track matchup; let index = $index) {
+        @if (scheduledNight && !reviewOnly) {
+          @for (group of matchupGroups; track group.division) {
+            <section class="night-matchup-division">
+              <h3>{{ group.division || 'Unassigned Division' }}</h3>
+              <div class="scorecard-collection">
+                @for (entry of group.entries; track entry.matchup.scheduleId) {
+                  <ng-container *ngTemplateOutlet="scorecard; context: {$implicit: entry.matchup, index: entry.number - 1}"></ng-container>
+                }
+              </div>
+            </section>
+          }
+        } @else {
+          <div class="scorecard-collection">
+            @for (matchup of matchups; track matchup; let index = $index) {
+              <ng-container *ngTemplateOutlet="scorecard; context: {$implicit: matchup, index: index}"></ng-container>
+            }
+          </div>
+        }
+        <ng-template #scorecard let-matchup let-index="index">
           <mat-card appearance="outlined" class="matchup-card" [attr.data-matchup-index]="index">
             <header class="scorecard-header">
               @if (scheduledNight && !reviewOnly) {
@@ -244,8 +261,7 @@
               </div>
             }
           </mat-card>
-        }
-        </div>
+        </ng-template>
       @if (!scheduledNight) {
         <button class="add-manual-matchup" mat-stroked-button color="primary" type="button" (click)="addManualMatchup()">Add Manual Matchup</button>
         <p class="matchup-help">One score series per team pair per date. All game scores are required. To enter the same teams again, use a different date; this data model cannot distinguish multiple series on one day.</p>

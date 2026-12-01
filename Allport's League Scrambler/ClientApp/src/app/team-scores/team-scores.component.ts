@@ -126,14 +126,17 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     get matchupGroups() {
-        const showDivisions = new Set(this.matchups.map(matchup => matchup.division?.trim()).filter(Boolean)).size > 1;
-        const groups: {division: string; entries: {matchup: MatchupEditor; number: number}[]}[] = [];
+        const groups = new Map<string, {division: string; entries: {matchup: MatchupEditor; number: number}[]}>();
         for (const [index, matchup] of this.matchups.entries()) {
-            const division = showDivisions ? matchup.division?.trim() || '' : '';
-            if (!groups.length || groups.at(-1).division !== division) groups.push({division, entries: []});
-            groups.at(-1).entries.push({matchup, number: index + 1});
+            const division = matchup.division?.trim() || '';
+            let group = groups.get(division);
+            if (!group) {
+                group = {division, entries: []};
+                groups.set(division, group);
+            }
+            group.entries.push({matchup, number: index + 1});
         }
-        return groups;
+        return Array.from(groups.values());
     }
 
     scoreStatus(matchup: MatchupEditor): string {

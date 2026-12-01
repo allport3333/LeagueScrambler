@@ -78,6 +78,11 @@ summary { cursor: pointer; padding: 8px 0; }
 .night-score-toolbar .score-toolbar-field { width: min(100%, 12rem); }
 .night-score-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .45rem; }
 .night-score-entry .scorecard-collection { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: stretch; }
+.night-score-entry .night-matchup-division .matchup-card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    width: calc((100% - 10px) / 2);
+    justify-self: center;
+}
 .night-score-entry .matchup-card { max-width: none; padding: .8rem; gap: .45rem; }
 .night-score-entry .scorecard-header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem; border-bottom: 0; }
 .night-score-entry .score-columns { grid-template-columns: minmax(0,1fr) 3rem minmax(0,1fr); width: min(100%, 26rem); margin-inline: auto; text-align: center; }
@@ -93,4 +98,5 @@ summary { cursor: pointer; padding: 8px 0; }
 .night-score-entry .matchup-card > p { margin: 0; text-align: center; }
 @container (max-width: 40rem) {
     .night-score-entry .scorecard-collection { grid-template-columns: minmax(0,1fr); }
+    .night-score-entry .night-matchup-division .matchup-card:last-child:nth-child(odd) { width: 100%; }
 }
