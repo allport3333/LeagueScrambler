@@ -8,6 +8,12 @@ Use `master` in `C:\Users\Allport\source\repos\Allport's League Scrambler`. All 
 2. Trust the localhost certificate if prompted. The application uses Windows integrated authentication to connect to the existing local `LeagueScramblerDev` database. Development mail goes to `%LOCALAPPDATA%\LeagueHub\PickupSharedDev\mail`.
 3. Run `node tools/pickup/test-development.cjs` from the repository root to check Home and public Pickup discovery. See the [Pickup development notes](tools/pickup/README.md#shared-development) for the terminal launch command and Google configuration. The automated Pickup browser scripts start and stop an isolated test host.
 
+## Database changes
+
+Follow the mandatory Development database synchronization rules in [AGENTS.md](AGENTS.md#mandatory-development-database-synchronization). Use a request from the Debug launch profile to open its database connection, then match the listening process ID to its SQL session and catalog. Check live schema objects as well as `__EFMigrationsHistory`. Standalone scripts under `tools` are tracked by their schema effects.
+
+For audited League Play scores, `tools/schedule-management/002-team-score-corrections.sql` requires the existing `dbo.LeagueTeamScore` table and follows the schedule schema in `001-schedule-events.sql`. It adds the nullable `GameNumber` and `CorrectionVersion` columns and the indexed `dbo.LeagueTeamScoreCorrection` audit table. Verify the backup, apply the script to the verified Development catalog if needed, and confirm the score reads and correction flow before completing the task.
+
 ## Existing administration flows
 
 * Regular Admin and Manager logins still grant management access.

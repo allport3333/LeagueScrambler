@@ -213,6 +213,26 @@ These are standing project rules drawn from the owner's requirements. Apply them
 11. For IIS deployment, verify site, app pool, environment, release package, production configuration, database target, backups, migrations, live smoke tests, and deployed commit. Explicit owner authorization is required before push or deployment.
 12. Never overwrite unrelated GitHub remote changes or force push as a normal release shortcut.
 
+### Mandatory Development Database Synchronization
+
+Whenever a task introduces or modifies database schema, SQL migrations, Entity Framework mappings, or database dependencies:
+
+1. Identify the actual database used by the Visual Studio Debug application.
+2. Verify the running application's effective database connection before selecting a migration target.
+3. Create and verify a database backup before modifying existing data or schema.
+4. Apply all required migrations to the actual Development database during the same implementation task.
+5. Apply migrations in dependency order.
+6. Verify the expected tables, columns, indexes, and constraints.
+7. Confirm existing records and scores remain intact.
+8. Run the affected application functionality against the actual Development database.
+9. Treat disposable database tests as supplementary coverage.
+10. Complete the task only after the required Development migrations have been applied and verified.
+11. Make migrations safe to rerun wherever practical.
+12. Keep Development migration runs scoped to Development.
+13. Obtain explicit deployment authorization for production database changes.
+
+These rules are mandatory for all future Codex tasks involving database changes.
+
 ## 16. Testing and Delivery Expectations
 
 1. Build the actual Angular production configuration and applicable .NET Release configuration after code changes.
