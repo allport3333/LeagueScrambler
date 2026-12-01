@@ -157,7 +157,6 @@ export function careerMetrics(seasons: {
             {label: 'Average round wins per night', value: ratio(sum(totals, row => row.totals.datedWins), nights)},
             {label: 'Career round win percentage', value: ratio(wins * 100, sum(kq, row => row.data.kingQueen.completedRounds)), suffix: '%'},
             {label: 'Verified round wins', value: wins}, {label: 'Scored matchups', value: matchups},
-            {label: 'Scored league nights', value: nights},
             {label: 'Best final K/Q rank', value: bestFinish ?? null}
         ] : []) as PerformanceMetric[],
         regular: (regular.length ? [

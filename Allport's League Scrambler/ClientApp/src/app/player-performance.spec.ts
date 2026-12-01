@@ -63,7 +63,7 @@ describe('Player performance', () => {
         const metrics = careerMetrics(seasons);
         expect(metrics.kingQueen[0].value).toBe(35);
         expect(metrics.kingQueen.find(metric => metric.label === 'Scored matchups').value).toBe(80);
-        expect(metrics.kingQueen.find(metric => metric.label === 'Scored league nights').value).toBe(40);
+        expect(metrics.kingQueen.find(metric => metric.label === 'Average round wins per night').value).toBe(2);
         expect(metrics.regular).toEqual([]);
     });
 });

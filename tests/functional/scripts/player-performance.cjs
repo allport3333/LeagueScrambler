@@ -86,7 +86,7 @@ const metric = (page, name) => page.locator('app-performance-metrics dt').filter
         await expect(metric(page, 'Career average matchup points')).toHaveText(originalCareer);
         await career.getByText('King/Queen career totals', {exact: true}).click();
         await expect(career.locator('details').first().locator('dt')).toHaveText([
-            'Verified round wins', 'Scored matchups', 'Scored league nights', 'Best final K/Q rank'
+            'Verified round wins', 'Scored matchups', 'Best final K/Q rank'
         ]);
         await career.getByText('Performance by season', {exact: true}).click();
         await career.getByText('Career trends', {exact: true}).click();
