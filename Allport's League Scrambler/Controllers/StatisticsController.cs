@@ -565,15 +565,18 @@ namespace Allport_s_League_Scrambler.Controllers
         [HttpGet("GetPlayerLeagues")]
         public async Task<IActionResult> GetPlayerLeagues(int playerId)
         {
-            var _context = new DataContext();
+            using var _context = new DataContext();
             var leagues = await (from pl in _context.PlayersLeagues
                                  join l in _context.Leagues on pl.LeagueID equals l.ID
-                                 where pl.PlayerID == playerId
+                                 where pl.PlayerID == playerId && l.EventTypeId == 1
                                  select new
                                  {
+                                     Id = l.ID,
                                      l.LeagueName,
+                                     l.IsActive,
+                                     l.Format,
                                      pl.IsSub
-                                 }).ToListAsync();
+                                 }).Distinct().OrderByDescending(l => l.IsActive).ThenBy(l => l.LeagueName).ToListAsync();
 
             return Ok(leagues);
         }

@@ -227,6 +227,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'sign-in/player', component: SignInComponent, data: { playerMode: true } },
             { path: 'historical-seasons/:slug', component: HistoricalSeasonsComponent },
             { path: 'historical-seasons', component: HistoricalSeasonsComponent },
+            { path: 'profile/:playerId', loadComponent: () => import('./overall-player-profile.component').then(m => m.OverallPlayerProfileComponent) },
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },
             { path: 'past-leagues/player/:playerId', loadComponent: () => import('./historical-player.component').then(m => m.HistoricalPlayerComponent) },
             { path: 'past-leagues', loadComponent: () => import('./event-history.component').then(m => m.EventHistoryComponent) },

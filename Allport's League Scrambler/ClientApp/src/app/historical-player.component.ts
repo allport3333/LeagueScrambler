@@ -3,7 +3,7 @@ import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { catchError, of, switchMap } from 'rxjs';
+import { catchError, combineLatest, of, switchMap } from 'rxjs';
 
 interface HistoricalPlayerSeason {
     slug: string;
@@ -19,9 +19,9 @@ interface HistoricalPlayerSeason {
           <header>
             <a mat-button routerLink="/past-leagues">Back to Past Leagues</a>
             <h1>{{ results()?.[0]?.result?.name || 'Historical Player' }}</h1>
-            <p>Historical Player Results</p>
+            <p>Season Stats</p>
             @if (results()?.length) {
-              <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId]">View Player Profile</a>
+              <a mat-stroked-button [routerLink]="['/profile', playerId]">View Player Profile</a>
             }
           </header>
           @if (error()) {
@@ -57,7 +57,7 @@ export class HistoricalPlayerComponent {
     constructor() {
         const route = inject(ActivatedRoute);
         const http = inject(HttpClient);
-        route.paramMap.pipe(switchMap(params => {
+        combineLatest([route.paramMap, route.queryParamMap]).pipe(switchMap(([params]) => {
             this.playerId = Number(params.get('playerId'));
             this.error.set(false);
             this.results.set(null);
@@ -67,7 +67,7 @@ export class HistoricalPlayerComponent {
                 : of([]);
         }), takeUntilDestroyed()).subscribe(results => {
             const requested = route.snapshot.queryParamMap.get('season');
-            this.results.set([...results].sort((a, b) => Number(b.slug === requested) - Number(a.slug === requested)));
+            this.results.set(requested ? results.filter(entry => entry.slug === requested) : results);
         });
     }
 }

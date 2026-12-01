@@ -598,7 +598,7 @@
                       }
                     </dl>
                     <p>@if (row.deduction) { <span>Deduction {{ row.deduction }} · </span> }Sub % {{ (subPercentAt(row.playerId) | number:'1.0-1') ?? '—' }}</p>
-                    <a [routerLink]="['/player-stats-tabs',row.playerId]" [queryParams]="{leagueId}">Player profile</a>
+                    <a [routerLink]="['/player-stats-tabs',row.playerId]" [queryParams]="{leagueId}">League Stats</a>
                   </div>
                 </details>
               }

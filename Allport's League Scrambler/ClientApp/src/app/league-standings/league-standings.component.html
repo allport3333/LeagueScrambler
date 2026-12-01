@@ -461,7 +461,7 @@
                         <td colspan="5">
                             <div class="mobile-player-summary mobile-player-context">
                                 <span *ngIf="player.leagueDivisionId > 0 && player.leagueDivisionCode && player.leagueDivisionCode.trim() && player.leagueDivisionCode !== 'Unassigned'"><strong>Division:</strong> {{ player.leagueDivisionCode }}</span>
-                                <a class="mobile-view-profile" [routerLink]="['/player-stats-tabs',player.playerId]" [queryParams]="profileQuery(player)" (click)="$event.stopPropagation()"><mat-icon aria-hidden="true">person</mat-icon><span>View Profile</span></a>
+                                <a class="mobile-view-profile" [routerLink]="['/player-stats-tabs',player.playerId]" [queryParams]="profileQuery(player)" (click)="$event.stopPropagation()"><mat-icon aria-hidden="true">person</mat-icon><span>League Stats</span></a>
                             </div>
                             <ul class="mobile-round-scores" aria-label="Individual scores">
                                 <li *ngFor="let score of player.scores; let scoreIndex = index"

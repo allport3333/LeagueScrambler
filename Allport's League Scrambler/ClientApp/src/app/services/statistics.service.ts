@@ -15,6 +15,14 @@ import { LeagueTeamScoreDto } from '../data-models/leagueTeamScore.model';
 import { Observable } from 'rxjs';
 import { TeamWithPlayersDto, WeekSchedule } from '../data-models/DTOs';
 
+export interface PlayerLeague {
+    id: number;
+    leagueName: string;
+    isActive: boolean;
+    format: number;
+    isSub: boolean | null;
+}
+
 @Injectable({
     providedIn: 'root'
 })
@@ -49,7 +57,7 @@ export class StatisticsService {
     }
 
     getPlayerLeagues(playerId: number) {
-        return this.httpClient.get<any[]>(`${this.baseUrl}api/Statistics/GetPlayerLeagues?playerId=${playerId}`);
+        return this.httpClient.get<PlayerLeague[]>(`${this.baseUrl}api/Statistics/GetPlayerLeagues?playerId=${playerId}`);
     }
 
     getLeaguesForPlayer(playerId: number) {

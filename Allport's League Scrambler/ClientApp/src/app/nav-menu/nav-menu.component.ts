@@ -147,11 +147,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         if (!this.authenticationChecked) return null;
         const children: NavLink[] = [];
         if (this.loggedIn && this.playerId) {
-            children.push(this.selectedEvent?.format === LeagueFormat.IndividualLadder ?
-                { label: 'Profile', icon: 'person', route: ['/ladder', this.selectedLeagueId, 'play', 'history'],
-                    queryParams: {playerId:this.playerId} } :
-                { label: 'Profile', icon: 'person', route: ['/player-stats-tabs', this.playerId],
-                    queryParams: { leagueId: this.selectedLeagueId, tab: this.selectedEvent?.format === LeagueFormat.TeamPlayOnly ? 'team' : 'kq' } });
+            children.push({ label: 'Profile', icon: 'person', route: ['/profile', this.playerId] });
         }
         children.push(
             { label: 'Appearance', icon: 'palette', action: 'appearance' },

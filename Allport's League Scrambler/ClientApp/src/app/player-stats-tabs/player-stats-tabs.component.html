@@ -1,4 +1,4 @@
-<section class="player-profile"><div class="profile-return"><a mat-button color="primary" routerLink="/">Home</a><a mat-button routerLink="/past-leagues">Past Leagues</a></div>
+<section class="player-profile"><div class="profile-return"><a mat-button color="primary" routerLink="/">Home</a><a mat-button [routerLink]="['/profile', playerId]">Profile</a><a mat-button routerLink="/past-leagues">Past Leagues</a></div>
 @if (fromStandings) {
   <div class="profile-return"><button mat-stroked-button color="primary" type="button" (click)="backToStandings()">Back to Standings</button></div>
 }
@@ -11,7 +11,7 @@
 @if (player && !loading && !selectingLeague) {
   <header class="profile-header">
     <h1>{{ player.firstName }} {{ player.lastName }}</h1>
-    <p>{{ selectedLeagueName || 'Select a league to explore statistics.' }}</p>
+    <p>League Stats @if (selectedLeagueName) { &middot; {{ selectedLeagueName }} }</p>
     <p class="profile-context">@if (player.gender || player.isMale !== undefined) {
       <span>{{ player.gender || (player.isMale ? 'Male' : 'Female') }}</span>
       }@if (player.divisionName) {
