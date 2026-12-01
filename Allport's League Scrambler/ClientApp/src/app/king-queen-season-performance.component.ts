@@ -84,7 +84,6 @@ export class KingQueenSeasonPerformanceComponent {
                 value: finish ? finish.rank + ' of ' + finish.fieldSize : null, detail: finish?.division},
             {label: 'Official K/Q score', value: finish?.score ?? null},
             {label: 'Average matchup points', value: totals.averageScore},
-            {label: 'Average round wins per matchup', value: totals.averageWins},
             {label: 'Average round wins per night', value: ratio(totals.datedWins, data.nights)},
             {label: 'Round win percentage', value: totals.winPercentage, suffix: '%'}
         ];

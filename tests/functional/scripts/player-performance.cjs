@@ -50,7 +50,7 @@ const metric = (page, name) => page.locator('app-performance-metrics dt').filter
         assert.deepEqual([raw.points, raw.wins, raw.matchups.length, raw.completedRounds, raw.nights], [876, 30, 10, 50, 10]);
         await page.goto(origin + seasonRoute);
         await expect(metric(page, 'Average matchup points')).toHaveText('87.6');
-        await expect(metric(page, 'Average round wins per matchup')).toHaveText('3');
+        await expect(metric(page, 'Average round wins per matchup')).toHaveCount(0);
         await expect(metric(page, 'Average round wins per night')).toHaveText('3');
         await expect(metric(page, 'Round win percentage')).toHaveText('60%');
         await expect(metric(page, 'Official K/Q score')).toHaveText('759');
