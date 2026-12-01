@@ -38,6 +38,17 @@ Build Angular in production mode and run the Angular unit tests. From the reposi
 
 For fixture-based visual verification, copy the Angular production browser bundle under this worktree's ignored `tests/functional/artifacts` directory. Set `LEAGUE_TEST_DIST` to the copied browser directory and `LEAGUE_TEST_OUT` to the screenshot destination. Run `node tests/functional/scripts/tournament-center.cjs` to check the three themes, modal print preview, and responsive organizer and participant pages without a database mutation.
 
+For the Profile Tournament Results route, run the read-only Development check and the scoped fixture check. Both can export API responses for the Chrome check. The Chrome check opens Advanced 3s through the real Profile route and uses the exported responses for protected historical and synthetic fixtures.
+
+```powershell
+$env:LEAGUE_TOURNAMENT_RESULTS_FIXTURES = Join-Path $env:TEMP 'league-tournament-results'
+dotnet run --project tools/tournament-center/EventTypeCheck -c Release -- --historical-results
+dotnet run --project tools/tournament-center/EventTypeCheck -c Release -- --results-fixtures
+node tests/functional/scripts/tournament-results.cjs
+```
+
+Start the app with the production browser bundle serving on `https://localhost:5001` before the Chrome check. The fixture check removes its synthetic players, events, teams and scores after it runs.
+
 The search compares complete schedules within a budget and can report inconclusive results. It makes no guarantee of a globally minimum repeat count.
 
 New tournaments record the creating user as owner. Administrators can manage any tournament. Owners with the Manager role can manage their own tournaments. The migration leaves legacy ownership unset for administrator review. Ordinary league management continues to use UserLeague assignments.

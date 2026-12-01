@@ -1687,7 +1687,7 @@ namespace Allport_s_League_Scrambler.Controllers
         [HttpGet("GetByLeague/{leagueName}")]
         public async Task<IActionResult> GetStandingsByLeague(string leagueName, bool summary = false)
         {
-            var context = new DataContext();
+            await using var context = new DataContext();
 
             var leagueId = await context.Leagues
                 .Where(league => league.LeagueName == leagueName)
@@ -1699,6 +1699,11 @@ namespace Allport_s_League_Scrambler.Controllers
                 return BadRequest(new { message = "League not found." });
             }
 
+            return Ok(await ReadStandings(context, leagueId, summary));
+        }
+
+        internal static async Task<object> ReadStandings(DataContext context, int leagueId, bool summary)
+        {
             var isTournament = await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId == 2);
             var kingQueenTeams = await context.KingQueenTeam
                 .Where(team => team.LeagueID == leagueId && team.ScrambleWithScoresToBeSaved == true)
@@ -1721,8 +1726,8 @@ namespace Allport_s_League_Scrambler.Controllers
             if (isTournament) kingQueenTeams = kingQueenTeams.Where(team => team.KingQueenRoundScores.Count != 0).ToList();
             if (!kingQueenTeams.Any())
             {
-                if (isTournament) return Ok(new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress });
-                return Ok(new { message = "No teams found in the league." });
+                if (isTournament) return new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress };
+                return new { message = "No teams found in the league." };
             }
 
             var validRounds = kingQueenTeams
@@ -1738,8 +1743,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (!validRounds.Any())
             {
-                if (isTournament) return Ok(new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress });
-                return Ok(new { message = "No valid rounds found in the league." });
+                if (isTournament) return new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress };
+                return new { message = "No valid rounds found in the league." };
             }
 
             var leagueDivisionLookupRows = await (
@@ -1799,7 +1804,7 @@ namespace Allport_s_League_Scrambler.Controllers
                         RoundId = score.RoundId,
                         Score = score.RoundScore,
                         ScrambleNumber = team.ScrambleNumber,
-                        RoundWon = (bool)score.RoundWon ? 1 : 0,
+                        RoundWon = score.RoundWon == true ? 1 : 0,
                         IsSubScore = player.isSubScore
                     }).ToList()
                 })
@@ -1849,15 +1854,15 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (summary)
             {
-                return Ok(new {
+                return new {
                     playerScores = playerScores.Select(player => new {
-                        player.PlayerId, player.IsMale,
+                        player.PlayerId, player.PlayerName, player.IsMale,
                         Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
                     }),
                     maxRounds, matchupWins = wins, tournamentProgress
-                });
+                };
             }
-            return Ok(new { playerScores, maxRounds, matchupWins = wins, tournamentProgress });
+            return new { playerScores, maxRounds, matchupWins = wins, tournamentProgress };
         }
 
 
@@ -1865,7 +1870,7 @@ namespace Allport_s_League_Scrambler.Controllers
         [HttpGet("GetByLeagueMatchup/{leagueName}")]
         public async Task<IActionResult> GetStandingsByLeagueMatchup(string leagueName, bool summary = false)
         {
-            var context = new DataContext();
+            await using var context = new DataContext();
 
             var leagueId = await context.Leagues
                 .Where(league => league.LeagueName == leagueName)
@@ -1877,6 +1882,11 @@ namespace Allport_s_League_Scrambler.Controllers
                 return BadRequest(new { message = "League not found." });
             }
 
+            return Ok(await ReadStandingsMatchup(context, leagueId, summary));
+        }
+
+        internal static async Task<object> ReadStandingsMatchup(DataContext context, int leagueId, bool summary)
+        {
             var isTournament = await context.Leagues.AnyAsync(league => league.ID == leagueId && league.EventTypeId == 2);
             var kingQueenTeams = await context.KingQueenTeam
                 .Where(team => team.LeagueID == leagueId && team.ScrambleWithScoresToBeSaved == true)
@@ -1899,8 +1909,8 @@ namespace Allport_s_League_Scrambler.Controllers
             if (isTournament) kingQueenTeams = kingQueenTeams.Where(team => team.KingQueenRoundScores.Count != 0).ToList();
             if (!kingQueenTeams.Any())
             {
-                if (isTournament) return Ok(new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress });
-                return Ok(new { message = "No teams found in the league." });
+                if (isTournament) return new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress };
+                return new { message = "No teams found in the league." };
             }
 
             var validRounds = kingQueenTeams
@@ -1916,8 +1926,8 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (!validRounds.Any())
             {
-                if (isTournament) return Ok(new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress });
-                return Ok(new { message = "No valid rounds found in the league." });
+                if (isTournament) return new { playerScores = Array.Empty<object>(), maxRounds = 0, tournamentProgress };
+                return new { message = "No valid rounds found in the league." };
             }
 
             var leagueDivisionLookupRows = await (
@@ -2006,7 +2016,7 @@ namespace Allport_s_League_Scrambler.Controllers
                             KingQueenTeamId = team.Id,
                             ScrambleNumber = scrambleGroup.Key,
                             Score = scrambleGroup.Sum(roundScore => roundScore.RoundScore),
-                            RoundWon = scrambleGroup.Count(roundScore => (bool)roundScore.RoundWon),
+                            RoundWon = scrambleGroup.Count(roundScore => roundScore.RoundWon == true),
                             IsSubScore = player.isSubScore
                         })
                         .OrderBy(scramble => scramble.ScrambleNumber)
@@ -2098,15 +2108,15 @@ namespace Allport_s_League_Scrambler.Controllers
 
             if (summary)
             {
-                return Ok(new {
+                return new {
                     playerScores = playerScores.Select(player => new {
-                        player.PlayerId, player.IsMale,
+                        player.PlayerId, player.PlayerName, player.IsMale,
                         Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
                     }),
                     maxRounds, matchupWins = wins, tournamentProgress
-                });
+                };
             }
-            return Ok(new { playerScores, maxRounds, matchupWins = wins, tournamentProgress });
+            return new { playerScores, maxRounds, matchupWins = wins, tournamentProgress };
         }
 
 

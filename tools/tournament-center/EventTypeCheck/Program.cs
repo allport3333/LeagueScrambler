@@ -27,6 +27,47 @@ if (args.SequenceEqual(new[] { "--round-operations" }))
 }
 await using var db = new DataContext();
 Assert(await db.Database.SqlQueryRaw<string>("SELECT DB_NAME() AS [Value]").SingleAsync() == "LeagueScramblerDev", "Development database");
+if (args.SequenceEqual(new[] { "--historical-results" }))
+{
+    var publicResults = new PlayerActivityController { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+    var adminResults = new PlayerActivityController { ControllerContext = Identity(int.MaxValue, "Admin") };
+    var ids = new[] { 30, 31, 32, 240, 399 };
+    var beforeScores = await SavedScores(db, ids);
+    foreach (var id in ids)
+    {
+        var entrant = await db.KingQueenPlayer.Where(player =>
+                db.KingQueenTeam.Any(team => team.LeagueID == id && team.Id == player.KingQueenTeamId))
+            .Select(player => player.PlayerId).FirstAsync();
+        if (id != 30) Assert(await publicResults.Results(entrant, id) is NotFoundResult, "Native results require event access");
+        var result = await ReadResults(id == 30 ? publicResults : adminResults, id == 30 ? 1 : entrant, id);
+        var savedDraws = result.GetProperty("drawHistory");
+        var matchups = result.GetProperty("matchups");
+        if (id <= 32)
+        {
+            Assert(savedDraws.GetArrayLength() > 0 && matchups.GetArrayLength() == 0, "Historical tournaments have draw history only");
+            Assert(savedDraws.GetArrayLength() == await db.KingQueenTeam.CountAsync(team =>
+                team.LeagueID == id && team.ScrambleWithScoresToBeSaved), "Every saved historical team is displayed");
+            Assert(savedDraws.EnumerateArray().Sum(draw => draw.GetProperty("team").GetProperty("scores").GetArrayLength()) ==
+                await db.KingQueenRoundScores.CountAsync(score => db.KingQueenTeam.Any(team =>
+                    team.LeagueID == id && team.Id == score.KingQueenTeamId && team.ScrambleWithScoresToBeSaved)),
+                "Every saved historical team score is displayed");
+        }
+        else
+        {
+            Assert(matchups.GetArrayLength() > 0 && savedDraws.GetArrayLength() == 0, "Guided assignments have saved opponent relationships");
+        }
+        Console.WriteLine($"Tournament {id}: {result.GetProperty("status").GetString()}, {savedDraws.GetArrayLength()} historical teams, {matchups.GetArrayLength()} matchups.");
+        WriteResultsFixture("tournament-" + id, result);
+    }
+    var afterScores = await SavedScores(db, ids);
+    Assert(beforeScores.SequenceEqual(afterScores), "Read-only requests preserve score rows and values");
+    return;
+}
+if (args.SequenceEqual(new[] { "--results-fixtures" }))
+{
+    await CheckResultsFixtures(db);
+    return;
+}
 var ownerId = await db.Users.Where(user => user.UserRoleId == 1).Select(user => user.UserId).FirstAsync();
 var prefix = "EventCheck-" + Guid.NewGuid().ToString("N");
 var date = new DateOnly(2026, 12, 12);
@@ -185,7 +226,6 @@ try
         "All five rounds scored exactly once");
     Assert(await creation.GetStandingsByLeague(prefix + "-T2") is OkObjectResult final &&
         JsonSerializer.SerializeToElement(final.Value).GetProperty("playerScores").GetArrayLength() == 20, "Final rankings for 20 participants");
-
     var randomSettings = settings with
     {
         BalanceGenders = false, ActiveTeamLimit = 4, AutomaticByes = true,
@@ -316,6 +356,138 @@ finally
     await db.Players.Where(row => row.LastName == prefix && (row.FirstName == "WizardOne" || row.FirstName == "WizardTwo" || row.FirstName == "WizardRace")).ExecuteDeleteAsync();
     await db.Leagues.Where(row => fixtureIds.Contains(row.ID) && row.LeagueName.StartsWith(prefix)).ExecuteDeleteAsync();
     await transaction.CommitAsync();
+}
+
+static async Task CheckResultsFixtures(DataContext db)
+{
+    var prefix = "ResultsCheck-" + Guid.NewGuid().ToString("N");
+    var complete = new LeagueType { LeagueName = prefix + "-C", EventTypeId = 2 };
+    var partial = new LeagueType { LeagueName = prefix + "-P", EventTypeId = 2 };
+    var fixedEvent = new LeagueType { LeagueName = prefix + "-F", EventTypeId = 2, IsActive = false };
+    var players = new[]
+    {
+        new Player { FirstName = "James", LastName = prefix, Gender = "Male", IsMale = true },
+        new Player { FirstName = "Emily", LastName = prefix, Gender = "Female" },
+        new Player { FirstName = "Richard", LastName = prefix, Gender = "Male", IsMale = true },
+        new Player { FirstName = "Alison", LastName = prefix, Gender = "Female" }
+    };
+    var day = new DateTime(2026, 12, 12);
+    try
+    {
+        db.Leagues.AddRange(complete, partial, fixedEvent);
+        db.Players.AddRange(players);
+        await db.SaveChangesAsync();
+
+        foreach (var entry in new[] { complete, partial })
+        {
+            var settings = new TournamentRoundSettings { NumberOfRounds = 1, GamesPerMatchup = 1, TopPlayerIds = [players[0].Id] };
+            db.TournamentConfigurations.Add(new TournamentConfiguration
+            {
+                LeagueId = entry.ID, EventDate = DateOnly.FromDateTime(day), Version = Guid.NewGuid(),
+                RoundSettingsJson = JsonSerializer.Serialize(settings), WorkflowStep = 7
+            });
+            db.TournamentRounds.Add(new TournamentRound
+            {
+                LeagueId = entry.ID, RoundNumber = 1, ScrambleNumber = 23, GamesPerMatchup = 1,
+                GenerationJson = JsonSerializer.Serialize(new { settings })
+            });
+            var first = new KingQueenTeam
+            {
+                LeagueID = entry.ID, DateOfTeam = day, ScrambleNumber = 23, ScrambleWithScoresToBeSaved = true,
+                KingQueenPlayers = players.Take(2).Select(player => new KingQueenPlayer { PlayerId = player.Id }).ToList(),
+                KingQueenRoundScores = [new() { RoundId = 1, RoundScore = 15, RoundWon = entry == complete ? true : null }]
+            };
+            var second = new KingQueenTeam
+            {
+                LeagueID = entry.ID, DateOfTeam = day, ScrambleNumber = 23, ScrambleWithScoresToBeSaved = true,
+                KingQueenPlayers = players.Skip(2).Select(player => new KingQueenPlayer { PlayerId = player.Id }).ToList(),
+                KingQueenRoundScores = entry == complete ? [new() { RoundId = 1, RoundScore = 9, RoundWon = false }] : []
+            };
+            db.KingQueenTeam.AddRange(first, second);
+            await db.SaveChangesAsync();
+        }
+
+        var north = new LeagueTeam { LeagueID = fixedEvent.ID, TeamName = "North Court", Division = "Gold" };
+        var south = new LeagueTeam { LeagueID = fixedEvent.ID, TeamName = "South Court", Division = "Gold" };
+        db.LeagueTeam.AddRange(north, south);
+        await db.SaveChangesAsync();
+        db.LeagueTeamPlayer.AddRange(new LeagueTeamPlayer { LeagueTeamId = north.Id, PlayerId = players[0].Id },
+            new LeagueTeamPlayer { LeagueTeamId = south.Id, PlayerId = players[2].Id });
+        db.LeagueSchedule.Add(new LeagueSchedule
+        {
+            LeagueId = fixedEvent.ID, WeekNumber = 1, Date = day, Team1Id = north.Id, Team2Id = south.Id
+        });
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.LeagueTeamScore
+            (LeagueTeamId, OpponentsLeagueTeamId, Date, TeamScore, WonGame)
+            VALUES ({north.Id}, {south.Id}, {day}, 15, 1), ({south.Id}, {north.Id}, {day}, 9, 0);");
+
+        var reader = new PlayerActivityController { ControllerContext = Identity(int.MaxValue, "Admin") };
+        var completed = await ReadResults(reader, players[0].Id, complete.ID);
+        var completedMatchup = completed.GetProperty("matchups")[0];
+        Assert(completed.GetProperty("status").GetString() == "Completed" &&
+            completed.GetProperty("standings").GetProperty("playerScores").GetArrayLength() == 4 &&
+            completed.GetProperty("drawHistory").GetArrayLength() == 0 &&
+            completedMatchup.GetProperty("winnerId").GetInt32() == completedMatchup.GetProperty("first").GetProperty("id").GetInt32() &&
+            completedMatchup.GetProperty("first").GetProperty("players")[0].GetProperty("top").GetBoolean(),
+            "Completed King/Queen fixture includes the complete standings, saved matchup winner and saved Top priority");
+        WriteResultsFixture("tournament-completed", completed);
+
+        var unfinished = await ReadResults(reader, players[0].Id, partial.ID);
+        Assert(unfinished.GetProperty("status").GetString() == "In Progress" &&
+            unfinished.GetProperty("matchups")[0].GetProperty("status").GetString() == "Partially scored" &&
+            unfinished.GetProperty("matchups")[0].GetProperty("winnerId").ValueKind == JsonValueKind.Null,
+            "Partially scored fixture preserves the missing opposing score and has no winner");
+        WriteResultsFixture("tournament-partial", unfinished);
+
+        var fixedResults = await ReadResults(reader, players[0].Id, fixedEvent.ID);
+        Assert(fixedResults.GetProperty("hasFixedTeams").GetBoolean() &&
+            fixedResults.GetProperty("teamStandings").GetArrayLength() == 2 &&
+            fixedResults.GetProperty("matchups").GetArrayLength() == 1 &&
+            fixedResults.GetProperty("matchups")[0].GetProperty("second").GetProperty("name").GetString() == "South Court",
+            "Team tournament uses existing team standings and recorded opponent links");
+        WriteResultsFixture("tournament-fixed", fixedResults);
+        Console.WriteLine("Completed King/Queen, partially scored and fixed-team results passed.");
+    }
+    finally
+    {
+        var eventIds = await db.Leagues.Where(row => row.LeagueName.StartsWith(prefix)).Select(row => row.ID).ToArrayAsync();
+        var drawTeams = db.KingQueenTeam.Where(row => eventIds.Contains(row.LeagueID));
+        var leagueTeams = db.LeagueTeam.Where(row => eventIds.Contains(row.LeagueID));
+        await using var cleanup = await db.Database.BeginTransactionAsync();
+        await db.KingQueenRoundScores.Where(row => drawTeams.Any(team => team.Id == row.KingQueenTeamId)).ExecuteDeleteAsync();
+        await db.KingQueenPlayer.Where(row => drawTeams.Any(team => team.Id == row.KingQueenTeamId)).ExecuteDeleteAsync();
+        await drawTeams.ExecuteDeleteAsync();
+        await db.LeagueTeamScore.Where(row => leagueTeams.Any(team => team.Id == row.LeagueTeamId)).ExecuteDeleteAsync();
+        await db.LeagueTeamPlayer.Where(row => leagueTeams.Any(team => team.Id == row.LeagueTeamId)).ExecuteDeleteAsync();
+        await db.LeagueSchedule.Where(row => eventIds.Contains(row.LeagueId)).ExecuteDeleteAsync();
+        await leagueTeams.ExecuteDeleteAsync();
+        await db.TournamentRounds.Where(row => eventIds.Contains(row.LeagueId)).ExecuteDeleteAsync();
+        await db.TournamentConfigurations.Where(row => eventIds.Contains(row.LeagueId)).ExecuteDeleteAsync();
+        await db.Leagues.Where(row => eventIds.Contains(row.ID)).ExecuteDeleteAsync();
+        await db.Players.Where(row => row.LastName == prefix).ExecuteDeleteAsync();
+        await cleanup.CommitAsync();
+    }
+}
+
+static async Task<JsonElement> ReadResults(PlayerActivityController controller, int playerId, int eventId)
+{
+    var response = await controller.Results(playerId, eventId);
+    Assert(response is OkObjectResult, "Tournament results load for an allowed player context");
+    return JsonSerializer.SerializeToElement(((OkObjectResult)response).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+}
+
+static async Task<(int, int, int, int, bool?)[]> SavedScores(DataContext db, int[] eventIds) =>
+    (await db.KingQueenRoundScores.AsNoTracking().Where(score => db.KingQueenTeam.Any(team =>
+        team.Id == score.KingQueenTeamId && eventIds.Contains(team.LeagueID))).OrderBy(score => score.Id).ToArrayAsync())
+        .Select(score => (score.Id, score.KingQueenTeamId, score.RoundId, score.RoundScore, score.RoundWon)).ToArray();
+
+static void WriteResultsFixture(string name, JsonElement result)
+{
+    var directory = Environment.GetEnvironmentVariable("LEAGUE_TOURNAMENT_RESULTS_FIXTURES");
+    if (string.IsNullOrEmpty(directory)) return;
+    System.IO.Directory.CreateDirectory(directory);
+    System.IO.File.WriteAllText(System.IO.Path.Combine(directory, name + ".json"), result.GetRawText());
 }
 
 static async Task<TournamentsController.Allocation[]> Generate(TournamentRoundSettings settings, Player[] players,

@@ -73,7 +73,7 @@ namespace Allport_s_League_Scrambler.Controllers
             });
         }
 
-        private static TournamentRoundSettings SavedGenerationSettings(TournamentRound round)
+        internal static TournamentRoundSettings SavedGenerationSettings(TournamentRound round)
         {
             if (string.IsNullOrEmpty(round.GenerationJson)) return null;
             using var generation = JsonDocument.Parse(round.GenerationJson);

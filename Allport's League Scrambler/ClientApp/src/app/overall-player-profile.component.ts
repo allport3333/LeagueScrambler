@@ -10,8 +10,8 @@ import { leagueFormatLabels, supportsFixedTeams, supportsKingQueen } from './dat
 import { LoginService } from './services/login.service';
 import { StatisticsService } from './services/statistics.service';
 import { PlayerService } from './services/player.service';
-import { transformKingQueenStandings } from './league-standings/king-queen-standings';
-import { compareTeamStandings, SavedTeamStanding } from './league-team-standings/team-standings-order';
+import { SavedTeamStanding } from './league-team-standings/team-standings-order';
+import { rankKingQueenResults, rankSavedTeamDivision } from './tournament-results-standings';
 
 type Source = 'identity' | 'events' | 'tournament' | 'legacyPickup' | 'archive' | 'pickup' | 'account';
 type LoadState = 'loading' | 'ready' | 'error';
@@ -390,12 +390,7 @@ export class OverallPlayerProfileComponent {
                 const rows = result.playerScores ?? [];
                 const player = rows.find(row => row.playerId === id && row.scores.length);
                 if (!player) return of(null);
-                const number = (value: string, fallback: number) => Number.isFinite(parseFloat(value)) ? parseFloat(value) : fallback;
-                const standings = transformKingQueenStandings(rows.filter(row => row.isMale === player.isMale &&
-                    (!tournament || activity.tournamentStatus !== 'Ended' || row.scores.length > 0)), {
-                    numberOfSubsAllowed: number(settings['numberOfSubsAllowed'], 100), dropLowestNumber: number(settings['dropLowest'], 0),
-                    subScorePercent: number(settings['subScorePercent'], 100)
-                }, mode, result.matchupWins);
+                const standings = rankKingQueenResults(result, settings, player.isMale, tournament && activity.tournamentStatus === 'Ended');
                 const place = standings.findIndex(row => row.playerId === id);
                 return of({division: player.isMale ? 'King' : 'Queen', rank: place + 1, fieldSize: standings.length,
                     score: standings[place].totalScore, total: player.scores.reduce((sum, score) => sum + score.score, 0)});
@@ -403,8 +398,7 @@ export class OverallPlayerProfileComponent {
         const teams = (fixedTournament ? activity.teamIds?.length === 1 : !tournament && supportsFixedTeams(activity.format) && activity.teamIds?.length)
             ? this.stats.getLeagueStandings(activity.id).pipe(timeout(20000), mergeMap((rows: SavedTeamStanding[]) => of(
                 rows.filter(row => activity.teamIds.includes(row.teamId) && row.wins + row.losses > 0).map(row => ({
-                    ...row, rank: rows.filter(candidate => candidate.division === row.division).sort(compareTeamStandings)
-                        .findIndex(candidate => candidate.teamId === row.teamId) + 1
+                    ...row, rank: rankSavedTeamDivision(rows, row.division).find(candidate => candidate.teamId === row.teamId).rank
                 }))
             )), catchError(() => of(undefined))) : of([]);
         return forkJoin({individual, teams}).pipe(mergeMap(result => of({

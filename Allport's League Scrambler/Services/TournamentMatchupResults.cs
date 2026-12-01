@@ -12,17 +12,27 @@ namespace Allport_s_League_Scrambler.Services
             var byScramble = teams.ToLookup(team => team.ScrambleNumber);
             foreach (var round in rounds)
             {
-                foreach (var pair in byScramble[round.ScrambleNumber].OrderBy(team => team.Id).Chunk(2))
+                foreach (var (first, second, _) in Pairs(byScramble[round.ScrambleNumber]))
                 {
-                    if (pair.Length != 2 || pair.Any(team => !HasAllGames(team, round.GamesPerMatchup))) continue;
-                    var first = pair[0].KingQueenRoundScores.Sum(score => (long)score.RoundScore);
-                    var second = pair[1].KingQueenRoundScores.Sum(score => (long)score.RoundScore);
-                    if (first == second) continue;
-                    foreach (var player in pair[first > second ? 0 : 1].KingQueenPlayers.Select(row => row.PlayerId).Distinct())
+                    if (!HasAllGames(first, round.GamesPerMatchup) || !HasAllGames(second, round.GamesPerMatchup)) continue;
+                    var winner = WinningTeam(first, second);
+                    if (winner == null) continue;
+                    foreach (var player in winner.KingQueenPlayers.Select(row => row.PlayerId).Distinct())
                         wins[player] = wins.GetValueOrDefault(player) + 1;
                 }
             }
             return wins;
+        }
+
+        public static IEnumerable<(KingQueenTeam First, KingQueenTeam Second, int Number)> Pairs(IEnumerable<KingQueenTeam> teams) =>
+            teams.OrderBy(team => team.Id).Chunk(2).Select((pair, index) => (Pair: pair, Number: index + 1))
+                .Where(item => item.Pair.Length == 2).Select(item => (item.Pair[0], item.Pair[1], item.Number));
+
+        public static KingQueenTeam WinningTeam(KingQueenTeam first, KingQueenTeam second)
+        {
+            var firstScore = first.KingQueenRoundScores.Sum(score => (long)score.RoundScore);
+            var secondScore = second.KingQueenRoundScores.Sum(score => (long)score.RoundScore);
+            return firstScore == secondScore ? null : firstScore > secondScore ? first : second;
         }
 
         public static bool IsComplete(IEnumerable<KingQueenTeam> teams, int games)

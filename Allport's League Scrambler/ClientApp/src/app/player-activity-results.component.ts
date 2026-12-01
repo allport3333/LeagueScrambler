@@ -1,11 +1,14 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { catchError, of, switchMap } from 'rxjs';
+import { catchError, finalize, of, startWith, Subject, switchMap, timeout } from 'rxjs';
+import { PageLoadingComponent } from './page-loading.component';
+import { backgroundPageRequest, PageReadiness } from './page-readiness';
+import { TournamentResults, TournamentResultsComponent } from './tournament-results.component';
 
-interface Results {
+interface PickupResults {
     name: string;
     activityType?: number;
     date?: string;
@@ -14,65 +17,83 @@ interface Results {
 }
 
 @Component({
-    imports: [MatButtonModule, RouterLink],
+    imports: [MatButtonModule, RouterLink, PageLoadingComponent, TournamentResultsComponent],
     styleUrl: './historical-seasons.component.css',
     styles: [`.results-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: .8rem; }
         .results-grid article { width: min(100%, 24rem); }
         ul { list-style: none; padding: 0; }`],
     template: `
         <main class="history">
-          <header>
+          @if (error()) {
+            <header>
+              <a mat-button [routerLink]="['/profile', playerId()]">Back to Profile</a>
+              <p role="alert">These results are unavailable.</p>
+              <button mat-stroked-button type="button" (click)="retry.next()">Retry</button>
+            </header>
+          } @else if (!result()) {
+            <app-page-loading label="Loading results"></app-page-loading>
+          } @else {
             <a mat-button [routerLink]="['/profile', playerId()]">Back to Profile</a>
-            <h1>{{ result()?.name || 'Player Activity' }}</h1>
-            @if (result(); as activity) {
-              <p>{{ activity.activityType === 2 ? 'Tournament Results' : 'Pickup Results' }}</p>
-              @if (activity.date) { <p>{{ activity.date }}</p> }
-            }
-          </header>
-          @if (error()) { <p role="alert">These results are unavailable.</p> }
-          @else if (!result()) { <p role="status">Loading results&hellip;</p> }
-          @else {
-            <div class="results-grid">
-              @for (team of result().teams || []; track $index) {
-                <article class="archive-card">
-                  <h2>Draw {{ team.scrambleNumber }}</h2>
-                  <p>{{ team.dateOfTeam.slice(0, 10) }}</p>
-                  <p>{{ team.players.join(', ') }}</p>
-                  <ul aria-label="Recorded team scores">
-                    @for (score of team.scores; track $index) {
-                      <li>Game {{ score.roundId }} &middot; Team score {{ score.roundScore }}</li>
-                    } @empty { <li>No scores recorded.</li> }
-                  </ul>
-                </article>
-              }
-              @for (set of result().sets || []; track set.number) {
-                <article class="archive-card">
-                  <h2>Game Set {{ set.number }}</h2>
-                  @if (set.bye) { <p>Bye</p> }
-                  @else {
-                    <p>{{ set.team.join(', ') }}</p>
-                    <ul aria-label="Recorded matchup scores">
-                      @for (score of set.scores; track score.game) {
-                        <li>Game {{ score.game }} &middot; {{ score.for }} to {{ score.against }}</li>
+            @if (tournament(); as event) {
+              <app-tournament-results [data]="event" [playerId]="playerId()"></app-tournament-results>
+            } @else if (pickup(); as activity) {
+              <header>
+                <h1>{{ activity.name }}</h1>
+                <p>Pickup Results</p>
+                @if (activity.date) { <p>{{ activity.date }}</p> }
+              </header>
+              <div class="results-grid">
+                @for (team of activity.teams || []; track $index) {
+                  <article class="archive-card">
+                    <h2>Draw {{ team.scrambleNumber }}</h2>
+                    <p>{{ team.dateOfTeam.slice(0, 10) }}</p>
+                    <p>{{ team.players.join(', ') }}</p>
+                    <ul aria-label="Recorded team scores">
+                      @for (score of team.scores; track $index) {
+                        <li>Game {{ score.roundId }} &middot; Team score {{ score.roundScore }}</li>
                       } @empty { <li>No scores recorded.</li> }
                     </ul>
-                  }
-                </article>
-              }
-              @if (!result().teams?.length && !result().sets?.length) { <p>No saved assignments or scores for this player.</p> }
-            </div>
+                  </article>
+                }
+                @for (set of activity.sets || []; track set.number) {
+                  <article class="archive-card">
+                    <h2>Game Set {{ set.number }}</h2>
+                    @if (set.bye) { <p>Bye</p> }
+                    @else {
+                      <p>{{ set.team.join(', ') }}</p>
+                      <ul aria-label="Recorded matchup scores">
+                        @for (score of set.scores; track score.game) {
+                          <li>Game {{ score.game }} &middot; {{ score.for }} to {{ score.against }}</li>
+                        } @empty { <li>No scores recorded.</li> }
+                      </ul>
+                    }
+                  </article>
+                }
+                @if (!activity.teams?.length && !activity.sets?.length) { <p>No saved assignments or scores for this player.</p> }
+              </div>
+            }
           }
         </main>
     `
 })
 export class PlayerActivityResultsComponent {
     readonly playerId = signal(0);
-    readonly result = signal<Results | null>(null);
+    readonly result = signal<PickupResults | TournamentResults | null>(null);
+    readonly tournament = computed(() => {
+        const result = this.result();
+        return result?.activityType === 2 && 'drawHistory' in result ? result : null;
+    });
+    readonly pickup = computed(() => {
+        const result = this.result();
+        return result && !('drawHistory' in result) ? result : null;
+    });
+    readonly retry = new Subject<void>();
     readonly error = signal(false);
 
     constructor() {
         const http = inject(HttpClient);
-        inject(ActivatedRoute).paramMap.pipe(switchMap(params => {
+        const page = inject(PageReadiness);
+        inject(ActivatedRoute).paramMap.pipe(switchMap(params => this.retry.pipe(startWith(undefined), switchMap(() => {
             const player = Number(params.get('playerId'));
             this.playerId.set(player);
             this.result.set(null);
@@ -81,7 +102,12 @@ export class PlayerActivityResultsComponent {
             const url = session
                 ? '/api/pickup/sessions/' + encodeURIComponent(session) + '/players/' + player + '/results'
                 : '/api/player-activity/' + player + '/events/' + Number(params.get('eventId'));
-            return http.get<Results>(url).pipe(catchError(() => { this.error.set(true); return of(null); }));
-        }), takeUntilDestroyed()).subscribe(result => this.result.set(result));
+            const release = page.hold();
+            return http.get<PickupResults | TournamentResults>(url, {context: backgroundPageRequest()}).pipe(
+                timeout(35000),
+                catchError(() => { this.error.set(true); return of(null); }),
+                finalize(() => release?.())
+            );
+        }))), takeUntilDestroyed()).subscribe(result => this.result.set(result));
     }
 }

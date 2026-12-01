@@ -91,7 +91,12 @@ namespace Allport_s_League_Scrambler.Controllers
         [HttpGet("league-standings/{leagueId}")]
         public IActionResult GetLeagueStandings(int leagueId)
         {
-            var _context = new DataContext();
+            using var context = new DataContext();
+            return Ok(ReadLeagueStandings(context, leagueId));
+        }
+
+        internal static object ReadLeagueStandings(DataContext _context, int leagueId)
+        {
 
             // Get standings for the league
             var standings = _context.LeagueTeam
@@ -113,7 +118,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 })
                 .ToList();
 
-            return Ok(standings);
+            return standings;
         }
 
 

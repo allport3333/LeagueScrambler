@@ -1,0 +1,162 @@
+<header class="results-header">
+  <h1>{{ data().name }}</h1>
+  <p>
+    {{ data().hasFixedTeams ? 'Fixed-team tournament' : 'King/Queen tournament' }}
+    @if (data().date) { <span class="separator" aria-hidden="true">&middot;</span> <time [attr.datetime]="data().date">{{ data().date | date:'longDate' }}</time> }
+  </p>
+  @if (data().dateConflict) {
+    <p>Saved draws and the configured event date disagree.</p>
+  }
+  @if (!data().date && data().dates.length) {
+    <p>Recorded dates
+      @for (date of data().dates; track date) {
+        <time [attr.datetime]="date">{{ date | date:'mediumDate' }}</time>{{ $last ? '' : ', ' }}
+      }
+    </p>
+  }
+  <p class="status">{{ data().status }}</p>
+  @if (data().participants || data().recordedRounds || data().recordedGames || data().legacyScoreCount || data().fixedScoreCount) {
+    <dl class="summary" aria-label="Tournament summary">
+      @if (data().participants) { <div><dt>Participants</dt><dd>{{ data().participants }}</dd></div> }
+      @if (data().recordedRounds) { <div><dt>Recorded rounds</dt><dd>{{ data().recordedRounds }}</dd></div> }
+      @if (data().recordedGames) { <div><dt>Recorded games</dt><dd>{{ data().recordedGames }}</dd></div> }
+      @if (data().legacyScoreCount || data().fixedScoreCount) {
+        <div><dt>Recorded team scores</dt><dd>{{ data().legacyScoreCount + data().fixedScoreCount }}</dd></div>
+      }
+    </dl>
+  }
+</header>
+
+<section class="result-section" aria-labelledby="tournament-standings">
+  <h2 id="tournament-standings">Tournament Standings</h2>
+  @if (divisions().length) {
+    <p class="standings-label">{{ standingsLabel() }}</p>
+    <div class="standings-grid">
+      @for (division of divisions(); track division.label) {
+        <article class="standings-card archive-card">
+          <h3>{{ division.label }}</h3>
+          @if (division.champion) {
+            <div class="champion"><span>Tournament Champion</span><strong>{{ division.champion }}</strong><span>1st Place</span></div>
+          }
+          @for (row of division.rows; track row.id) {
+            @if (row.selected && (!data().hasFixedTeams || data().teamIds.length === 1)) {
+              <p class="placement">{{ row.name }} &middot; {{ placementLabel() }} {{ row.rank }}@if (!data().hasFixedTeams) { of {{ division.rows.length }} }</p>
+            }
+          }
+          <div class="archive-scroll" tabindex="0" role="region" [attr.aria-label]="division.label + ' standings'">
+            <table [attr.aria-label]="division.label + ' ' + standingsLabel()">
+              <thead><tr>
+                @for (column of columns(); track column) { <th scope="col">{{ column }}</th> }
+              </tr></thead>
+              <tbody>
+                @for (row of division.rows; track row.id) {
+                  <tr [class.selected]="row.selected">
+                    <td>{{ row.rank }}</td>
+                    <th scope="row">{{ row.name }}@if (row.selected) { <span class="cdk-visually-hidden"> (selected profile)</span> }</th>
+                    <td>{{ row.score | number:'1.0-3' }}</td>
+                    @if (data().hasFixedTeams) {
+                      <td>{{ row.wins }}</td><td>{{ row.losses }}</td>
+                    } @else {
+                      <td>{{ row.games }}</td>
+                      @if (showWins()) { <td>{{ row.wins }}</td> }
+                    }
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </article>
+      }
+    </div>
+    @if (final()) { <button mat-stroked-button type="button" (click)="share()">Share Standings</button> }
+  } @else {
+    <p>No standings are supported by the saved scores.</p>
+  }
+</section>
+
+@if (data().matchups.length) {
+  <section class="result-section" aria-labelledby="tournament-matchups">
+    <h2 id="tournament-matchups">Matchups</h2>
+    <div class="matchup-grid">
+      @for (matchup of data().matchups; track $index) {
+        <article class="archive-card matchup-card">
+          <h3>
+            @if (matchup.round) { Round {{ matchup.round }} &middot; Matchup {{ matchup.number }} }
+            @else { {{ matchup.date | date:'mediumDate' }} }
+          </h3>
+          <p class="matchup-status">
+            {{ matchup.status }}
+            @if (matchup.winnerId) {
+              &middot; {{ matchup.winnerId === matchup.first.id ? matchup.first.name : matchup.second.name }} won
+            } @else if (matchup.guided && matchup.status === 'Completed') { &middot; Tied }
+          </p>
+          <div class="versus">
+            <div>
+              <h4>{{ matchup.first.name }}</h4>
+              <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.first }"></ng-container>
+              @if (!matchup.guided) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.first }"></ng-container> }
+            </div>
+            <span class="vs">VS</span>
+            <div>
+              <h4>{{ matchup.second.name }}</h4>
+              <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.second }"></ng-container>
+              @if (!matchup.guided) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.second }"></ng-container> }
+            </div>
+          </div>
+          @if (matchup.guided && (matchup.first.scores.length || matchup.second.scores.length)) {
+            <table class="matchup-scores" aria-label="Matchup game scores">
+              <thead><tr><th scope="col">{{ matchup.first.name }}</th><th scope="col">Game</th><th scope="col">{{ matchup.second.name }}</th></tr></thead>
+              <tbody>
+                @for (game of gameScores(matchup.first, matchup.second); track game.game) {
+                  <tr><td>{{ game.first || '—' }}</td><th scope="row">{{ game.game }}</th><td>{{ game.second || '—' }}</td></tr>
+                }
+              </tbody>
+            </table>
+          }
+        </article>
+      }
+    </div>
+  </section>
+}
+
+@if (data().drawHistory.length) {
+  <section class="result-section" aria-labelledby="draw-history">
+    <h2 id="draw-history">Draw History</h2>
+    <p>{{ data().matchups.length
+        ? 'Opponent pairings are unavailable for the teams below.'
+        : 'Opponent pairings were not recorded for this historical tournament.' }}</p>
+    <div class="draw-grid">
+      @for (draw of data().drawHistory; track draw.team.id) {
+        <article class="archive-card draw-card">
+          <div class="draw-heading">
+            <h3>Draw {{ draw.scrambleNumber }}</h3>
+            <time [attr.datetime]="draw.dateOfTeam.slice(0, 10)">{{ draw.dateOfTeam.slice(0, 10) | date:'mediumDate' }}</time>
+          </div>
+          <ng-container *ngTemplateOutlet="players; context: { $implicit: draw.team }"></ng-container>
+          <ng-container *ngTemplateOutlet="scores; context: { $implicit: draw.team }"></ng-container>
+        </article>
+      }
+    </div>
+  </section>
+}
+
+<ng-template #players let-team>
+  <ul class="players">
+    @for (player of team.players; track player.id) {
+      <li [class.selected-player]="player.id === playerId()">{{ player.name }}@if (player.top) {
+        <span class="top-player" role="img" aria-label="Top player" title="Top player"> ★</span>
+      }</li>
+    }
+  </ul>
+</ng-template>
+
+<ng-template #scores let-team>
+  <ul class="team-scores" aria-label="Recorded team scores">
+    @for (score of team.scores; track $index) {
+      <li>
+        @if (score.game !== null) { Game {{ score.game }} &middot; }
+        {{ score.points }} points@if (data().hasFixedTeams && score.won === true) { &middot; Win }
+      </li>
+    } @empty { <li>No scores recorded</li> }
+  </ul>
+</ng-template>

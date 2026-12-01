@@ -1,0 +1,47 @@
+:host { display: block; }
+.results-header { max-width: 48rem; }
+.results-header h1 { margin: .15rem 0 .45rem; font-size: clamp(1.75rem, 4vw, 2.5rem); overflow-wrap: anywhere; }
+.results-header p { margin: .3rem 0; }
+.results-header .separator { margin-inline: .2rem; }
+.status, .standings-label { font-weight: 700; }
+.summary { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 1.2rem; border-top: 1px solid var(--hub-border, #ccd8e4); margin: .75rem 0 0; padding: .7rem 0 0; }
+.summary div { display: flex; flex-direction: column-reverse; }
+.summary dt { font-size: .85rem; }
+.summary dd { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.result-section { margin: 1.5rem auto; }
+.result-section h2 { margin: 0 0 .3rem; }
+.result-section > p { margin: .15rem 0 .75rem; }
+.standings-grid, .matchup-grid, .draw-grid { display: flex; justify-content: center; flex-wrap: wrap; align-items: flex-start; gap: .8rem; }
+.standings-card { flex: 1 1 28rem; max-width: 44rem; min-width: 0; }
+.standings-card h3 { margin: 0 0 .65rem; }
+.standings-card thead th { white-space: normal; }
+.standings-card thead th:nth-child(2) { width: 100%; text-align: start; }
+.standings-card tbody th { min-width: 0; overflow-wrap: anywhere; }
+.standings-card td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.selected { background: var(--hub-section, #e7eef6); font-weight: 700; }
+.selected th { box-shadow: inset .18rem 0 var(--hub-primary, #4876ab); }
+.champion { background: var(--hub-section, #e7eef6); border-radius: .35rem; display: grid; gap: .15rem; padding: .5rem; margin-bottom: .65rem; }
+.champion strong { font-size: 1.2rem; }
+.placement { font-weight: 700; margin: .25rem 0 .6rem; }
+.result-section > button { margin-top: .75rem; }
+.matchup-grid, .draw-grid { align-items: stretch; }
+.matchup-card { flex: 1 1 25rem; max-width: 33rem; min-width: 0; }
+.matchup-card h3, .draw-card h3 { font-size: 1.05rem; margin: 0; }
+.matchup-status { margin: .15rem 0 .55rem; }
+.versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: .45rem; }
+.versus h4 { font-size: 1rem; margin: 0 0 .2rem; overflow-wrap: anywhere; }
+.vs { font-weight: 700; align-self: center; }
+.players, .team-scores { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+.team-scores, .matchup-scores { margin-top: .45rem; }
+.team-scores { padding-top: .4rem; border-top: 1px solid var(--hub-border, #ccd8e4); font-size: .9rem; }
+.matchup-scores th, .matchup-scores td { padding: .2rem .35rem; min-width: 0; }
+.matchup-scores tbody th { text-align: center; font-weight: normal; }
+.draw-card { flex: 1 1 14rem; max-width: 19rem; min-width: 0; text-align: start; padding: .65rem .8rem; }
+.draw-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .5rem; margin-bottom: .35rem; }
+.draw-heading time { font-size: .85rem; }
+.selected-player { font-weight: 700; }
+.top-player { color: var(--hub-warning-text, #956300); }
+@media (max-width: 520px) {
+    .standings-card th, .standings-card td { padding: .32rem .3rem; }
+    .draw-card { max-width: 100%; }
+}
