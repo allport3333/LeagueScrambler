@@ -39,6 +39,7 @@ public sealed partial class PickupController
             session.Id, session.Name, Date = session.LocalDate, session.Sport, session.State, session.SeriesId,
             Sets = boards[session.Id].Count(), Byes = boards[session.Id].Count(result => result.Bye),
             ScoredGames = boards[session.Id].Sum(result => result.Scores.Length),
+            RecordedPoints = boards[session.Id].Sum(result => result.Scores.Sum(score => score.For)),
             Wins = boards[session.Id].Sum(result => result.Scores.Count(score => score.For > score.Against)),
             Losses = boards[session.Id].Sum(result => result.Scores.Count(score => score.For < score.Against))
         }));

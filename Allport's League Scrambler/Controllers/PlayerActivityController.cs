@@ -18,13 +18,19 @@ namespace Allport_s_League_Scrambler.Controllers;
 public sealed partial class PlayerActivityController : ControllerBase
 {
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("{playerId:int}")]
-    public async Task<IActionResult> History(int playerId, int? category = null)
+    public async Task<IActionResult> History(int playerId, int? category = null, int? seasonId = null, bool performance = false)
     {
         await using var db = new DataContext();
         if (category.HasValue && category is < 1 or > 3) return BadRequest();
-        var events = (await Events(db, playerId)).Where(row => !category.HasValue || row.ActivityType == category).ToArray();
+        var events = (await Events(db, playerId, seasonId)).Where(row => !category.HasValue || row.ActivityType == category).ToArray();
         var (items, legacyPickupDates) = await ActivityHistory(db, playerId, events);
-        return Ok(new { activities = items, legacyPickupDates });
+        var leagues = items.Where(row => row.ActivityType == 1 && row.Participated).ToArray();
+        var seasons = performance ? await PlayerPerformanceReader.Read(db, playerId,
+            leagues.Where(row => row.Format is LeagueFormat.TeamPlayAndKingQueen or LeagueFormat.KingQueenOnly)
+                .Select(row => row.Id).ToArray(),
+            leagues.Where(row => row.Format is LeagueFormat.TeamPlayAndKingQueen or LeagueFormat.TeamPlayOnly)
+                .Select(row => row.Id).ToArray()) : null;
+        return Ok(new { activities = items, legacyPickupDates, seasons });
     }
 
     private static async Task<(ActivityHistoryItem[] Items, int LegacyPickupDates)> ActivityHistory(

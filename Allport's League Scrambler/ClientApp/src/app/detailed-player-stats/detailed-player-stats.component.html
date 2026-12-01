@@ -6,50 +6,49 @@
     <div class="state-message" role="alert"><p>{{ error }}</p><button mat-stroked-button (click)="loadDetailedPerformanceStats(leagueId)">Retry King/Queen stats</button></div>
   }
   @if (performanceStats && !loading && !error) {
+    @if (performanceStats.seasonPerformance) {
+      <app-king-queen-season-performance [data]="performanceStats.seasonPerformance" [finish]="seasonFinish"
+        [settings]="seasonSettings" [final]="seasonFinal"></app-king-queen-season-performance>
+    } @else {
     <div class="summary-grid"><div><span>Total King/Queen scores</span><strong>{{ performanceStats.totalScores == null ? '—' : performanceStats.totalScores }}</strong></div><div><span>Round wins</span><strong>{{ performanceStats.totalWins == null ? '—' : performanceStats.totalWins }}</strong></div><div><span>Recorded matchups</span><strong>{{ history.length }}</strong></div></div>
+    }
     <h2>Matchup history</h2>@if (!history.length) {
     <p class="state-message">No recorded King/Queen matchups in this league.</p>
   }
   @for (matchup of history; track matchup; let i = $index) {
     <details class="history-entry">
       <summary><span class="history-label">Matchup {{ i+1 }}</span><span>{{ matchup.date ? (matchup.date | date:'mediumDate') : 'Date unavailable' }}</span><span><strong>{{ matchup.totalScore == null ? '—' : matchup.totalScore }}</strong> points</span><span>{{ matchup.wins == null ? '—' : matchup.wins }} round {{ matchup.wins === 1 ? 'win' : 'wins' }}</span></summary>
-      <div class="history-detail"><p class="detail-context">Saved scramble {{ matchup.scrambleNumber }} · Original recorded scores</p>
-      @if (!matchup.rounds.length) {
-        <p>Individual round records are unavailable.</p>
-      }
-      @if (!matchup.teams.length && matchup.rounds.length) {
-        <div><p>Saved team identity is unavailable; these scores cannot open a matchup link.</p><table class="stats-table round-table"><thead><tr><th>Round</th><th>Score</th><th>Result</th></tr></thead><tbody>@for (round of matchup.rounds; track round) {
-        <tr><td>{{ round.roundNumber }}</td><td>{{ round.roundScore == null ? '—' : round.roundScore }}</td><td>{{ round.roundWon === true ? 'Won' : round.roundWon === false ? 'Lost' : 'Not recorded' }}</td></tr>
-      }</tbody></table></div>
-    }
-    @for (team of matchup.teams; track team) {
-      <section class="saved-team-detail">
-        @if (matchup.teams.length > 1) {
-          <p class="detail-context">Saved team {{ team.id }} · {{ validDate(team.rounds[0].dateOfTeam) ? (validDate(team.rounds[0].dateOfTeam) | date:'mediumDate') : 'Date unavailable' }}</p>
+      <div class="history-detail">
+        @if (!matchup.rounds.length) {
+          <p class="compact-note">Individual round records are unavailable.</p>
         }
-        @if (canLink(matchup,team)) {
-          <a mat-stroked-button routerLink="/kqmatchups" [queryParams]="matchupQuery(matchup,team)">View actual matchup</a>
+        @if (!matchup.teams.length) {
+          <ng-container *ngTemplateOutlet="scoreTiles; context: { $implicit: matchup.rounds }"></ng-container>
+          @if (matchup.team?.length) {
+            <ng-container *ngTemplateOutlet="inlineTeammates; context: { $implicit: matchup.team }"></ng-container>
+          }
+          <div class="matchup-actions">
+            <ng-container *ngTemplateOutlet="matchupSource; context: { $implicit: matchup }"></ng-container>
+          </div>
         }
-        <table class="stats-table round-table"><thead><tr><th>Round</th><th>Score</th><th>Result</th></tr></thead><tbody>@for (round of team.rounds; track round) {
-        <tr><td>{{ round.roundNumber }}</td><td>@if (canLink(matchup,team) && round.roundNumber > 0) {
-        <a routerLink="/kqmatchups" [queryParams]="matchupQuery(matchup,team,round.roundNumber)">{{ round.roundScore == null ? '—' : round.roundScore }}</a>
-      } @else {
-        {{ round.roundScore == null ? '—' : round.roundScore }}
-        }</td><td><span [class.win-badge]="round.roundWon === true" [class.loss-badge]="round.roundWon === false">{{ round.roundWon === true ? 'Won' : round.roundWon === false ? 'Lost' : 'Not recorded' }}</span></td></tr>
-      }</tbody></table>
-      <h3>Teammates</h3>@if (!team.members.length) {
-      <p>Teammate records are unavailable.</p>
-      }<ul class="teammate-links">@for (member of team.members; track member) {
-      <li [class.male-player]="member.isMale" [class.female-player]="member.isMale === false"><a [routerLink]="['/player-stats-tabs', member.playerId]" [queryParams]="{leagueId:leagueId,tab:'kq'}">{{ member.playerName }}</a></li>
-    }</ul>
-  </section>
-}
-@if (!matchup.teams.length && matchup.team && matchup.team.length) {
-  <div><h3>Recorded teammates</h3><p class="detail-context">Saved team identity is unavailable; matchup navigation is disabled.</p>@for (member of matchup.team; track member) {
-  <a [routerLink]="['/player-stats-tabs', member.playerId]" [queryParams]="{leagueId:leagueId,tab:'kq'}" class="fallback-teammate">{{ member.playerName }}</a>
-}</div>
-}
-</div>
+        @for (team of matchup.teams; track team) {
+          <section class="saved-team-detail">
+            @if (matchup.teams.length > 1) {
+              <p class="compact-note">Saved team {{ team.id }} &middot;
+                {{ validDate(team.rounds[0].dateOfTeam) ? (validDate(team.rounds[0].dateOfTeam) | date:'mediumDate') : 'Date unavailable' }}
+              </p>
+            }
+            <ng-container *ngTemplateOutlet="scoreTiles; context: { $implicit: team.rounds, matchup: matchup, team: team }"></ng-container>
+            <ng-container *ngTemplateOutlet="inlineTeammates; context: { $implicit: team.members }"></ng-container>
+            <div class="matchup-actions">
+              @if (canLink(matchup,team)) {
+                <a mat-stroked-button routerLink="/kqmatchups" [queryParams]="matchupQuery(matchup,team)">View Actual Matchup</a>
+              }
+              <ng-container *ngTemplateOutlet="matchupSource; context: { $implicit: matchup, team: team }"></ng-container>
+            </div>
+          </section>
+        }
+      </div>
 </details>
 }
 @if (performanceStats.individualRounds.length) {
@@ -75,3 +74,53 @@
 }</details>
 }
 </section>
+
+<ng-template #scoreTiles let-rounds let-matchup="matchup" let-team="team">
+  @if (rounds.length) {
+    <ul class="round-score-tiles" aria-label="Recorded game scores">
+      @for (round of rounds; track round) {
+        <li class="round-score-tile">
+          <span class="round-score-game">Game {{ round.roundNumber > 0 ? round.roundNumber : '\u2013' }}</span>
+          @if (team && canLink(matchup, team) && round.roundNumber > 0) {
+            <a class="round-score-value" routerLink="/kqmatchups" [queryParams]="matchupQuery(matchup,team,round.roundNumber)"
+              [attr.aria-label]="'Game ' + round.roundNumber + (round.roundScore == null ? ' score not recorded' : ' score ' + round.roundScore)">{{ round.roundScore ?? '—' }}</a>
+          } @else if (round.roundScore == null) {
+            <strong class="round-score-value" aria-label="Score not recorded">&mdash;</strong>
+          } @else {
+            <strong class="round-score-value">{{ round.roundScore }}</strong>
+          }
+          <span class="round-score-result" [class.win-text]="round.roundWon === true" [class.loss-text]="round.roundWon === false">
+            {{ round.roundWon === true ? 'Won' : round.roundWon === false ? 'Lost' : 'Not recorded' }}
+          </span>
+        </li>
+      }
+    </ul>
+  }
+</ng-template>
+
+<ng-template #inlineTeammates let-members>
+  <div class="inline-teammates">
+    <strong>Teammates:</strong>
+    @if (members.length) {
+      <ul>
+        @for (member of members; track member) {
+          <li>
+            @if (!$first) { <span aria-hidden="true">&middot;</span> }
+            <a [class.male-name]="member.isMale === true" [class.female-name]="member.isMale === false"
+              [routerLink]="['/player-stats-tabs', member.playerId]" [queryParams]="{leagueId:leagueId,tab:'kq'}">{{ member.playerName }}</a>
+          </li>
+        }
+      </ul>
+    } @else { <span>Unavailable</span> }
+  </div>
+</ng-template>
+
+<ng-template #matchupSource let-matchup let-team="team">
+  @if (matchup.scrambleNumber > 0 || !team) {
+    <details class="matchup-source">
+      <summary>Record details</summary>
+      @if (matchup.scrambleNumber > 0) { <p>Saved scramble {{ matchup.scrambleNumber }}</p> }
+      @if (!team) { <p>Saved team identity is unavailable.</p> }
+    </details>
+  }
+</ng-template>

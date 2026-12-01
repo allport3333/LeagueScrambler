@@ -16,10 +16,8 @@ namespace Allport_s_League_Scrambler.Models
             var ownTeams = new HashSet<int>(links.Where(m => m.PlayerId == playerId).Select(m => m.LeagueTeamId));
             // Persisted scores have non-nullable points/WonGame. Existing rules count ties as nonwins/losses.
             // Reject unsaved or structurally invalid rows without changing any stored records.
-            var games = savedScores.Where(s => s.Id > 0 && s.TeamScore >= 0 && s.Date != default(DateTime)
-                && ownTeams.Contains(s.LeagueTeamId) && teams.ContainsKey(s.OpponentsLeagueTeamId)
-                && s.LeagueTeamId != s.OpponentsLeagueTeamId).GroupBy(s => s.Id)
-                .Select(g => g.First()).OrderBy(s => s.Date).ThenBy(s => s.Id).ToList();
+            var games = EligibleTeamGames(savedScores, ownTeams, new HashSet<int>(teams.Keys))
+                .OrderBy(s => s.Date).ThenBy(s => s.Id).ToList();
             var names = players.GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First().FirstName + " " + g.First().LastName);
             int winning = 0, losing = 0, longestWin = 0, longestLoss = 0;
             foreach (var game in games)
@@ -60,7 +58,16 @@ namespace Allport_s_League_Scrambler.Models
             };
         }
 
-        public static object KingQueen(int playerId, IEnumerable<ProfileRound> savedRounds, IEnumerable<ProfileMember> teamMembers)
+        public static IEnumerable<LeagueTeamScore> EligibleTeamGames(IEnumerable<LeagueTeamScore> scores,
+            ISet<int> ownTeams, ISet<int> seasonTeams)
+        {
+            return scores.Where(s => s.Id > 0 && s.TeamScore >= 0 && s.Date != default(DateTime) &&
+                ownTeams.Contains(s.LeagueTeamId) && seasonTeams.Contains(s.OpponentsLeagueTeamId) &&
+                s.LeagueTeamId != s.OpponentsLeagueTeamId).GroupBy(s => s.Id).Select(group => group.First());
+        }
+
+        public static object KingQueen(int playerId, IEnumerable<ProfileRound> savedRounds, IEnumerable<ProfileMember> teamMembers,
+            object seasonPerformance = null)
         {
             var rounds = savedRounds.GroupBy(r => r.ScoreId).Select(g => g.First()).OrderBy(r => r.DateOfTeam)
                 .ThenBy(r => r.ScrambleNumber).ThenBy(r => r.RoundNumber).ThenBy(r => r.ScoreId).ToList();
@@ -69,6 +76,7 @@ namespace Allport_s_League_Scrambler.Models
                 .GroupBy(m => new { m.Id, m.PlayerId }).Select(g => g.First()).ToList();
             return new {
                 IndividualRounds = rounds, TotalScores = rounds.Sum(r => r.RoundScore), TotalWins = rounds.Count(r => r.RoundWon == true),
+                SeasonPerformance = seasonPerformance,
                 TeamMembers = members,
                 ScrambleTotals = rounds.GroupBy(r => r.ScrambleNumber).Select(group => new {
                     ScrambleNumber = group.Key, DateOfTeam = group.Min(r => r.DateOfTeam), TotalScore = group.Sum(r => r.RoundScore),

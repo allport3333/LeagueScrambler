@@ -1857,7 +1857,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 return new {
                     playerScores = playerScores.Select(player => new {
                         player.PlayerId, player.PlayerName, player.IsMale,
-                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
+                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon, score.HasSavedScore, score.ScrambleNumber, score.RoundId })
                     }),
                     maxRounds, matchupWins = wins, tournamentProgress
                 };
@@ -2111,7 +2111,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 return new {
                     playerScores = playerScores.Select(player => new {
                         player.PlayerId, player.PlayerName, player.IsMale,
-                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
+                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon, score.HasSavedScore, score.ScrambleNumber, score.RoundId })
                     }),
                     maxRounds, matchupWins = wins, tournamentProgress
                 };

@@ -1,6 +1,6 @@
 import { PageReadiness } from './page-readiness';
 import { HttpClient } from '@angular/common/http';
-import { Component, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -11,20 +11,16 @@ import { LoginService } from './services/login.service';
 import { StatisticsService } from './services/statistics.service';
 import { PlayerService } from './services/player.service';
 import { SavedTeamStanding } from './league-team-standings/team-standings-order';
-import { rankKingQueenResults, rankSavedTeamDivision } from './tournament-results-standings';
+import { rankSavedTeamDivision } from './tournament-results-standings';
+import { careerMetrics, CareerPerformanceComponent, CareerSeasonRow } from './career-performance.component';
+import { playerFinish, PlayerFinish, ratio, SeasonPerformance, seasonTotals } from './player-performance';
 
 type Source = 'identity' | 'events' | 'tournament' | 'legacyPickup' | 'archive' | 'pickup' | 'account';
 type LoadState = 'loading' | 'ready' | 'error';
-interface Finish {
-    division: string;
-    rank: number;
-    fieldSize: number;
-    score: number;
-    total: number;
-}
+
 interface Performance {
-    individual: Finish | null;
-    teams: (SavedTeamStanding & {rank: number})[];
+    individual: PlayerFinish | null;
+    teams: (SavedTeamStanding & {rank: number; tied?: boolean})[];
     failed: boolean;
 }
 
@@ -36,6 +32,7 @@ interface ArchivedFinish {
     rank: number;
     score: number;
     total: number;
+    weeks?: number[];
 }
 
 interface Activity {
@@ -64,7 +61,7 @@ interface Activity {
     hasFixedTeams?: boolean;
 }
 
-interface ActivityHistory { activities: Activity[]; legacyPickupDates: number; }
+interface ActivityHistory { activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
 
 interface PickupHistory {
     id: string;
@@ -75,12 +72,13 @@ interface PickupHistory {
     sets: number;
     byes: number;
     scoredGames: number;
+    recordedPoints?: number;
     wins: number;
     losses: number;
 }
 
 @Component({
-    imports: [MatButtonModule, RouterLink],
+    imports: [CareerPerformanceComponent, MatButtonModule, RouterLink],
     styleUrl: './historical-seasons.component.css',
     styles: [`
         .profile-navigation, .account-settings { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
@@ -133,6 +131,10 @@ interface PickupHistory {
                 </div>
                 @if (careerUnavailable()) { <p>Some career results are unavailable.</p> }
               </section>
+            }
+            @if (career().kingQueen.length || career().regular.length || careerRows().length) {
+              <app-career-performance [playerId]="playerId()" [kingQueen]="career().kingQueen"
+                [regular]="career().regular" [rows]="careerRows()"></app-career-performance>
             }
             @for (source of historySources; track source) {
               @if (states[source]() === 'error') {
@@ -286,6 +288,44 @@ export class OverallPlayerProfileComponent {
         legacyPickup: 'historical pickup', pickup: 'pickup sessions'};
     private readonly pendingStandings = signal(new Set<number>());
     readonly performance = signal<Record<number, Performance>>({});
+    private readonly seasons = signal<SeasonPerformance[]>([]);
+    readonly career = computed(() => {
+        const data = this.seasons().map(season => ({
+            data: season,
+            settings: this.leagues().find(league => league.id === season.leagueId)?.standingsSettings ?? {},
+            finish: this.performance()[season.leagueId]?.individual ?? null
+        }));
+        const metrics = careerMetrics(data, this.bestKingQueenFinish()?.rank);
+        const finalTeams = this.leagues().filter(league => league.leagueStatus === 'Completed')
+            .flatMap(league => this.performance()[league.id]?.teams ?? []);
+        if (metrics.regular.length && finalTeams.length) {
+            metrics.regular.push({label: 'Best final team division rank', value: Math.min(...finalTeams.map(team => team.rank))});
+            metrics.regular.push({label: 'Verified team division titles', value: finalTeams.filter(team => team.rank === 1 && !team.tied).length});
+        }
+        return metrics;
+    });
+    readonly careerRows = computed<CareerSeasonRow[]>(() => {
+        const details = new Map(this.seasons().map(season => [season.leagueId, season.kingQueen]));
+        const archives = this.archive();
+        const rows = this.leagues().filter(league => details.get(league.id)?.matchups.length &&
+            !archives.some(finish => finish.sourceLeagueId === league.id)).map(league => {
+            const finish = this.performance()[league.id]?.individual ?? null;
+            const totals = seasonTotals(details.get(league.id), finish, league.standingsSettings ?? {});
+            return {leagueId: league.id, name: league.name, final: !!league.kingQueenFinal, rank: finish?.rank,
+                firstDate: totals.scores.find(score => score.date)?.date ?? undefined,
+                officialScore: finish?.score, averageScore: totals.averageScore, averageWins: totals.averageWins,
+                winPercentage: totals.winPercentage, matchups: totals.matchups};
+        });
+        return [...rows, ...archives.map(finish => {
+            const weeks = (finish.weeks ?? []).filter(score => typeof score === 'number' && Number.isFinite(score));
+            return {slug: finish.slug, name: finish.name, final: true, rank: finish.rank, officialScore: finish.score,
+                averageScore: null, averageWins: null, winPercentage: null, matchups: null,
+                weeklyAverage: ratio(weeks.reduce((total, score) => total + score, 0), weeks.length),
+                weeklyBest: weeks.length ? Math.max(...weeks) : null, weeklyLowest: weeks.length ? Math.min(...weeks) : null,
+                weeklyTotal: weeks.length ? finish.total : null};
+        })];
+    });
+
     private readonly retries = new Subject<Source>();
     private readonly stats = inject(StatisticsService);
     private readonly players = inject(PlayerService);
@@ -323,12 +363,23 @@ export class OverallPlayerProfileComponent {
         if (this.states.tournament() === 'ready' && verifiedTournaments.length && verifiedTournaments.every(result => result && !result.failed) &&
             !this.tournaments().some(event => this.pendingStandings().has(event.id) && event.tournamentStatus === 'Completed')) {
             const ranks = verifiedTournaments.flatMap(result => result.individual ? [result.individual.rank] : result.teams.map(team => team.rank));
-            if (ranks.length) add('Best Tournament Finish', Math.min(...ranks));
+            if (ranks.length) {
+                add('Best Tournament Finish', Math.min(...ranks));
+                if (ranks.length > 1) cards.push({label: 'Average final tournament placement',
+                    value: (ranks.reduce((sum, rank) => sum + rank, 0) / ranks.length).toFixed(2)});
+            }
             add('Tournament Championships', verifiedTournaments.filter(result =>
-                result.individual?.rank === 1 || result.teams.some(team => team.rank === 1)).length);
+                (result.individual?.rank === 1 && !result.individual.tiedFirst) || result.teams.some(team => team.rank === 1 && !team.tied)).length);
         }
+        if (this.states.tournament() === 'ready') add('Recorded tournament round wins',
+            this.tournaments().reduce((sum, event) => sum + event.roundWins, 0));
+        if (this.states.pickup() === 'ready') add('Recorded pickup game sets', this.pickups().reduce((sum, session) => sum + session.sets, 0));
         if (this.states.pickup() === 'ready' && this.pickupScoreCount()) {
             add('Scored pickup games', this.pickupScoreCount());
+            const scored = this.pickups().filter(session => session.scoredGames && session.recordedPoints != null);
+            if (scored.length) cards.push({label: 'Average recorded pickup score',
+                value: (scored.reduce((sum, session) => sum + session.recordedPoints, 0) /
+                    scored.reduce((sum, session) => sum + session.scoredGames, 0)).toFixed(2)});
             cards.push({label: 'Pickup wins / losses', value: this.pickupWins() + ' / ' + this.pickupLosses()});
         }
         return cards;
@@ -386,19 +437,15 @@ export class OverallPlayerProfileComponent {
         const mode = settings['standingsType'] === 'matchup' ? 'matchup' : 'round';
         const individual = canRank ? (mode === 'matchup'
             ? this.players.getStandingsByLeagueMatchup(activity.name, true)
-            : this.players.getStandingsByLeague(activity.name, true)).pipe(timeout(20000), mergeMap(result => {
-                const rows = result.playerScores ?? [];
-                const player = rows.find(row => row.playerId === id && row.scores.length);
-                if (!player) return of(null);
-                const standings = rankKingQueenResults(result, settings, player.isMale, tournament && activity.tournamentStatus === 'Ended');
-                const place = standings.findIndex(row => row.playerId === id);
-                return of({division: player.isMale ? 'King' : 'Queen', rank: place + 1, fieldSize: standings.length,
-                    score: standings[place].totalScore, total: player.scores.reduce((sum, score) => sum + score.score, 0)});
-        }), catchError(() => of(undefined))) : of(null);
+            : this.players.getStandingsByLeague(activity.name, true)).pipe(timeout(20000), map(result =>
+                playerFinish(result, settings, id, tournament && activity.tournamentStatus === 'Ended')),
+                catchError(() => of(undefined))) : of(null);
         const teams = (fixedTournament ? activity.teamIds?.length === 1 : !tournament && supportsFixedTeams(activity.format) && activity.teamIds?.length)
             ? this.stats.getLeagueStandings(activity.id).pipe(timeout(20000), mergeMap((rows: SavedTeamStanding[]) => of(
                 rows.filter(row => activity.teamIds.includes(row.teamId) && row.wins + row.losses > 0).map(row => ({
-                    ...row, rank: rankSavedTeamDivision(rows, row.division).find(candidate => candidate.teamId === row.teamId).rank
+                    ...row, rank: rankSavedTeamDivision(rows, row.division).find(candidate => candidate.teamId === row.teamId).rank,
+                    tied: rows.some(candidate => candidate.teamId !== row.teamId && candidate.division === row.division &&
+                        candidate.wins === row.wins && candidate.totalPoints === row.totalPoints)
                 }))
             )), catchError(() => of(undefined))) : of([]);
         return forkJoin({individual, teams}).pipe(mergeMap(result => of({
@@ -415,6 +462,7 @@ export class OverallPlayerProfileComponent {
         this.pickups.set([]);
         this.legacyPickupDates.set(0);
         this.performance.set({});
+        this.seasons.set([]);
         this.pendingStandings.set(new Set());
         this.historySources.forEach(source => this.states[source].set('loading'));
     }
@@ -490,13 +538,14 @@ export class OverallPlayerProfileComponent {
                     const leagues = new Subject<Activity[]>();
                     const tournaments = new Subject<Activity[]>();
                     const activity = (category: number) => http.get<ActivityHistory>('/api/player-activity/' + id,
-                        {params: {category}});
+                        {params: category === 1 ? {category, performance: true} : {category}});
                     return merge(
                         this.loadStandings(leagues, id),
                         this.loadStandings(tournaments, id),
                         this.load('events', () => activity(1), history => {
                             const entries = history.activities.filter(event => event.activityType === 1);
                             this.leagues.set(entries);
+                            this.seasons.set(history.seasons ?? []);
                             leagues.next([...entries].sort((a, b) => Number(!!b.kingQueenFinal) - Number(!!a.kingQueenFinal)));
                         }),
                         this.load('tournament', () => activity(2), history => {
@@ -507,7 +556,7 @@ export class OverallPlayerProfileComponent {
                             this.legacyPickups.set(history.activities.filter(event => event.activityType === 3 && event.participated));
                             this.legacyPickupDates.set(history.legacyPickupDates);
                         }),
-                        this.load('archive', () => http.get<ArchivedFinish[]>('/api/historical-seasons/players/' + id), archive => this.archive.set(archive)),
+                        this.load('archive', () => http.get<ArchivedFinish[]>('/api/historical-seasons/players/' + id, {params: {weekly: true}}), archive => this.archive.set(archive)),
                         this.load('pickup', () => signedIn ? http.get<PickupHistory[]>('/api/pickup/players/' + id + '/history') : of([]),
                             pickups => this.pickups.set(pickups))
                     );

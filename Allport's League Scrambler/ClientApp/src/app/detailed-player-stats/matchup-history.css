@@ -1,0 +1,56 @@
+.round-score-tiles {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: .4rem;
+    width: min(100%, 29.1rem);
+    margin: 0 auto;
+    padding: 0;
+    list-style: none;
+}
+
+.round-score-tile {
+    flex: 0 1 5.5rem;
+    min-width: 0;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    padding: .3rem .4rem;
+    border: 1px solid var(--hub-border, #d8e0ed);
+    border-radius: .3rem;
+    background: var(--hub-section, #f5f8fc);
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+    text-align: center;
+}
+
+.round-score-game, .round-score-result, .matchup-source, .compact-note {
+    font-size: .8125rem;
+    color: var(--hub-muted, #596575);
+}
+
+.round-score-value {
+    font-size: 1.125rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-block: .15rem;
+}
+
+.inline-teammates, .inline-teammates ul, .inline-teammates li, .matchup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: .15rem .4rem;
+}
+
+.inline-teammates { margin-top: .45rem; font-size: .875rem; }
+.inline-teammates ul { list-style: none; padding: 0; margin: 0; }
+.inline-teammates li { min-width: 0; }
+.inline-teammates a { overflow-wrap: anywhere; }
+.round-score-value:is(a), .inline-teammates a { color: var(--hub-link, #284f8e); text-decoration: underline; }
+.inline-teammates .male-name { color: var(--hub-male-foreground, #284f8e); }
+.inline-teammates .female-name { color: var(--hub-female-foreground, #284f8e); }
+.matchup-actions { align-items: start; gap: .15rem .55rem; margin-top: .2rem; }
+.matchup-source summary { min-height: 36px; padding: .45rem .3rem; font-weight: 400; }
+.matchup-source p, .compact-note { margin: 0 0 .3rem; text-align: center; }

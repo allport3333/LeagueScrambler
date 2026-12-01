@@ -636,17 +636,21 @@ namespace Allport_s_League_Scrambler.Controllers
                 var rounds = await (from score in context.KingQueenRoundScores.AsNoTracking()
                     join team in context.KingQueenTeam on score.KingQueenTeamId equals team.Id
                     where team.LeagueID == leagueId && context.KingQueenPlayer.Any(m => m.PlayerId == playerId && m.KingQueenTeamId == team.Id)
-                    select new ProfileRound { ScoreId = score.Id, Id = team.Id, RoundNumber = score.RoundId,
-                        RoundScore = score.RoundScore, RoundWon = score.RoundWon, ScrambleNumber = team.ScrambleNumber, DateOfTeam = team.DateOfTeam })
+                    select new { Eligible = team.ScrambleWithScoresToBeSaved &&
+                        !context.TournamentRounds.Any(round => round.LeagueId == team.LeagueID &&
+                            round.ScrambleNumber == team.ScrambleNumber && round.VoidedAtUtc != null),
+                        Round = new ProfileRound { ScoreId = score.Id, Id = team.Id, RoundNumber = score.RoundId,
+                            RoundScore = score.RoundScore, RoundWon = score.RoundWon, ScrambleNumber = team.ScrambleNumber, DateOfTeam = team.DateOfTeam } })
                     .ToListAsync();
-                var teamIds = rounds.Select(r => r.Id).Distinct().ToList();
+                var teamIds = rounds.Select(r => r.Round.Id).Distinct().ToList();
                 var members = await (from member in context.KingQueenPlayer.AsNoTracking()
                     join team in context.KingQueenTeam on member.KingQueenTeamId equals team.Id
                     join player in context.Players on member.PlayerId equals player.Id
                     where team.LeagueID == leagueId && teamIds.Contains(team.Id) && member.PlayerId != playerId
                     select new ProfileMember { Id = team.Id, PlayerId = player.Id, PlayerName = player.FirstName + " " + player.LastName,
                         IsMale = player.IsMale, ScrambleNumber = team.ScrambleNumber }).ToListAsync();
-                return Ok(PlayerProfileStatistics.KingQueen(playerId, rounds, members));
+                var performance = PlayerSeasonPerformance.KingQueen(rounds.Where(row => row.Eligible).Select(row => row.Round));
+                return Ok(PlayerProfileStatistics.KingQueen(playerId, rounds.Select(row => row.Round), members, performance));
             }
         }
     }

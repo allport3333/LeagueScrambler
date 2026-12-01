@@ -1,25 +1,44 @@
 import { onLeagueResume } from '../pwa/pending-work.service';
 import { Component, Input, OnChanges, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
-import { Subscription } from 'rxjs';
+import { forkJoin, map, of, Subscription, switchMap } from 'rxjs';
+import { HttpClient } from '@angular/common/http';
+import { PlayerService } from '../services/player.service';
+import { playerFinish, PlayerFinish } from '../player-performance';
 import { StatisticsService } from '../services/statistics.service';
 @Component({
-    selector: 'app-detailed-player-stats', templateUrl: './detailed-player-stats.component.html', styleUrls: ['../player-stats-tabs/profile-statistics.shared.css', './grouped-rounds.css'],
+    selector: 'app-detailed-player-stats', templateUrl: './detailed-player-stats.component.html', styleUrls: ['../player-stats-tabs/profile-statistics.shared.css', './grouped-rounds.css', './matchup-history.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false
 })
 export class DetailedPlayerStatsComponent implements OnChanges, OnDestroy {
  @Input() playerId: number; @Input() leagueId: number;
  loading = false; error = ''; performanceStats: any = null; history: any[] = []; detailedGroups: any[] = []; teammates: any[] = [];
+ seasonFinish: PlayerFinish | null = null;
+ seasonSettings: Record<string, string> = {};
+ seasonFinal = false;
  private request: Subscription; private version = 0; private sortField = ''; private sortAscending = true;
- constructor(private statistics: StatisticsService) { onLeagueResume(() => { if (!this.loading) this.loadDetailedPerformanceStats(this.leagueId); }); }
+ constructor(private statistics: StatisticsService, private http: HttpClient, private players: PlayerService) { onLeagueResume(() => { if (!this.loading) this.loadDetailedPerformanceStats(this.leagueId); }); }
  ngOnChanges() { this.loadDetailedPerformanceStats(this.leagueId); }
  loadDetailedPerformanceStats(leagueId: number) {
   if (this.request) { this.request.unsubscribe(); } const version = ++this.version;
   this.performanceStats = null; this.history = []; this.detailedGroups = []; this.teammates = []; this.error = ''; this.loading = false;
   if (!this.playerId || !leagueId) { return; } this.loading = true;
-  this.request = this.statistics.getDetailedPerformanceStats(this.playerId, leagueId).subscribe(data => {
+  const playerId = this.playerId;
+  this.request = forkJoin({
+   data: this.statistics.getDetailedPerformanceStats(playerId, leagueId),
+   history: this.http.get<{ activities: { name: string; standingsSettings: Record<string, string>; kingQueenFinal: boolean }[] }>(
+    '/api/player-activity/' + playerId, {params: {category: 1, seasonId: leagueId}})
+  }).pipe(switchMap(({data, history}) => {
+   const season = history.activities?.[0];
+   if (!season || !data?.seasonPerformance?.matchups.length) return of({data, finish: null, settings: {}, final: false});
+   const settings = season.standingsSettings ?? {};
+   const standings = settings['standingsType'] === 'matchup'
+    ? this.players.getStandingsByLeagueMatchup(season.name, true) : this.players.getStandingsByLeague(season.name, true);
+   return standings.pipe(map(result => ({data, settings, final: season.kingQueenFinal, finish: playerFinish(result, settings, playerId)})));
+  })).subscribe(({data, finish, settings, final}) => {
    if (version !== this.version) { return; } this.loading = false;
    if (!data || !Array.isArray(data.individualRounds) || !Array.isArray(data.scrambleTotals)) { this.error = 'The historical statistics response is incomplete.'; return; }
+   this.seasonFinish = finish; this.seasonSettings = settings; this.seasonFinal = final;
    this.performanceStats = data; this.teammates = (data.teammateCounts || []).slice();
    this.history = data.scrambleTotals.map(matchup => {
     const rounds = data.individualRounds.filter(r => r.scrambleNumber === matchup.scrambleNumber).slice().sort((a,b) => a.roundNumber-b.roundNumber || a.id-b.id || (a.scoreId||0)-(b.scoreId||0));

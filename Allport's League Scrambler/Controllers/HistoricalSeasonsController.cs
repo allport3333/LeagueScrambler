@@ -67,14 +67,19 @@ namespace Allport_s_League_Scrambler.Controllers
         }
 
         [HttpGet("players/{playerId:int}")]
-        public IActionResult PlayerSeasons(int playerId) => Ok(Read(@"
-            SELECT s.Slug, s.Name, p.Division, p.Rank, p.Score, p.Total, TRY_CONVERT(int, JSON_VALUE(s.Payload,'$.sourceLeagueId'))
+        public IActionResult PlayerSeasons(int playerId, bool weekly = false) => Ok(Read(@"
+            SELECT s.Slug, s.Name, p.Division, p.Rank, p.Score, p.Total, TRY_CONVERT(int, JSON_VALUE(s.Payload,'$.sourceLeagueId')),
+                p.Weeks
             FROM dbo.HistoricalSeason s
             CROSS APPLY OPENJSON(s.Payload,'$.players') WITH (
                 PlayerId int '$.playerId', Division nvarchar(16) '$.division', Rank int '$.rank',
-                Score decimal(19,4) '$.score', Total decimal(19,4) '$.total') p
+                Score decimal(19,4) '$.score', Total decimal(19,4) '$.total', Weeks nvarchar(max) '$.weeks' AS JSON) p
             WHERE p.PlayerId = @value AND " + Accessible + " ORDER BY s.SeasonYear DESC, s.Name",
-            row => new { slug = row.GetString(0), name = row.GetString(1), division = row.GetString(2),
+            row => weekly ? (object)new { slug = row.GetString(0), name = row.GetString(1), division = row.GetString(2),
+                rank = row.GetInt32(3), score = row.GetDecimal(4), total = row.GetDecimal(5),
+                sourceLeagueId = row.IsDBNull(6) ? (int?)null : row.GetInt32(6),
+                weeks = row.IsDBNull(7) ? null : JArray.Parse(row.GetString(7)) } :
+                new { slug = row.GetString(0), name = row.GetString(1), division = row.GetString(2),
                 rank = row.GetInt32(3), score = row.GetDecimal(4), total = row.GetDecimal(5),
                 sourceLeagueId = row.IsDBNull(6) ? (int?)null : row.GetInt32(6) }, playerId));
 

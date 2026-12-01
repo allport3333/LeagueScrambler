@@ -1,3 +1,4 @@
+import { KingQueenSeasonPerformanceComponent } from './king-queen-season-performance.component';
 import { TournamentRouteReuse } from './tournament-route-reuse';
 import { MatchupPrintSheetComponent, MatchupPrintSixComponent } from './matchup-print-sheet.component';
 import { MatRadioModule } from '@angular/material/radio';
@@ -139,7 +140,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         WorkspaceRouteComponent,
         LeagueManagementDeniedComponent
     ],
-    bootstrap: [AppComponent], imports: [BrowserModule, WizardStepsComponent, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
+    bootstrap: [AppComponent], imports: [KingQueenSeasonPerformanceComponent, BrowserModule, WizardStepsComponent, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
         EventHomeComponent,
         EventFacilityComponent,
         FacilityPickerComponent,
