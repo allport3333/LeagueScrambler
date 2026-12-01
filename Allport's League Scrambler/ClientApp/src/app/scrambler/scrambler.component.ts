@@ -601,6 +601,18 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             seen.add(key(plan));
             options.push({title: 'Maximum team size ' + size, plan});
         }
+        if (!current || current.matchups > this.nightMaximumCourts) {
+            const mostPlayers = options.reduce((best, option) => !best || option.plan.assigned > best.plan.assigned ? option : best, undefined);
+            if (mostPlayers) mostPlayers.title = 'Maximum Participation';
+        }
+        const gamesOf = (plan: ReturnType<ScramblerComponent['nightPlan']>, size: number) =>
+            plan?.breakdown.find(pair => pair.first === size && pair.second === size)?.count ?? 0;
+        for (const size of [3, 4]) {
+            const best = options.filter(option => option.title.startsWith('Maximum team size') &&
+                gamesOf(option.plan, size) > gamesOf(current, size))
+                .sort((a, b) => gamesOf(b.plan, size) - gamesOf(a.plan, size))[0];
+            if (best) best.title = 'More ' + size + ' Player Games';
+        }
         return {roster: options.filter(option => !option.plan.extraByes), byes: options.filter(option => option.plan.extraByes)};
     }
 

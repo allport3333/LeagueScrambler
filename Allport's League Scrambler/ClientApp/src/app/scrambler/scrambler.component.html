@@ -332,28 +332,39 @@ Apply Top Players (Male Standings)
 </ng-template>
 @if (nightStep === 2) {
   <section class="night-preparation">
-    @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
+    <ng-template #compositionCard let-plan let-title="title" let-alternative="alternative">
+      <article class="night-plan-card" [class.night-current-composition]="!alternative">
+        @if (alternative) { <h4>{{ title }}</h4> }
+        @else { <h3>{{ title }}</h3> }
+        <p class="night-game-total"><strong>{{ plan.matchups }}</strong> {{ plan.matchups === 1 ? 'Game' : 'Games' }}</p>
+        <ul class="night-matchup-breakdown">
+          @for (pair of plan.breakdown; track $index) {
+            <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
+          }
+        </ul>
+        @if (plan.pairingMayVary) { <small class="night-game-support">Example pairing. Actual pairings may vary.</small> }
+        <dl class="night-plan-stats" aria-label="Team configuration details">
+          <div><dt>Players Participating</dt><dd>{{ plan.assigned }}</dd></div>
+          <div><dt>Teams</dt><dd>{{ plan.teams }}</dd></div>
+          <div><dt>Courts Used</dt><dd>{{ plan.matchups }} of {{ nightMaximumCourts }}</dd></div>
+          <div><dt>Byes</dt><dd>{{ plan.byes }}</dd></div>
+        </dl>
+        @if (alternative) {
+          <p class="night-game-support">Maximum team size {{ plan.size }}
+            @if (plan.extraByes) { &middot; Mark {{ plan.extraByes }} additional byes in Step 5 }
+          </p>
+          <button mat-stroked-button type="button" (click)="applyNightSuggestion(plan)">Use configuration</button>
+        }
+      </article>
+    </ng-template>
+    @if (nightAttendanceBusy) { <p role="status">Loading sign-ins&hellip;</p> }
     @else {
       @let plan = nightConfigurationEstimate;
-      <dl class="night-config-stats" aria-label="Current team configuration">
-        <div><dt>{{ nightUsesSelectedRoster ? 'Players selected' : 'Players signed in' }}</dt><dd>{{ nightConfigurationRoster.length }}</dd></div>
-        <div><dt>Courts used</dt><dd>{{ !nightCapacityError && plan ? plan.matchups + ' of ' + nightMaximumCourts : '–' }}</dd></div>
-        <div><dt>Teams</dt><dd>{{ plan?.teams ?? '–' }}</dd></div>
-        <div class="night-matchup-total"><dt>Matchups</dt><dd>{{ plan?.matchups ?? '–' }}</dd></div>
-        <div><dt>Players participating</dt><dd>{{ nightCapacityError ? '–' : plan?.assigned ?? '–' }}</dd></div>
-        <div><dt>Byes</dt><dd>{{ nightCapacityError ? '–' : plan?.byes ?? '–' }}</dd></div>
-      </dl>
-      @if (nightCapacityError) { <p class="night-config-warning" role="status">{{ nightCapacityError }}</p> }
+      @let issue = nightCapacityError;
+      <p class="night-selected-total">{{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'players selected' : 'players signed in' }}</p>
+      @if (issue) { <p class="night-config-warning" role="status">{{ issue }}</p> }
       @else if (plan) {
-        <section class="night-current-composition">
-          <h3 class="night-suggestion-heading">Team Composition</h3>
-          @if (plan.pairingMayVary) { <small>Example pairing</small> }
-          <ul class="night-matchup-breakdown">
-            @for (pair of plan.breakdown; track $index) {
-              <li>{{ pair.count }} {{ pair.count === 1 ? 'matchup' : 'matchups' }} of {{ pair.first }} vs {{ pair.second }}</li>
-            }
-          </ul>
-        </section>
+        <ng-container *ngTemplateOutlet="compositionCard; context: {$implicit: plan, title: 'Team Composition'}" />
       }
     }
     @if (nightAttendanceError) {
@@ -363,31 +374,13 @@ Apply Top Players (Male Standings)
     @let suggestions = nightSuggestions;
     <ng-template #suggestionCards let-options>
       <div class="night-preparation-grid night-suggestions-grid">
-        @for (option of options; track option.title) {
-          <article>
-            <h4>{{ option.title }}</h4>
-            <p class="night-game-total"><strong>{{ option.plan.matchups }}</strong> {{ option.plan.matchups === 1 ? 'game' : 'games' }}</p>
-            @if (option.plan.pairingMayVary) { <small>Example pairing</small> }
-            <ul class="night-matchup-breakdown">
-              @for (pair of option.plan.breakdown; track $index) {
-                <li>{{ pair.count }} {{ pair.count === 1 ? 'game' : 'games' }} of {{ pair.first }} vs {{ pair.second }}</li>
-              }
-            </ul>
-            <p class="night-game-support">{{ option.plan.assigned }} playing · {{ option.plan.matchups }} courts
-              @if (option.plan.byes) { · {{ option.plan.byes }} byes }
-            </p>
-            <details><summary>Details</summary>
-              <p>{{ option.plan.teams }} teams. The generator checks player balance and teammate restrictions.</p>
-              @if (option.plan.extraByes) { <p>Mark {{ option.plan.extraByes }} additional byes in Step 5 to use this option.</p> }
-              @if (option.plan.pairingMayVary) { <p>Actual pairings can differ from this example.</p> }
-            </details>
-            <button mat-stroked-button type="button" (click)="applyNightSuggestion(option.plan)">Use configuration</button>
-          </article>
+        @for (option of options; track option.plan.size) {
+          <ng-container *ngTemplateOutlet="compositionCard; context: {$implicit: option.plan, title: option.title, alternative: true}" />
         }
       </div>
     </ng-template>
     @if (suggestions.roster.length) {
-      <h3 class="night-suggestion-heading">Suggested configurations</h3>
+      <h3 class="night-suggestion-heading">Suggested Configurations</h3>
       <ng-container *ngTemplateOutlet="suggestionCards; context: {$implicit: suggestions.roster}" />
     }
     @if (suggestions.byes.length) {

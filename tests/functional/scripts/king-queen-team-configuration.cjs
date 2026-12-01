@@ -50,14 +50,19 @@ withPickupTestHost(async origin => {
         let saved = await json('put', night, {version: null, step: 2, configuration: JSON.stringify(settings), complete: false});
         const page = await context.newPage();
         await page.goto(origin + '/king-queen/' + league.id + '/wizard?date=' + date);
-        const stat = label => page.locator('.night-config-stats div').filter({has: page.getByText(label, {exact: true})}).locator('dd');
+        const stat = label => page.locator('.night-current-composition .night-plan-stats div').filter({has: page.getByText(label, {exact: true})}).locator('dd');
         const courts = page.getByLabel('Maximum Courts Available');
         await expect(stat('Teams')).toHaveText('16');
-        await expect(stat('Matchups')).toHaveText('8');
-        await expect(stat('Courts used')).toHaveText('8 of 10');
-        await expect(stat('Players participating')).toHaveText('76');
+        const card = page.locator('.night-current-composition');
+        await expect(card.locator('.night-game-total')).toHaveText('8 Games');
+        await expect(card.locator('.night-matchup-breakdown li')).toHaveText(['6 games of 5 vs 5', '2 games of 4 vs 4']);
+        await expect(card.getByRole('button', {name: 'Use configuration'})).toHaveCount(0);
+        await expect(stat('Courts Used')).toHaveText('8 of 10');
+        await expect(stat('Players Participating')).toHaveText('76');
         await expect(page.getByRole('heading', {name: 'Team Composition'})).toBeVisible();
         await expect(page.locator('.night-suggestions-grid')).toHaveCount(0);
+        await courts.fill('8');
+        await expect(stat('Courts Used')).toHaveText('8 of 8');
         const evidence = mkdtempSync(path.join(tmpdir(), 'leaguehub-fixed-teams-'));
         for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
             await page.setViewportSize({width, height: 940});
@@ -66,18 +71,25 @@ withPickupTestHost(async origin => {
         }
         await courts.fill('7');
         await expect(page.getByText('16 teams require 8 courts. Only 7 courts are available.', {exact: true})).toBeVisible();
-        await expect(stat('Teams')).toHaveText('16');
+        await expect(page.getByRole('combobox', {name: 'Number of Teams'})).toContainText('16');
+        await expect(card).toHaveCount(0);
         await courts.fill('10');
         await page.getByText('Maximum Team Size', {exact: true}).first().click();
         await expect(stat('Teams')).toHaveText('20');
-        await expect(stat('Courts used')).toHaveText('10 of 10');
+        await expect(stat('Courts Used')).toHaveText('10 of 10');
         await expect(page.locator('.night-suggestions-grid')).toHaveCount(0);
         await page.getByRole('checkbox', {name: 'No Byes'}).uncheck();
-        await expect(page.getByText('Options that require byes', {exact: true})).toBeVisible();
+        await page.getByText('Options that require byes', {exact: true}).click();
+        const alternatives = page.locator('.night-suggestions-grid .night-plan-card');
+        await expect(alternatives.first().getByRole('button', {name: 'Use configuration'})).toBeVisible();
+        await expect(alternatives.first().locator('.night-plan-stats')).toContainText('Courts Used');
+        await page.setViewportSize({width: 768, height: 940});
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({path: path.join(evidence, 'size-alternatives-768.png'), fullPage: true});
         await page.getByText('Number of Teams', {exact: true}).first().click();
         await expect(stat('Teams')).toHaveText('16');
         await page.reload();
-        await expect(stat('Courts used')).toHaveText('8 of 10');
+        await expect(stat('Courts Used')).toHaveText('8 of 10');
         await expect(page.getByRole('checkbox', {name: 'No Byes'})).toBeChecked();
 
         const teamsFor = count => Array.from({length: count}, (_, index) => ids.filter((_, i) => i % count === index));

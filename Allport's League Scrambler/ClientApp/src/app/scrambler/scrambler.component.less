@@ -1064,16 +1064,18 @@ button[disabled].apply-top-button {
 
 .night-court-limit { display: flex; width: min(100%, 15rem); margin: .65rem auto 0; }
 
-.night-config-stats, .night-suggestion-stats { display: grid; gap: .4rem; margin: 0; text-align: center; }
-.night-config-stats { width: min(100%, 58rem); margin-inline: auto; grid-template-columns: repeat(6,minmax(0,1fr)); }
-.night-config-stats div, .night-suggestion-stats div { display: flex; flex-direction: column-reverse; justify-content: center; gap: .15rem; padding: .4rem .25rem; border-radius: .35rem; background: var(--hub-section,#e8eff7); }
-.night-config-stats dt, .night-suggestion-stats dt { font-size: .8rem; }
-.night-config-stats dd, .night-suggestion-stats dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
-.night-config-stats .night-matchup-total dd { font-size: 1.4rem; }
-.night-current-composition { display: grid; justify-items: center; gap: .3rem; }
-.night-current-composition h3 { margin: 0; }
-.night-suggestion-stats dd { font-size: 1.6rem; }
-.night-suggestion-stats { width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.night-preparation .night-plan-card {
+    display: flex; flex-direction: column; align-items: center; gap: .5rem; min-width: 0;
+    padding: .85rem; border: 1px solid var(--hub-border,#ccd6e0); border-radius: .6rem;
+    background: var(--hub-surface,Canvas); text-align: center;
+}
+.night-current-composition { width: min(100%, 28rem); margin-inline: auto; }
+.night-selected-total { text-align: center; color: var(--hub-muted,#52677c); }
+.night-plan-card .night-matchup-breakdown { font-weight: 650; }
+.night-plan-stats { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .35rem; width: 100%; margin: .2rem 0 0; }
+.night-plan-stats div { display: flex; flex-direction: column-reverse; gap: .1rem; padding: .3rem; border-radius: .35rem; background: var(--hub-section,#e8eff7); }
+.night-plan-stats dt { font-size: .78rem; }
+.night-plan-stats dd { margin: 0; font-weight: 700; }
 .night-preparation-grid:has(article) { width: min(100%, 64rem); margin-inline: auto; }
 .night-preparation-grid article { align-items: center; text-align: center; }
 .night-preparation-grid article details { width: 100%; }
@@ -1081,7 +1083,6 @@ button[disabled].apply-top-button {
 .night-matchup-breakdown { list-style: none; padding: 0; margin: 0; }
 .night-config-warning { text-align: center; }
 @media (max-width: 660px) {
-    .night-config-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
     .night-preparation-grid:has(article) { grid-template-columns: 1fr; }
     .night-preparation-grid article button { width: 100%; }
 }
@@ -1090,7 +1091,6 @@ button[disabled].apply-top-button {
 .night-no-byes p, .night-game-support { font-size: .85rem; color: var(--hub-muted,#52677c); }
 .night-game-total { display: grid; line-height: 1.15; }
 .night-game-total strong { font-size: 2rem; }
-.night-suggestions-grid .night-matchup-breakdown { font-weight: 650; }
 .night-optional-byes { width: min(100%,64rem); margin-inline: auto; }
 .night-optional-byes > p { margin-block: .5rem; }
 

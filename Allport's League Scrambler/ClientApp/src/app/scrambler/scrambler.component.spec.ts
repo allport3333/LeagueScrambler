@@ -51,6 +51,7 @@ describe('Scrambler setup after framework migration', () => {
   const suggestions = component.nightSuggestions;
   expect(suggestions.roster).toHaveLength(0);
   expect(suggestions.byes.length).toBeGreaterThan(0);
+  expect(suggestions.byes.some(option => option.title === 'More 3 Player Games')).toBe(true);
   for (const {plan} of suggestions.byes) {
     expect(plan.breakdown.every(pair => pair.first <= 4 && pair.second <= 4)).toBe(true);
     expect(plan.matchups).toBeLessThanOrEqual(10);
@@ -61,7 +62,8 @@ describe('Scrambler setup after framework migration', () => {
   component.nightMaximumCourts = 8;
   expect(component.nightCapacityError).toContain('12 cannot fit');
   component.nightNoByes = false;
-  const {plan} = component.nightSuggestions.byes[0];
+  const {plan, title} = component.nightSuggestions.byes[0];
+  expect(title).toBe('Maximum Participation');
   component.applyNightSuggestion(plan);
   expect(component.teamConfigurationMode).toBe('size');
   expect(component.nightTargetPlaying).toBe(64);
