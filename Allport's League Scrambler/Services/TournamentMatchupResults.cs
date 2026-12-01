@@ -35,9 +35,9 @@ namespace Allport_s_League_Scrambler.Services
             IsComplete(teams, games) ? "completed" :
                 teams.Any(team => team.KingQueenRoundScores.Count > 0) ? "partial" : "unplayed";
 
-        public static string TournamentStatus(int total, int generated, int completed, int step) =>
+        public static string TournamentStatus(int total, int generated, int completed, int step, bool isActive = true) =>
             total > 0 && completed == total ? "Completed" :
-                generated > 0 ? "In Progress" : step >= 6 ? "Ready" : "Setup In Progress";
+                !isActive ? "Ended" : generated > 0 ? "In Progress" : step >= 6 ? "Ready" : "Setup In Progress";
 
         private static bool HasAllGames(KingQueenTeam team, int games) =>
             team.KingQueenRoundScores.Count == games &&

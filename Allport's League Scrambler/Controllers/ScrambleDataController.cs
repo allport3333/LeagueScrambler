@@ -2111,8 +2111,9 @@ namespace Allport_s_League_Scrambler.Controllers
                 ? System.Text.Json.JsonSerializer.Deserialize<TournamentRoundSettings>(config.RoundSettingsJson).NumberOfRounds : 0;
             var matched = teams.ToLookup(team => team.ScrambleNumber);
             var completed = rounds.Count(round => Services.TournamentMatchupResults.IsComplete(matched[round.ScrambleNumber], round.GamesPerMatchup));
+            var isActive = await db.Leagues.AnyAsync(row => row.ID == leagueId && row.IsActive);
             return new SavedTournamentProgress(completed, total,
-                Services.TournamentMatchupResults.TournamentStatus(total, rounds.Count, completed, config?.WorkflowStep ?? 1));
+                Services.TournamentMatchupResults.TournamentStatus(total, rounds.Count, completed, config?.WorkflowStep ?? 1, isActive));
         }
 
         [HttpGet("[action]/{leagueID}")]

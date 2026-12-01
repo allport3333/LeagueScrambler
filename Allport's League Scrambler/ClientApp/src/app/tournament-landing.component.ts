@@ -202,7 +202,7 @@ export class TournamentLandingComponent {
     tournamentsExist = false;
 
     suggestedAction(event: ManagedTournament): string {
-        if (event.status === 'Completed') return 'Next: review the results.';
+        if (event.status === 'Completed' || event.status === 'Ended') return 'Next: review the results.';
         if (event.generated) return 'Next: review matchups or record scores.';
         if (event.legacyScrambles) return 'Next: open the workspace to review historical standings.';
         const actions = ['confirm the tournament details', 'add participants', 'set up teams and rounds',

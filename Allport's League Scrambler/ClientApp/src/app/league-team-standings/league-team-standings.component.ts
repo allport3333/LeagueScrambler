@@ -1,3 +1,4 @@
+import { compareTeamStandings } from './team-standings-order';
 import { onLeagueResume } from '../pwa/pending-work.service';
 import { Component, Input, OnChanges, OnDestroy, ChangeDetectionStrategy, ElementRef, SimpleChanges, inject } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
@@ -148,16 +149,7 @@ export class LeagueTeamStandingsComponent implements OnChanges, OnDestroy {
 
             // Sorting logic: First by wins (desc), then by totalPoints (desc)
             this.divisions[division] = this.divisions[division]
-                .sort((a, b) => {
-
-                    if (b.wins !== a.wins) {
-                        return b.wins - a.wins; // Primary sort by wins (desc)
-                    }
-                    if (b.totalPoints !== a.totalPoints) {
-                        return b.totalPoints - a.totalPoints; // Secondary sort by totalPoints (desc)
-                    }
-                    return 0; // If wins and totalPoints are equal, maintain current order
-                })
+                .sort(compareTeamStandings)
                 .map((team, index) => {
                     return {
                         ...team,

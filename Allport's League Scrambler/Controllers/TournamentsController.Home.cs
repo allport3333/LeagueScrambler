@@ -23,9 +23,10 @@ public partial class TournamentsController
     public async Task<IActionResult> HomeSummary(int leagueId)
     {
         await using var db = new DataContext();
-        var name = await db.Leagues.Where(row => row.ID == leagueId && row.EventTypeId == 2)
-            .Select(row => row.LeagueName).SingleOrDefaultAsync();
-        if (name == null) return NotFound();
+        var eventRow = await db.Leagues.Where(row => row.ID == leagueId && row.EventTypeId == 2)
+            .Select(row => new { row.LeagueName, row.IsActive }).SingleOrDefaultAsync();
+        if (eventRow == null) return NotFound();
+        var name = eventRow.LeagueName;
         if (!await CanViewTournamentRounds(db, leagueId)) return Forbid();
 
         var canManage = LeagueAccess.CanManage(User, db, leagueId);
@@ -56,8 +57,8 @@ public partial class TournamentsController
         }).ToArray();
         var completed = progress.Count(round => round.Status == "completed");
         var total = details?.RoundSettingsJson != null ? DecodeSettings(details).NumberOfRounds : (int?)null;
-        var status = details == null && rounds.Count == 0 ? null :
-            TournamentMatchupResults.TournamentStatus(total ?? rounds.Count, rounds.Count, completed, details?.WorkflowStep ?? 1);
+        var status = eventRow.IsActive && details == null && rounds.Count == 0 ? null :
+            TournamentMatchupResults.TournamentStatus(total ?? rounds.Count, rounds.Count, completed, details?.WorkflowStep ?? 1, eventRow.IsActive);
         var wins = TournamentMatchupResults.WinsByPlayer(rounds, teams);
         var standings = teams.Where(t => t.KingQueenRoundScores.Count > 0)
             .SelectMany(t => t.KingQueenPlayers.Select(p => p.Player)).DistinctBy(p => p.Id)

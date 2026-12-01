@@ -20,9 +20,10 @@ namespace Allport_s_League_Scrambler.Controllers
         public async Task<IActionResult> Read(int leagueId)
         {
             await using var db = new DataContext();
-            var name = await db.Leagues.Where(league => league.ID == leagueId && league.EventTypeId == 2)
-                .Select(league => league.LeagueName).SingleOrDefaultAsync();
-            if (name == null) return NotFound();
+            var eventRow = await db.Leagues.Where(league => league.ID == leagueId && league.EventTypeId == 2)
+                .Select(league => new { league.LeagueName, league.IsActive }).SingleOrDefaultAsync();
+            if (eventRow == null) return NotFound();
+            var name = eventRow.LeagueName;
             if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
             var details = await db.TournamentConfigurations.AsNoTracking().SingleOrDefaultAsync(row => row.LeagueId == leagueId);
             var participants = await db.PlayersLeagues.Where(row => row.LeagueID == leagueId)
@@ -35,7 +36,7 @@ namespace Allport_s_League_Scrambler.Controllers
             var completed = active.Count(round => Services.TournamentMatchupResults.IsComplete(
                 teams[round.ScrambleNumber], round.GamesPerMatchup));
             var total = details?.RoundSettingsJson != null ? DecodeSettings(details).NumberOfRounds : 0;
-            var status = Services.TournamentMatchupResults.TournamentStatus(total, active.Length, completed, details?.WorkflowStep ?? 1);
+            var status = Services.TournamentMatchupResults.TournamentStatus(total, active.Length, completed, details?.WorkflowStep ?? 1, eventRow.IsActive);
             var hasRounds = rounds.Count != 0;
             return Ok(new { name, details, participants, hasRounds, status });
         }

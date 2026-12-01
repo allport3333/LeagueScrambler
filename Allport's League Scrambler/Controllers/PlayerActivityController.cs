@@ -22,6 +22,11 @@ public sealed class PlayerActivityController : ControllerBase
     {
         await using var db = new DataContext();
         var events = await Events(db, playerId);
+        var playerTeams = await (from member in db.LeagueTeamPlayer
+                                 join team in db.LeagueTeam on member.LeagueTeamId equals team.Id
+                                 where member.PlayerId == playerId
+                                 select new { team.LeagueID, team.Id }).Distinct().ToListAsync();
+        var teamIdsByLeague = playerTeams.ToLookup(team => team.LeagueID, team => team.Id);
         var assigned = await Assignments(db, playerId, events.Select(row => row.Id).ToArray())
             .Select(team => new { team.LeagueID, team.ScrambleNumber, team.DateOfTeam,
                 Games = team.KingQueenRoundScores.Count(), Wins = team.KingQueenRoundScores.Count(score => score.RoundWon == true) })
@@ -70,11 +75,14 @@ public sealed class PlayerActivityController : ControllerBase
                 ? checkIns[row.Id].Any(entry => DateOnly.FromDateTime(entry.DateTime) == configured)
                 : checkIns.Contains(row.Id);
             var firstTeamDate = teams.Select(team => (DateOnly?)DateOnly.FromDateTime(team.DateOfTeam)).Min();
+            var tournamentStatus = row.ActivityType == 2 ? TournamentStatus(row.Id, config) : null;
+            if (row.ActivityType == 2 && tournamentStatus != "Completed" && !row.IsActive)
+                tournamentStatus = "Ended";
             return new { row.Id, row.Name, row.ActivityType, row.IsActive, row.Format, row.IsSub, row.Registered,
                 Legacy = row.OriginalType == 1 && row.ActivityType != 1,
                 Participated = teams.Any() || checkedIn || (row.ActivityType == 1 && recordedLeagueEvents.Contains(row.Id)),
                 Assigned = teams.Any(), CheckedIn = checkedIn,
-                TournamentStatus = row.OriginalType == 2 ? TournamentStatus(row.Id, config) : null,
+                TournamentStatus = tournamentStatus, TeamIds = teamIdsByLeague[row.Id].ToArray(),
                 Date = configured == default ? firstTeamDate : configured,
                 Scrambles = teams.Select(team => team.ScrambleNumber).Distinct().Count(),
                 ScoredRounds = teams.Sum(team => team.Games), RoundWins = teams.Sum(team => team.Wins) };
@@ -112,6 +120,14 @@ public sealed class PlayerActivityController : ControllerBase
                 row.KingQueenPlayers.Any(player => player.PlayerId == playerId)).Select(row => row.LeagueID))
             .Union(db.Set<PlayerSignIn>().Where(row => row.PlayerId == playerId).Select(row => row.LeagueId))
             .Union(LeagueEvidence(db, playerId));
+        var hasClassifications = await HasClassifications(db);
+        var activeClassifications = hasClassifications
+            ? await db.HistoricalActivityClassifications.AsNoTracking().Where(entry => eventIds.Contains(entry.LeagueId))
+                .GroupBy(entry => new { entry.LeagueId, entry.OriginalType })
+                .Select(group => new { group.Key.LeagueId, group.Key.OriginalType,
+                    Type = group.OrderByDescending(entry => entry.Id).Select(entry => entry.ActivityType).First() })
+                .ToDictionaryAsync(entry => (entry.LeagueId, entry.OriginalType), entry => entry.Type)
+            : new Dictionary<(int, int), int>();
         var candidates = await db.Leagues.AsNoTracking().Where(row => eventIds.Contains(row.ID) &&
                 (!eventId.HasValue || row.ID == eventId.Value))
             .OrderByDescending(row => row.IsActive).ThenBy(row => row.LeagueName).Select(row => new {
@@ -119,15 +135,18 @@ public sealed class PlayerActivityController : ControllerBase
                 Registration = roster.Any(member => member.LeagueID == row.ID),
                 IsSub = roster.Any(member => member.LeagueID == row.ID && member.IsSub == true),
                 Member = db.PlayersLeagues.Any(member => member.LeagueID == row.ID &&
-                    db.UsersPlayer.Any(link => link.UserId == account && link.PlayerId == member.PlayerID)),
-                HistoricalType = db.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
-                    .OrderByDescending(entry => entry.Id).Select(entry => (int?)entry.ActivityType).FirstOrDefault()
+                    db.UsersPlayer.Any(link => link.UserId == account && link.PlayerId == member.PlayerID))
             }).ToListAsync();
 
         return candidates.Where(row => row.EventTypeId != 2 || row.Member || LeagueAccess.CanManage(User, db, row.ID))
-            .Select(row => new Activity(row.ID, row.LeagueName, row.EventTypeId, row.HistoricalType ?? row.EventTypeId,
+            .Select(row => new Activity(row.ID, row.LeagueName, row.EventTypeId, activeClassifications.GetValueOrDefault((row.ID, row.EventTypeId), row.EventTypeId),
                 row.IsActive, row.Format, row.IsSub, row.Registration)).ToArray();
     }
+
+    internal static Task<int> ClassificationSchema(DataContext db) => db.Database.SqlQueryRaw<int>(
+        "SELECT CASE WHEN OBJECT_ID(N'dbo.HistoricalActivityClassification', N'U') IS NULL THEN 0 ELSE 1 END AS [Value]").SingleAsync();
+
+    internal static async Task<bool> HasClassifications(DataContext db) => await ClassificationSchema(db) != 0;
 
     internal static IQueryable<int> LeagueEvidence(DataContext db, int playerId)
     {
@@ -152,6 +171,7 @@ public sealed class PlayerActivityController : ControllerBase
     public async Task<IActionResult> Classifications()
     {
         await using var db = new DataContext();
+        if (!await HasClassifications(db)) return StatusCode(503, new { message = "Legacy classification storage is unavailable." });
         var events = await db.Leagues.AsNoTracking().Where(row => row.EventTypeId == 1).OrderBy(row => row.LeagueName)
             .Select(row => new { row.ID, row.LeagueName, row.EventTypeId,
                 Latest = db.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
@@ -169,6 +189,7 @@ public sealed class PlayerActivityController : ControllerBase
         if (change.ActivityType is < 1 or > 3 || string.IsNullOrWhiteSpace(change.Reason)) return BadRequest();
         await using var db = new DataContext();
         if (!LeagueAccess.TryGetAccountId(User, out var account) || !LeagueAccess.CanManage(User, db, eventId)) return Forbid();
+        if (!await HasClassifications(db)) return StatusCode(503, new { message = "Legacy classification storage is unavailable." });
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var activity = await db.Leagues.SingleOrDefaultAsync(row => row.ID == eventId && row.EventTypeId == 1);
         if (activity == null) return NotFound();

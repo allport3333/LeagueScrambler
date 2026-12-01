@@ -572,10 +572,12 @@ namespace Allport_s_League_Scrambler.Controllers
                     team.KingQueenPlayers.Any(row => row.PlayerId == playerId)).Select(team => team.LeagueID))
                 .Union(_context.Set<PlayerSignIn>().Where(row => row.PlayerId == playerId).Select(row => row.LeagueId))
                 .Union(PlayerActivityController.LeagueEvidence(_context, playerId));
-            var leagues = await _context.Leagues.AsNoTracking().Where(row => row.EventTypeId == 1 && leagueIds.Contains(row.ID)
-                && (_context.HistoricalActivityClassifications.Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
-                    .OrderByDescending(entry => entry.Id).Select(entry => (int?)entry.ActivityType).FirstOrDefault() ?? row.EventTypeId) == 1)
-                .OrderByDescending(row => row.IsActive).ThenBy(row => row.LeagueName).Select(row => new {
+            var eligible = _context.Leagues.AsNoTracking().Where(row => row.EventTypeId == 1 && leagueIds.Contains(row.ID));
+            if (await PlayerActivityController.HasClassifications(_context))
+                eligible = eligible.Where(row => (_context.HistoricalActivityClassifications
+                    .Where(entry => entry.LeagueId == row.ID && entry.OriginalType == row.EventTypeId)
+                    .OrderByDescending(entry => entry.Id).Select(entry => (int?)entry.ActivityType).FirstOrDefault() ?? row.EventTypeId) == 1);
+            var leagues = await eligible.OrderByDescending(row => row.IsActive).ThenBy(row => row.LeagueName).Select(row => new {
                     Id = row.ID, row.LeagueName, row.IsActive, row.Format,
                     IsSub = roster.Any(member => member.LeagueID == row.ID && member.IsSub == true)
                 }).ToListAsync();

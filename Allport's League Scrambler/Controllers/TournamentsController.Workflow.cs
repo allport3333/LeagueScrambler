@@ -52,7 +52,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 var generated = rounds[row.ID].Count();
                 var completed = rounds[row.ID].Count(round => Services.TournamentMatchupResults.IsComplete(
                     teams[(row.ID, round.ScrambleNumber)], round.GamesPerMatchup));
-                var status = Services.TournamentMatchupResults.TournamentStatus(total, generated, completed, config?.WorkflowStep ?? 1);
+                var status = Services.TournamentMatchupResults.TournamentStatus(total, generated, completed, config?.WorkflowStep ?? 1, row.IsActive);
                 return new { row.ID, row.LeagueName, row.EventTypeId, eventDate = config?.EventDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                     participants = rosterSizes.GetValueOrDefault(row.ID), total, generated, completed, status,
                     workflowStep = config?.WorkflowStep ?? 1, legacyScrambles = legacyScrambles.GetValueOrDefault(row.ID) };
