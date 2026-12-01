@@ -65,13 +65,48 @@
   }
 </details>
 }
-<details class="stats-card"><summary>King/Queen teammate statistics</summary><p class="detail-context">Times Teammate counts saved scrambles together. Wins Together counts won rounds together.</p>@if (!teammates.length) {
-<p>No recorded King/Queen teammates.</p>
-}@if (teammates.length) {
-<table class="stats-table"><thead><tr><th><button (click)="sortTeammates('playerName')">Teammate</button></th><th><button (click)="sortTeammates('count')">Times Teammate</button></th><th><button (click)="sortTeammates('winsTogether')">Wins Together</button></th></tr></thead><tbody>@for (teammate of teammates; track teammate) {
-<tr><td><a [routerLink]="['/player-stats-tabs',teammate.playerId]" [queryParams]="{leagueId:leagueId,tab:'kq'}">{{ teammate.playerName }}</a></td><td>{{ teammate.count == null ? '—' : teammate.count }}</td><td>{{ teammate.winsTogether == null ? '—' : teammate.winsTogether }}</td></tr>
-}</tbody></table>
-}</details>
+<details class="stats-card teammate-statistics">
+  <summary><h2 id="kq-teammate-heading">King/Queen Teammate Statistics</h2></summary>
+  @if (teammates.length) {
+    <p class="teammate-description">Shared scrambles and rounds won together.</p>
+    <table class="stats-table teammate-table" aria-labelledby="kq-teammate-heading">
+      <colgroup><col class="teammate-name-column"><col><col></colgroup>
+      <thead>
+        <tr>
+          @for (column of teammateColumns; track column.field) {
+            <th scope="col" [attr.aria-sort]="teammateSort === column.field ? (teammateAscending ? 'ascending' : 'descending') : null">
+              <button type="button" (click)="sortTeammates(column.field)">
+                {{ column.label }}
+                @if (teammateSort === column.field) {
+                  <span aria-hidden="true">{{ teammateAscending ? '\u25b2' : '\u25bc' }}</span>
+                }
+              </button>
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (teammate of teammates | slice:0:teammateLimit; track teammate.playerId) {
+          <tr>
+            <td><a [routerLink]="['/player-stats-tabs', teammate.playerId]" [queryParams]="{leagueId:leagueId,tab:'kq'}">{{ teammate.playerName }}</a></td>
+            <td>{{ teammate.count ?? '\u2014' }}</td>
+            <td>{{ teammate.winsTogether ?? '\u2014' }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    @if (teammates.length > teammatePageSize) {
+      <div class="teammate-more">
+        <span role="status">Showing {{ teammates.length < teammateLimit ? teammates.length : teammateLimit }} of {{ teammates.length }} teammates</span>
+        @if (teammateLimit < teammates.length) {
+          <button mat-stroked-button type="button" (click)="teammateLimit = teammateLimit + teammatePageSize">Show more</button>
+        }
+      </div>
+    }
+  } @else {
+    <p class="teammate-description">No recorded King/Queen teammates.</p>
+  }
+</details>
 }
 </section>
 

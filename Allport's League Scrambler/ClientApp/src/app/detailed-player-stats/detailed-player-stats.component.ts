@@ -5,20 +5,36 @@ import { HttpClient } from '@angular/common/http';
 import { PlayerService } from '../services/player.service';
 import { playerFinish, PlayerFinish } from '../player-performance';
 import { StatisticsService } from '../services/statistics.service';
+type TeammateSort = 'playerName' | 'count' | 'winsTogether';
+interface TeammateRecord { playerId: number; playerName: string; count: number | null; winsTogether: number | null; }
+
 @Component({
-    selector: 'app-detailed-player-stats', templateUrl: './detailed-player-stats.component.html', styleUrls: ['../player-stats-tabs/profile-statistics.shared.css', './grouped-rounds.css', './matchup-history.css'],
+    selector: 'app-detailed-player-stats', templateUrl: './detailed-player-stats.component.html', styleUrls: ['../player-stats-tabs/profile-statistics.shared.css', './grouped-rounds.css', './matchup-history.css', './teammate-statistics.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false
 })
 export class DetailedPlayerStatsComponent implements OnChanges, OnDestroy {
  @Input() playerId: number; @Input() leagueId: number;
- loading = false; error = ''; performanceStats: any = null; history: any[] = []; detailedGroups: any[] = []; teammates: any[] = [];
+ loading = false; error = ''; performanceStats: any = null; history: any[] = []; detailedGroups: any[] = []; teammates: TeammateRecord[] = [];
  seasonFinish: PlayerFinish | null = null;
  seasonSettings: Record<string, string> = {};
  seasonFinal = false;
- private request: Subscription; private version = 0; private sortField = ''; private sortAscending = true;
+ private request: Subscription; private version = 0;
+ readonly teammatePageSize = 25;
+ teammateLimit = this.teammatePageSize;
+ teammateSort: TeammateSort = 'count';
+ teammateAscending = false;
+ readonly teammateColumns: { field: TeammateSort; label: string }[] = [
+  {field: 'playerName', label: 'Teammate'}, {field: 'count', label: 'Times Together'},
+  {field: 'winsTogether', label: 'Wins Together'}
+ ];
  constructor(private statistics: StatisticsService, private http: HttpClient, private players: PlayerService) { onLeagueResume(() => { if (!this.loading) this.loadDetailedPerformanceStats(this.leagueId); }); }
- ngOnChanges() { this.loadDetailedPerformanceStats(this.leagueId); }
+ ngOnChanges() {
+  this.teammateSort = 'count';
+  this.teammateAscending = false;
+  this.teammateLimit = this.teammatePageSize;
+  this.loadDetailedPerformanceStats(this.leagueId);
+ }
  loadDetailedPerformanceStats(leagueId: number) {
   if (this.request) { this.request.unsubscribe(); } const version = ++this.version;
   this.performanceStats = null; this.history = []; this.detailedGroups = []; this.teammates = []; this.error = ''; this.loading = false;
@@ -39,7 +55,7 @@ export class DetailedPlayerStatsComponent implements OnChanges, OnDestroy {
    if (version !== this.version) { return; } this.loading = false;
    if (!data || !Array.isArray(data.individualRounds) || !Array.isArray(data.scrambleTotals)) { this.error = 'The historical statistics response is incomplete.'; return; }
    this.seasonFinish = finish; this.seasonSettings = settings; this.seasonFinal = final;
-   this.performanceStats = data; this.teammates = (data.teammateCounts || []).slice();
+   this.performanceStats = data; this.teammates = this.orderTeammates(data.teammateCounts || []);
    this.history = data.scrambleTotals.map(matchup => {
     const rounds = data.individualRounds.filter(r => r.scrambleNumber === matchup.scrambleNumber).slice().sort((a,b) => a.roundNumber-b.roundNumber || a.id-b.id || (a.scoreId||0)-(b.scoreId||0));
     const ids = Array.from(new Set<number>(rounds.map(r => Number(r.id)).filter(id => Number.isInteger(id) && id>0)));
@@ -70,6 +86,23 @@ export class DetailedPlayerStatsComponent implements OnChanges, OnDestroy {
  canLink(matchup: any, team: any): boolean { return this.leagueId>0 && this.playerId>0 && matchup.scrambleNumber>0 && team.id>0 && team.rounds.length>0; }
  validDate(value: any): any { return value && !String(value).startsWith('0001') && !isNaN(new Date(value).getTime()) ? value : null; }
  matchupQuery(matchup: any, team: any, roundId?: number): any { return { leagueId:this.leagueId, playerId:this.playerId, scrambleNumber:matchup.scrambleNumber, kingQueenTeamId:team.id, roundId:roundId || null, fromStandings:'1', fromProfile:'1', profilePlayerId:this.playerId, profileTab:'kq' }; }
- sortTeammates(field: string) { this.sortAscending=this.sortField===field?!this.sortAscending:true;this.sortField=field;this.teammates=this.teammates.slice().sort((a,b)=>{const x=a[field],y=b[field];return(x<y?-1:x>y?1:0)*(this.sortAscending?1:-1)||a.playerId-b.playerId;}); }
+ sortTeammates(field: TeammateSort): void {
+  this.teammateAscending = field === this.teammateSort ? !this.teammateAscending : field === 'playerName';
+  this.teammateSort = field;
+  this.teammates = this.orderTeammates(this.teammates);
+ }
+
+ private orderTeammates(rows: TeammateRecord[]): TeammateRecord[] {
+  const direction = this.teammateAscending ? 1 : -1;
+  const compareNumber = (a: number | null, b: number | null, sign: number) =>
+   a == null ? (b == null ? 0 : 1) : b == null ? -1 : sign * (a - b);
+  return [...rows].sort((a, b) => {
+   const field = this.teammateSort;
+   const comparison = field === 'playerName' ? direction * a.playerName.localeCompare(b.playerName)
+    : compareNumber(a[field], b[field], direction);
+   return comparison || (field === 'count' ? compareNumber(a.winsTogether, b.winsTogether, -1) : 0)
+    || a.playerId - b.playerId;
+  });
+ }
  ngOnDestroy(){this.version++;if(this.request)this.request.unsubscribe();}
 }
