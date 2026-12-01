@@ -1,0 +1,155 @@
+<main class="pickup series">
+  <a routerLink="/pickup/find">Back to Pickup Games</a>
+  @if (error) { <p role="alert" class="feedback">{{ error }}</p> }
+  @if (notice) { <p role="status">{{ notice }}</p> }
+  @if (details; as item) {
+    <header>
+      <h1>{{ item.name }}</h1>
+      <p>Recurring every {{ weekdays[item.weekday] }} · {{ item.sport }} · {{ item.status }}</p>
+      @if (item.description) { <p>{{ item.description }}</p> }
+      @if (nextDate; as next) {
+        <p>Next eligible session <strong>{{ next + 'T12:00:00' | date:'fullDate' }}</strong>
+          @if (item.startTime) { · {{ item.startTime.slice(0,5) }} {{ item.timeZone }} }
+        </p>
+      }
+      @if (current; as occurrence) {
+        <p>In progress · {{ occurrence.localDate + 'T12:00:00' | date:'fullDate' }}</p>
+      }
+      @if (item.manage) {
+        <div class="series-actions">
+          @if (current; as occurrence) {
+            <a class="series-button primary" [routerLink]="['/pickup', occurrence.id]">Resume Current Session</a>
+          } @else if (nextDate; as next) {
+            <button type="button" class="primary" [disabled]="busy" (click)="start(next)">Start This Week</button>
+          }
+          <button type="button" [disabled]="busy" (click)="changeSection('roster')">Manage Players · {{ item.roster?.length }}</button>
+          <button type="button" [disabled]="busy" (click)="changeSection('history')">View Session History</button>
+          <button type="button" [disabled]="busy" (click)="changeSection('settings')">Edit Series Settings</button>
+        </div>
+        @if (item.status === 'Active') {
+          <form class="series-actions alternate" (ngSubmit)="start(selectedDate)">
+            <label>Choose session date <input type="date" name="date" [(ngModel)]="selectedDate"></label>
+            <button type="submit" [disabled]="busy || !selectedDate">Open Date</button>
+          </form>
+        }
+      }
+    </header>
+    @if (section === 'history' || !item.manage && item.sessions.length) {
+      <section class="panel">
+        <h2>Session History</h2>
+        <div class="history-rows">
+          @for (session of item.sessions; track session.id) {
+            <a [routerLink]="['/pickup',session.id]">{{ session.localDate + 'T12:00:00' | date:'fullDate' }} · {{ states[session.state] }} · {{ session.gameSets }} game sets</a>
+          }
+          @for (day of item.legacyDates; track day.date) {
+            <button type="button" [disabled]="busy" (click)="openLegacy(day.date)">{{ day.date + 'T12:00:00' | date:'fullDate' }} · Archived · {{ day.draws }} draws</button>
+          }
+        </div>
+        @if (!item.sessions.length && !item.legacyDates?.length) { <p>No sessions recorded yet.</p> }
+        @if (legacy; as history) {
+          <h3>{{ history.date + 'T12:00:00' | date:'fullDate' }}</h3>
+          @if (history.attendance.length) { <p>Attendance · {{ history.attendance.join(', ') }}</p> }
+          @for (draw of history.draws; track draw.number) {
+            <details><summary>Draw {{ draw.number }}</summary>
+              @for (team of draw.teams; track team.id; let index = $index) {
+                <p><strong>Team {{ index + 1 }}</strong> · {{ team.players.join(', ') }}
+                @if (team.scores.length) { <br>@for (score of team.scores; track $index) { <span>Game {{ score.roundId }}: {{ score.roundScore }} · </span> } }
+                </p>
+              }
+            </details>
+          }
+        }
+      </section>
+    }
+    @if (item.manage && section === 'roster') {
+      <section class="panel">
+        <h2>Recurring Roster</h2>
+        <form class="series-actions" (ngSubmit)="search()">
+          <label>Search existing players <input name="playerSearch" [(ngModel)]="query"></label>
+          <button type="submit" [disabled]="busy || query.trim().length < 2">Search Players</button>
+        </form>
+        <div class="player-list">
+          @for (player of results; track player.id) {
+            <label><input type="checkbox" [checked]="draftRoster.has(player.id)" [disabled]="busy"
+              (change)="toggle(player, $any($event.target).checked)"> {{ player.firstName }} {{ player.lastName }}</label>
+          }
+        </div>
+        <h3>{{ draftRoster.size }} roster members</h3>
+        <div class="player-list">
+          @for (player of draftRoster.values(); track player.id) {
+            <div>
+              <label><input type="checkbox" checked [disabled]="busy" (change)="toggle(player, false)"> {{ player.displayName || (player.firstName + ' ' + player.lastName) }}</label>
+              <button type="button" [disabled]="busy || rosterDirty" (click)="editPlayer(player)" [attr.aria-label]="'Edit series display name for ' + player.firstName + ' ' + player.lastName">Edit</button>
+            </div>
+          }
+        </div>
+        <button type="button" class="primary" [disabled]="busy || !rosterDirty" (click)="saveRoster()">Save Roster</button>
+        @if (editingPlayer; as player) {
+          <form class="series-actions" (ngSubmit)="savePlayer()">
+            <label>Series display name for {{ player.firstName }} {{ player.lastName }} <input name="displayName" maxlength="100" [(ngModel)]="displayName"></label>
+            <button type="submit" [disabled]="busy || rosterDirty">Save Display Name</button>
+            <button type="button" [disabled]="busy" (click)="editingPlayer = undefined">Cancel</button>
+          </form>
+        }
+        <details>
+          <summary>Add a player without an account</summary>
+          <form class="series-actions" (ngSubmit)="addGuest()">
+            <label>First name <input name="firstName" maxlength="45" [(ngModel)]="guest.firstName" required></label>
+            <label>Last name <input name="lastName" maxlength="45" [(ngModel)]="guest.lastName" required></label>
+            <label>Gender <select name="gender" [(ngModel)]="guest.gender"><option>Unspecified</option><option>Female</option><option>Male</option></select></label>
+            <button type="submit" [disabled]="busy || rosterDirty || !guest.firstName.trim() || !guest.lastName.trim()">Add Player</button>
+          </form>
+        </details>
+      </section>
+    }
+  }
+  @if (section === 'settings' && (details?.manage || (!id && (signedIn | async)))) {
+    <section class="panel">
+      <h2>{{ id ? 'Series Settings' : 'Create Recurring Pickup' }}</h2>
+      <form class="settings" (ngSubmit)="save()" (input)="settingsDirty = true">
+        <label>Series name <input name="name" maxlength="100" [(ngModel)]="form.name" required></label>
+        <label>Sport <select name="sport" [(ngModel)]="form.sport">@for (sport of sports; track sport) { <option>{{ sport }}</option> }</select></label>
+        <label>Weekly on <select name="weekday" [(ngModel)]="form.weekday">@for (day of weekdays; track day; let i = $index) { <option [ngValue]="i">{{ day }}</option> }</select></label>
+        <label>Time zone <input name="zone" [(ngModel)]="form.timeZone" required [readOnly]="!!form.venueId"></label>
+        <label>Start time <input name="time" type="time" [(ngModel)]="form.startTime"></label>
+        <label>End date <input name="endDate" type="date" [(ngModel)]="form.endDate"></label>
+        <label>Duration in minutes <input name="duration" type="number" min="30" max="720" [(ngModel)]="form.durationMinutes" required></label>
+        <label>Series status <select name="status" [(ngModel)]="form.status"><option>Active</option><option>Paused</option><option>Archived</option></select></label>
+        <label class="wide">Description <textarea name="description" maxlength="1200" [(ngModel)]="form.description"></textarea></label>
+        <div class="wide">
+          <label>Find a facility <input name="facility" [(ngModel)]="facilityQuery"></label>
+          <button type="button" [disabled]="!facilityQuery.trim()" (click)="findFacilities()">Search Facilities</button>
+          <label>Facility
+            <select name="venue" [(ngModel)]="form.venueId"><option [ngValue]="null">No facility selected</option>
+              @if (form.venueId && !facilities.some(matchesVenue)) { <option [ngValue]="form.venueId">Current facility</option> }
+              @for (facility of facilities; track facility.id) { <option [ngValue]="facility.id">{{ facility.name }} · {{ facility.city }}, {{ facility.region }}</option> }
+            </select>
+          </label>
+        </div>
+        <label>Team configuration <select name="configuration" [(ngModel)]="form.defaults.configurationMode"><option value="size">Maximum team size</option><option value="count">Number of teams</option></select></label>
+        @if (form.defaults.configurationMode === 'size') {
+          <label>Maximum team size <input name="teamSize" type="number" min="1" max="80" [(ngModel)]="form.defaults.maxTeamSize"></label>
+        } @else {
+          <label>Number of teams <input name="teamCount" type="number" min="2" max="80" step="2" [(ngModel)]="form.defaults.teamCount"></label>
+        }
+        <label>Games per matchup <input name="games" type="number" min="1" max="20" [(ngModel)]="form.defaults.games"></label>
+        <label>Team balance <select name="balanced" [(ngModel)]="form.defaults.balanced"><option [ngValue]="true">Balanced</option><option [ngValue]="false">Random</option></select></label>
+        <label>Repeat teammates <select name="history" [(ngModel)]="form.defaults.history"><option value="none">Allow</option><option value="minimize">Minimize</option><option value="strict">Avoid</option></select></label>
+        <button class="primary wide" type="submit" [disabled]="busy || !form.name.trim()">{{ id ? 'Save Series Settings' : 'Create Series' }}</button>
+      </form>
+      @if (details?.editManagers) {
+        <h3>Series Managers</h3>
+        <form class="series-actions" (ngSubmit)="saveManager(true)">
+          <label>Existing account email <input name="manager" type="email" [(ngModel)]="manager" required></label>
+          <button type="submit" [disabled]="busy || settingsDirty || !manager.trim()">Add Manager</button>
+        </form>
+        @for (email of details.managerEmails; track email) {
+          <div class="series-actions"><span>{{ email }}</span><button type="button" [disabled]="busy || settingsDirty" (click)="saveManager(false,email)">Remove Manager</button></div>
+        }
+      }
+    </section>
+  } @else if (!id && (signedIn | async) === false) {
+    <p>Sign in to create a recurring Pickup series.</p>
+    <a routerLink="/" [queryParams]="{context:'pickup',toggleLoginForm:'true'}">Go to sign in</a>
+  }
+</main>

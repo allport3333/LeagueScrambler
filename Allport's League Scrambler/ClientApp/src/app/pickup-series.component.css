@@ -1,0 +1,15 @@
+.series { max-width: 64rem; text-align: center; margin: 1.5rem auto; }
+.series header, .series .panel { margin: 1rem auto; max-width: 56rem; }
+.series-actions { display: flex; align-items: end; justify-content: center; flex-wrap: wrap; gap: .6rem; margin: .65rem 0; }
+.series-button { display: inline-block; padding: .55rem .8rem; border-radius: .35rem; }
+.series label { text-align: left; }
+.series-actions label { min-width: min(13rem,100%); }
+.settings, .player-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .65rem; margin: .75rem auto; }
+.settings .wide { grid-column: 1/-1; }
+.settings button.wide { justify-self: center; }
+.history-rows { display: grid; gap: .4rem; justify-items: center; }
+.series details { margin: .75rem auto; }
+.player-list > div, .player-list label { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.player-list label { flex-wrap: nowrap; min-width: 0; overflow-wrap: anywhere; }
+.series .player-list input[type="checkbox"] { flex: 0 0 auto; width: 1.05rem; height: 1.05rem; min-height: 0; }
+.player-list > div button { min-height: 2rem; padding: .2rem .55rem; }

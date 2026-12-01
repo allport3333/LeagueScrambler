@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
@@ -74,7 +74,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (date is { } day) sessions = sessions.Where(s => s.LocalDate <= day);
         var candidates = await sessions.Select(s => new {
             s.Id, s.Name, s.Sport, s.Skill, s.StartsUtc, s.EndsUtc, s.DeadlineUtc, s.State, s.Capacity, s.VenueId,
-            venue = s.Venue.Name, s.Venue.City, s.Venue.Region, s.Venue.PostalCode, s.Venue.Country, s.Venue.TimeZone,
+            venue = s.Venue.Name ?? "", City = s.Venue.City ?? "", Region = s.Venue.Region ?? "", PostalCode = s.Venue.PostalCode ?? "",
+            Country = s.Venue.Country ?? "", TimeZone = s.Venue.TimeZone ?? "America/Detroit",
             s.Venue.Latitude, s.Venue.Longitude,
             approximateCoordinates = db.FacilityProfiles.Any(p => p.VenueId == s.VenueId && p.ApproximateCoordinates),
             confirmed = db.PickupRegistrations.Count(r => r.SessionId == s.Id && r.State == RegistrationState.Confirmed)
@@ -176,11 +177,14 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             .Select(r => new { r.Id, r.Name, r.State }).ToListAsync() : null;
         var organizer = await db.Users.Where(u => u.UserId == session.OrganizerId)
             .Select(u => u.FirstName + " " + u.LastName).SingleAsync();
+        var snapshot = Snapshot(session);
         return Ok(new {
-            session.Id, session.Name, session.Sport, Venue = PresentVenue(session.Venue), session.StartsUtc, session.EndsUtc, session.DeadlineUtc,
-            directoryVisible = await db.FacilityProfiles.AnyAsync(p => p.VenueId == session.VenueId) ||
+            session.Id, session.Name, session.Sport, session.SeriesId, hasStartTime = snapshot?.HasStartTime ?? true,
+            Venue = session.Venue != null ? PresentVenue(session.Venue) : new { Name = "", TimeZone = snapshot?.TimeZone ?? "America/Detroit" },
+            session.StartsUtc, session.EndsUtc, session.DeadlineUtc,
+            directoryVisible = session.VenueId.HasValue && (await db.FacilityProfiles.AnyAsync(p => p.VenueId == session.VenueId) ||
                 await db.PickupSessions.AnyAsync(s => s.VenueId == session.VenueId && s.Visibility == SessionVisibility.Public &&
-                    (s.State == SessionState.Published || s.State == SessionState.InProgress) && s.EndsUtc > DateTimeOffset.UtcNow),
+                    (s.State == SessionState.Published || s.State == SessionState.InProgress) && s.EndsUtc > DateTimeOffset.UtcNow)),
             session.LocalDate, session.Description, session.Skill, session.Capacity, session.Visibility, session.State,
             session.ApprovalRequired, organizer, owner, canReopen = CanReopen(session), canDelete = CanDelete(session),
             organizerNotes = owner ? session.OrganizerNotes : null,
@@ -215,6 +219,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     public Task<IActionResult> Edit(Guid id, SessionInput input) => WithSession(id, async (db, session) =>
     {
         if (!IsOwner(session)) return NotFound();
+        if (session.SeriesId.HasValue) return ConflictMessage("Use series settings to configure future occurrences.");
         if (session.State is not (SessionState.Published or SessionState.InProgress)) return ConflictMessage("This session can no longer be edited.");
         var confirmed = await Confirmed(db, id);
         if (input.Capacity is { } limit && limit < confirmed)
@@ -389,6 +394,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session == null) return NotFound();
         var result = await work(db, session);
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
+        if (session.SeriesId.HasValue && db.Entry(session).State != EntityState.Deleted) session.AttendanceVersion++;
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return result;
@@ -415,7 +421,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (!await AcquirePickupLock(db, "pickup-organizer:" + organizer))
             return ConflictMessage("Pickup sessions are busy. Try again.");
         var activeSessionId = await db.PickupSessions
-            .Where(s => s.OrganizerId == organizer && (s.State == SessionState.Published || s.State == SessionState.InProgress))
+            .Where(s => s.OrganizerId == organizer && s.SeriesId == null && (s.State == SessionState.Published || s.State == SessionState.InProgress))
             .OrderByDescending(s => s.State == SessionState.InProgress).ThenBy(s => s.StartsUtc).ThenBy(s => s.Id)
             .Select(s => (Guid?)s.Id).FirstOrDefaultAsync();
         return activeSessionId == null ? null : Conflict(new {
@@ -424,7 +430,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         });
     }
 
-    private bool CanDelete(PickupSession session) => IsOwner(session) || User.IsInRole("Admin");
+    private bool CanDelete(PickupSession session) => session.SeriesId == null && (IsOwner(session) || User.IsInRole("Admin"));
 
     public sealed record DeleteSessionInput(string Name);
 
@@ -436,6 +442,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             return await WithSession(id, async (db, session) =>
             {
                 if (!CanDelete(session)) return NotFound();
+                if (session.SeriesId.HasValue) return ConflictMessage("Recurring occurrences are retained in the series history.");
                 if (!string.Equals(input.Name, session.Name, StringComparison.Ordinal))
                     return ConflictMessage("The session name does not match. Reopen the confirmation and try again.");
 
@@ -455,7 +462,15 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         }
     }
 
-    private bool IsOwner(PickupSession s) => LeagueAccess.TryGetAccountId(User, out var account) && account == s.OrganizerId;
+    private bool IsOwner(PickupSession s)
+    {
+        if (s == null || !LeagueAccess.TryGetAccountId(User, out var account)) return false;
+        if (account == s.OrganizerId) return true;
+        if (s.SeriesId == null) return false;
+        if (User.IsInRole("Admin")) return true;
+        using var db = new DataContext();
+        return db.PickupSeriesManagers.Any(row => row.SeriesId == s.SeriesId && row.AccountId == account);
+    }
     private bool CanRead(PickupSession s) => s != null && (IsOwner(s) || CanReopen(s) ||
         (s.Visibility != SessionVisibility.Private && s.State != SessionState.Draft));
 

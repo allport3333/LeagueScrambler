@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, Input, Output, EventEmitter, OnChanges, OnDestroy } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, Input, Output, EventEmitter, OnChanges, OnDestroy, HostListener } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { NgClass } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -21,9 +21,10 @@ interface Score { matchup: number; game: number; first: number; second: number; 
 interface GameSet { id: string; number: number; version: number; board: Board; scores: Score[]; }
 interface Workspace {
     players: Registration[] | null; checkedInOnly: boolean; playing: number; gamesPlayed: number; gameSets: number;
-    myRegistrationId: string | null; sets: GameSet[] | null;
+    myRegistrationId: string | null; sets: GameSet[] | null; attendanceVersion?: number;
+    defaults?: Omit<PickupWorkspaceComponent['options'], 'watch'>;
 }
-interface SessionSummary { id: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string; }
+interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string; }
 
 @Component({
     selector: 'app-pickup-workspace',
@@ -62,7 +63,63 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     reopenStart = '';
     priority: Record<string, string> = {};
     options = { configurationMode: 'size' as 'size' | 'count', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1, watch: false };
+    drawExclusions = new Set<string>();
+    attendance = new Set<string>();
+    attendanceDirty = false;
+    attendanceSearch = '';
+    attendanceFilter = 'all';
+    private attendanceVersion = 0;
+    private previewRequest?: string;
     preview?: Board;
+
+    canLeave(): boolean {
+        return !this.attendanceDirty || window.confirm('Discard unsaved attendance?');
+    }
+
+    @HostListener('window:beforeunload', ['$event'])
+    warnAttendance(event: BeforeUnloadEvent): void {
+        if (this.attendanceDirty) event.preventDefault();
+    }
+
+    get visibleParticipants(): Registration[] {
+        const term = this.attendanceSearch.trim().toLowerCase();
+        return this.participants.filter(player => player.name.toLowerCase().includes(term) &&
+            (this.attendanceFilter === 'all' || this.attendance.has(player.id) === (this.attendanceFilter === 'present')));
+    }
+
+    markDraft(id: string, present: boolean): void {
+        if (present) this.attendance.add(id); else this.attendance.delete(id);
+        this.attendanceDirty = true;
+    }
+
+    draftAll(present: boolean): void {
+        this.attendance = new Set(present ? this.participants.filter(player => player.state === 2).map(player => player.id) : []);
+        this.attendanceDirty = true;
+    }
+
+    async copyAttendance(): Promise<void> {
+        if (this.busy) return;
+        this.busy = true;
+        const current = this.currentId;
+        try {
+            const last = await firstValueFrom(this.http.get<{found: boolean; players: string[]}>(this.endpoint + '/previous-attendance'));
+            if (current !== this.currentId) return;
+            if (!last.found) { this.error = 'No earlier completed series session has attendance to copy.'; return; }
+            this.attendance = new Set(last.players);
+            this.attendanceDirty = true;
+            this.error = '';
+        } catch (error) { if (current === this.currentId) this.error = this.message(error); }
+        finally { if (current === this.currentId) this.busy = false; }
+    }
+
+    mutateAttendanceReload(): void { this.error = ''; void this.load(); }
+
+    saveAttendance(): void {
+        void this.mutate('/dated-attendance', {version: this.attendanceVersion, present: [...this.attendance]}, 'PUT', () => {
+            this.attendanceDirty = false;
+            this.notifications.success('Session attendance saved.');
+        });
+    }
     previewStale = false;
     warnings: string[] = [];
     strictFallback = false;
@@ -80,6 +137,11 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.dialog?.close();
             this.currentId = this.session.id;
             this.data = undefined;
+            this.drawExclusions = new Set<string>();
+            this.attendance = new Set<string>();
+            this.attendanceDirty = false;
+            this.attendanceSearch = '';
+            this.attendanceFilter = 'all';
             this.tab = this.session.owner || this.session.canReopen || this.session.canDelete ? this.savedTab() : 'Teams & Scores';
             if (this.route.snapshot.queryParamMap.has('tab') && this.tabs.includes(this.tab)) this.selectTab(this.tab);
             this.busy = false;
@@ -124,6 +186,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     selectTab(tab: string): void {
+        if (tab !== 'Players' && this.attendanceDirty) {
+            this.error = 'Save or discard attendance before opening another tab.';
+            return;
+        }
         this.tab = tab;
         try { sessionStorage.setItem('pickup-tab-' + this.session.id, tab); } catch { /* Optional resume. */ }
     }
@@ -139,7 +205,12 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     get active(): boolean { return this.session.owner && (this.session.state === 1 || this.session.state === 2); }
-    get eligible(): Registration[] { return (this.data?.players ?? []).filter(p => this.playing(p)); }
+    get presentPlayers(): Registration[] { return (this.data?.players ?? []).filter(player => this.playing(player)); }
+    get eligible(): Registration[] { return this.presentPlayers.filter(player => !this.drawExclusions.has(player.id)); }
+    selectDrawPlayer(id: string, included: boolean): void {
+        if (included) this.drawExclusions.delete(id); else this.drawExclusions.add(id);
+        if (this.preview) this.previewStale = true;
+    }
     private get endpoint(): string { return '/api/pickup/sessions/' + this.session.id; }
 
     get participants(): Registration[] { return (this.data?.players ?? []).filter(player => player.state !== 0); }
@@ -154,7 +225,12 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         try {
             const result = await firstValueFrom(this.http.get<Workspace>(this.endpoint + '/workspace'));
             if (request === this.request) {
+                if (!this.data && result.defaults) this.options = {...result.defaults, watch: false};
                 this.data = result;
+                if (!this.attendanceDirty) {
+                    this.attendanceVersion = result.attendanceVersion ?? 0;
+                    this.attendance = new Set(this.presentPlayers.map(player => player.id));
+                }
                 if (this.showLatestOnLoad) {
                     const latest = result.sets?.at(-1);
                     if (latest) this.open.add(latest.id);
@@ -308,7 +384,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         }
     }
 
-    discardPreview(): void { this.preview = undefined; this.previewStale = false; }
+    discardPreview(): void { this.preview = undefined; this.previewStale = false; this.previewRequest = undefined; }
 
     get previewConfigurationChanged(): boolean {
         if (!this.preview) return false;
@@ -335,7 +411,8 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         this.strictFallback = false;
         this.discardPreview();
         if (roster.length < 2 || roster.length > 80) {
-            this.error = roster.length > 80 ? 'The Scrambler supports 80 players per draw. Mark some participants Not Playing to select a smaller group.'
+            this.error = roster.length > 80 ? (this.session.seriesId ? 'The Scrambler supports 80 players per draw. Choose which present players are in this game set.'
+                : 'The Scrambler supports 80 players per draw. Mark some participants Not Playing to select a smaller group.')
                 : 'At least two playing participants are needed to scramble.';
             return;
         }
@@ -420,8 +497,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     saveTeams(): void {
         if (!this.preview || this.previewStale || this.previewConfigurationChanged) return;
         const board = this.preview;
+        this.previewRequest ??= crypto.randomUUID();
         void this.mutate('/sets', {teams: board.teams.map(team => team.map(p => p.id)), byes: board.byes.map(p => p.id),
-            gamesPerMatchup: board.gamesPerMatchup, options: board.options}, 'POST', () => {
+            gamesPerMatchup: board.gamesPerMatchup, options: board.options,
+            ...(this.session.seriesId ? {requestId: this.previewRequest, attendanceVersion: this.data?.attendanceVersion} : {})}, 'POST', () => {
             this.preview = undefined;
             this.selectTab('Teams & Scores');
             this.notifications.success('Teams saved to this pickup session.');

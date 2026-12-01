@@ -87,3 +87,8 @@ button:not(:disabled):hover { border-color: var(--hub-focus, #30577e); }
   background: var(--hub-primary-action, #30577e); color: var(--hub-action-text, white); text-decoration: none;
 }
 .pickup-join-options .guest-form { max-width: 24rem; margin: .75rem auto 0; text-align: start; }
+.pickup-series-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; }
+.pickup-series-cards article { flex: 1 1 15rem; max-width: 21rem; text-align: center; padding: .75rem;
+  border: 1px solid var(--hub-border); border-radius: .4rem; }
+.pickup-series-cards article h3 { font-size: 1.1rem; }
+.pickup-series-cards article p { margin: .2rem 0; }

@@ -1,6 +1,26 @@
-﻿<main class="pickup">
+<main class="pickup">
   @if (!id) {
     <header><h1>Pickup Games</h1></header>
+    @if (view !== 'create') {
+      @if (seriesUnavailable) { <p class="text-center" role="status">Recurring Pickup is unavailable.</p> }
+      @if (signedIn | async) { <p class="text-center"><a class="btn btn-outline-secondary" routerLink="/pickup/series/create">Create Recurring Pickup</a></p> }
+      @if (series.length) {
+        <section class="panel">
+          <h2>Recurring Pickup</h2>
+          <div class="pickup-series-cards">
+            @for (item of series; track item.id) {
+              <article>
+                <h3><a [routerLink]="['/pickup/series',item.id]">{{ item.name }}</a></h3>
+                <p>Every {{ weekdays[item.weekday] }} · {{ item.status }}</p>
+                @if (item.current) { <p>In progress · {{ item.current.localDate }}</p> }
+                @else if (item.nextDate) { <p>Next session {{ item.nextDate }}</p> }
+              </article>
+            }
+          </div>
+        </section>
+        <h2 class="text-center">One Time Pickup</h2>
+      }
+    }
   }
   @if (error) { <p class="feedback" role="alert">{{ error }}</p> }
   @if (loading) { <p role="status">Loading pickup games…</p> }
@@ -150,7 +170,11 @@
     <section class="panel details pickup-workspace-shell">
       <div class="session-heading">
         <h1>{{ game.name }}</h1>
-        <p>@if (game.directoryVisible) { <a [routerLink]="['/facilities', game.venue.id]">{{ game.venue.name }}</a> } @else { {{ game.venue.name }} } @if (game.venue.displayCity || game.venue.city) { &middot; {{ game.venue.displayCity || game.venue.city }} } &middot; {{ sessionTime(game) }}</p>
+        @if (game.seriesId) { <p><a [routerLink]="['/pickup/series',game.seriesId]">Open Recurring Series</a></p> }
+        <p>@if (game.venue.name) {
+          @if (game.directoryVisible) { <a [routerLink]="['/facilities', game.venue.id]">{{ game.venue.name }}</a> } @else { {{ game.venue.name }} }
+          @if (game.venue.displayCity || game.venue.city) { &middot; {{ game.venue.displayCity || game.venue.city }} } &middot;
+        } {{ sessionTime(game) }}</p>
         <div class="session-meta">
           <span class="session-state">{{ ['Draft', 'Published', 'In Progress', 'Completed', 'Cancelled'][game.state] }}</span>
           <span>Organizer: {{ game.organizer }}</span>
@@ -160,7 +184,7 @@
       <details #sessionDetails class="session-details">
         <summary>Session Details</summary>
         <p>{{ game.sport }} &middot; {{ game.skill || 'Any level' }}</p>
-        <p>{{ facilityLocation(game.venue) }} @if (!game.venue.address) { &middot; Approximate location }</p>
+        @if (game.venue.name) { <p>{{ facilityLocation(game.venue) }} @if (!game.venue.address) { &middot; Approximate location }</p> }
         @if (game.venue.address) { <p>{{ game.venue.address }}</p> }
         <p>{{ venueZoneLabel(game.venue) }}</p>
         @if (game.deadlineUtc) { <p>Registration closes {{ format(game.deadlineUtc, game.venue.timeZone) }}.</p> }

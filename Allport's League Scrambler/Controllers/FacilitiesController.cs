@@ -60,7 +60,7 @@ public sealed partial class FacilitiesController(TransactionalMail mail) : Contr
             if (eventType is null or 3)
                 eventVenues.AddRange(await pickup.Where(s => (sport == null || s.Sport == sport) &&
                     (from == null || s.LocalDate >= from) && (to == null || s.LocalDate <= to))
-                    .Select(s => s.VenueId).Distinct().ToListAsync());
+                    .Where(s => s.VenueId.HasValue).Select(s => s.VenueId.Value).Distinct().ToListAsync());
             var matchingVenues = eventVenues.ToHashSet();
             rows = rows.Where(r => matchingVenues.Contains(r.venue.Id) ||
                 (eventType == null && from == null && to == null &&

@@ -59,9 +59,9 @@ internal static class FacilityIdentity
         var directory = (await Controllers.FacilitiesController.Directory(db).Where(v => ids.Contains(v.Id))
             .Select(v => v.Id).ToListAsync()).ToHashSet();
         List<int> own = admin || !account.HasValue ? [] : await db.PickupSessions
-            .Where(s => ids.Contains(s.VenueId) && (s.OrganizerId == account ||
+            .Where(s => s.VenueId.HasValue && ids.Contains(s.VenueId.Value) && (s.OrganizerId == account ||
                 (s.Visibility == SessionVisibility.Public && s.State != SessionState.Draft && s.State != SessionState.Cancelled)))
-            .Select(s => s.VenueId).Distinct().ToListAsync();
+            .Select(s => s.VenueId.Value).Distinct().ToListAsync();
         var visible = matches.Where(m => admin || directory.Contains(m.Venue.Id) || own.Contains(m.Venue.Id)).ToArray();
         return new Conflict("facility-match", (!preview && visible.Length == 0)
             ? "A facility needs administrator review before it can be saved."

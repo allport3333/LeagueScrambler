@@ -3,11 +3,12 @@ import { FacilityConflict, FacilityMatchDraft, FacilityMatchReviewComponent } fr
 import { googleStatus } from './google-auth/google-status';
 ﻿import { AsyncPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { PickupSeriesCard, pickupWeekdays } from './pickup-series.component';
 import { PickupWorkspaceComponent } from './pickup-workspace.component';
 import { AuthService } from './auth.service';
 import { TournamentNotifications } from './tournament-notifications.service';
@@ -26,6 +27,7 @@ interface Venue {
     id: number; name: string; address: string; city: string; region: string; postalCode: string; country: string; timeZone: string;
 }
 interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZone'> {
+    seriesId?: string; hasStartTime?: boolean; localDate?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
     registrationOpen: boolean; hasLinkedPlayer?: boolean; registrations?: {id: string; name: string; state: number}[];
@@ -47,7 +49,12 @@ const emptyForm = () => ({
     styleUrl: './pickup.component.css'
 })
 export class PickupComponent implements OnInit {
+    @ViewChild(PickupWorkspaceComponent) private workspace?: PickupWorkspaceComponent;
+    canLeave(): boolean { return this.workspace?.canLeave() ?? true; }
     private readonly http = inject(HttpClient);
+    readonly weekdays = pickupWeekdays;
+    series: PickupSeriesCard[] = [];
+    seriesUnavailable = false;
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
     private readonly destroy = inject(DestroyRef);
@@ -104,6 +111,9 @@ export class PickupComponent implements OnInit {
     private initialWaitlist = false;
 
     ngOnInit(): void {
+        if (!this.route.snapshot.paramMap.has('sessionId') && this.route.snapshot.data['view'] !== 'create')
+            void firstValueFrom(this.http.get<PickupSeriesCard[]>('/api/pickup/series')).then(cards => this.series = cards,
+                () => this.seriesUnavailable = true);
         this.route.fragment.pipe(takeUntilDestroyed(this.destroy)).subscribe(fragment => {
             const parameters = new URLSearchParams(fragment ?? '');
             const token = parameters.get('verify');
@@ -168,7 +178,9 @@ export class PickupComponent implements OnInit {
         } catch { /* Discovery remains available when signed out or storage is unavailable. */ }
     }
 
-    sessionTime(game: {startsUtc: string; endsUtc: string; venue: {timeZone: string}}): string {
+    sessionTime(game: {startsUtc: string; endsUtc: string; hasStartTime?: boolean; venue: {timeZone: string}}): string {
+        if (game.hasStartTime === false) return new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeZone: game.venue.timeZone})
+            .format(new Date(game.startsUtc));
         const zone = game.venue.timeZone;
         const time = new Intl.DateTimeFormat(undefined, {timeZone: zone, timeStyle: 'short'});
         const crossesMidnight = this.localInput(game.startsUtc, zone).slice(0, 10) !== this.localInput(game.endsUtc, zone).slice(0, 10);

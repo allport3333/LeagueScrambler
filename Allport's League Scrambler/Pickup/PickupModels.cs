@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,7 +30,10 @@ public sealed class PickupSession
 {
     public Guid Id { get; set; }
     public int OrganizerId { get; set; }
-    public int VenueId { get; set; }
+    public int? VenueId { get; set; }
+    public Guid? SeriesId { get; set; }
+    public string SeriesDefaultsJson { get; set; }
+    public int AttendanceVersion { get; set; }
     public PickupVenue Venue { get; set; }
     [Required, MaxLength(100)] public string Name { get; set; }
     [Required, MaxLength(40)] public string Sport { get; set; }
@@ -77,6 +80,7 @@ public sealed class PickupGameSet
     public Guid Id { get; set; }
     public Guid SessionId { get; set; }
     public int Number { get; set; }
+    public Guid? RequestId { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     [ConcurrencyCheck] public int Version { get; set; }
     [Required] public string BoardJson { get; set; }

@@ -11,7 +11,7 @@
           @if (session.state === 1) {
             <button type="button" class="primary" [disabled]="busy" (click)="startPlaying()">Start Playing</button>
           } @else if (session.state === 2) {
-            <button type="button" [disabled]="busy" (click)="completeSession()">Complete Session</button>
+            <button type="button" [disabled]="busy || attendanceDirty" (click)="completeSession()">Complete Session</button>
           }
         </div>
       }
@@ -38,14 +38,30 @@
         @if (active) {
           <div class="player-toolbar">
             <button type="button" (click)="browse()" [disabled]="busy">Add Players</button>
-            <button type="button" (click)="setAttendance({all: true, playing: true})"
-              [disabled]="busy || !session.confirmed">Mark All Playing</button>
+            @if (session.seriesId) {
+              <button type="button" [disabled]="busy || !session.confirmed" (click)="draftAll(true)">Select All</button>
+              <button type="button" [disabled]="busy" (click)="draftAll(false)">Clear Selection</button>
+              <button type="button" [disabled]="busy" (click)="copyAttendance()">Copy Last Session's Attendance</button>
+            } @else {
+              <button type="button" (click)="setAttendance({all: true, playing: true})"
+                [disabled]="busy || !session.confirmed">Mark All Playing</button>
+            }
             <button type="button" [attr.aria-expanded]="guestOpen" (click)="guestOpen = !guestOpen">Add Walk In Guest</button>
           </div>
+          @if (session.seriesId) {
+            <div class="player-toolbar">
+              <label>Search players <input [(ngModel)]="attendanceSearch"></label>
+              <label>Attendance <select [(ngModel)]="attendanceFilter"><option value="all">All</option><option value="present">Present</option><option value="absent">Absent</option></select></label>
+              <span>{{ attendance.size }} present{{ attendanceDirty ? ' · Unsaved' : '' }}</span>
+              <button type="button" class="primary" [disabled]="busy || !attendanceDirty" (click)="saveAttendance()">Save Attendance</button>
+              @if (attendanceDirty) { <button type="button" [disabled]="busy" (click)="attendanceDirty = false; mutateAttendanceReload()">Discard Draft</button> }
+            </div>
+          } @else {
           <label class="choice eligibility-choice"><input type="checkbox" [checked]="workspace.checkedInOnly" [disabled]="busy"
               (change)="setAttendance({checkedInOnly: $any($event.target).checked})">
               <span><strong>Use Checked In Players Only</strong><small>Only checked in players will be included in the next scramble.</small></span>
           </label>
+          }
           @if (guestOpen) {
             <div class="picker"><label>Walk-in guest name<input maxlength="100" [(ngModel)]="guestName"></label>
               <button type="button" [disabled]="busy || !guestName.trim()" (click)="mutate('/players', {guestName}, 'POST', clearGuest)">Add Guest</button>
@@ -53,11 +69,14 @@
           }
         }
         <div class="pickup-roster">
-        @for (player of participants; track player.id) {
+        @for (player of (session.seriesId ? visibleParticipants : participants); track player.id) {
           <article class="player-line" [ngClass]="genderClass(player)">
             <strong class="player-name">{{ player.name }}</strong>
             <span class="player-status">{{ player.state === 2 ? (playing(player) ? 'Playing' : 'Not Playing') : statuses[player.state] }}</span>
-            @if (active && player.state === 2) {
+            @if (active && player.state === 2 && session.seriesId) {
+              <label class="dated-player-choice"><input type="checkbox" [attr.aria-label]="'Present: ' + player.name" [checked]="attendance.has(player.id)"
+                [disabled]="busy" (change)="markDraft(player.id, $any($event.target).checked)"> Present</label>
+            } @else if (active && player.state === 2) {
               <button type="button" [disabled]="busy" [attr.aria-label]="'Mark ' + player.name + (playing(player) ? ' not playing' : ' playing')"
                 (click)="setAttendance({playerId: player.id, playing: !playing(player)})">{{ playing(player) ? 'Mark Not Playing' : 'Mark Playing' }}</button>
             }
@@ -81,10 +100,15 @@
       @if (tab === 'Scramble Teams' && active) {
         <h3>Scramble Teams</h3>
         <p>{{ eligible.length }} playing participants. Up to 80 can play in one draw.</p>
-        <details class="playing-roster"><summary>Playing roster</summary>
-          <ul>@for (player of eligible; track player.id) { <li>{{ player.name }}</li> }</ul>
+        <details class="playing-roster" [open]="!!session.seriesId && eligible.length > 80"><summary>{{ session.seriesId ? 'Choose players for this game set' : 'Playing roster' }}</summary>
+          @if (session.seriesId) {
+            <ul>@for (player of presentPlayers; track player.id) { <li><label class="dated-player-choice">
+              <input type="checkbox" [checked]="!drawExclusions.has(player.id)" [disabled]="busy"
+                (change)="selectDrawPlayer(player.id, $any($event.target).checked)"> {{ player.name }}
+            </label></li> }</ul>
+          } @else { <ul>@for (player of eligible; track player.id) { <li>{{ player.name }}</li> }</ul> }
         </details>
-        @if (eligible.length > 80) {
+        @if (!session.seriesId && eligible.length > 80) {
           <button type="button" (click)="selectTab('Players')">Choose Playing Participants</button>
         }
         <div class="workspace-fields">
@@ -268,7 +292,7 @@
         @if (session.organizerNotes) { <p>{{ session.organizerNotes }}</p> }
         <div class="workspace-actions">
           @if (active) {
-            <button type="button" (click)="editSettings.emit()">Edit Session</button>
+            @if (!session.seriesId) { <button type="button" (click)="editSettings.emit()">Edit Session</button> }
             @if (session.state === 1) { <button type="button" (click)="startPlaying()" [disabled]="busy">Start Playing</button> }
             @else { <button type="button" (click)="completeSession()" [disabled]="busy">Complete Session</button> }
             <button type="button" (click)="cancelSession()" [disabled]="busy">Cancel Session</button>

@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $ReleaseRoot, [string] $ProductionConnectionBackup)
+param([Parameter(Mandatory)][string] $ReleaseRoot, [string] $ProductionConnectionBackup,
+    [ValidateRange(1,2147483647)][int] $SaturdayPickupOrganizerId)
 
 $ErrorActionPreference = 'Stop'
 $owner = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -150,7 +151,8 @@ SELECT name FROM (VALUES
  ('015-HistoricalSeason.sql',CASE WHEN OBJECT_ID('dbo.HistoricalSeason','U') IS NULL THEN 1 ELSE 0 END),
  ('016-HistoricalIdentityAudit.sql',CASE WHEN OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL THEN 1 ELSE 0 END),
  ('017-HistoricalActivityClassification.sql',CASE WHEN OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL THEN 1 ELSE 0 END),
- ('018-HistoricalEventClosure.sql',CASE WHEN OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THEN 1 ELSE 0 END)
+ ('018-HistoricalEventClosure.sql',CASE WHEN OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THEN 1 ELSE 0 END),
+ ('019-PickupSeries.sql',CASE WHEN COL_LENGTH('dbo.PickupSession','SeriesId') IS NULL OR OBJECT_ID('dbo.PickupScoreRevision','U') IS NULL OR COL_LENGTH('dbo.PickupSeriesPlayer','DisplayName') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
 "@)
 function Get-ProductionLeagueIds([bool] $PublicOnly) {
@@ -166,8 +168,11 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:00[789]|01[0-8])-' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:00[789]|01[0-9])-' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
+$pickupConversion = if ($SaturdayPickupOrganizerId) {
+    (Resolve-Path -LiteralPath (Join-Path $root 'migrations\Convert-SaturdayPickupSeries.sql')).Path
+}
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path (Join-Path $env:LOCALAPPDATA 'LeagueHubProductionBackups') ("LeagueHub-$stamp-"+$commit.Substring(0,12))
 if (Test-Path -LiteralPath $backup) { throw 'A backup with this timestamp already exists.' }
@@ -226,10 +231,14 @@ BACKUP DATABASE [LeagueScrambler] TO DISK=@file WITH COPY_ONLY, CHECKSUM;
 RESTORE VERIFYONLY FROM DISK=@file WITH CHECKSUM;
 SELECT @file AS VerifiedBackup;
 "@) | Set-Content -LiteralPath (Join-Path $backup 'sql-backup.txt')
-    if ($migrations.Count) {
+    if ($migrations.Count -or $pickupConversion) {
         $driver = Join-Path $backup 'apply-migrations.sql'
-        $directives = @(':on error exit', $catalogGuard, 'SET XACT_ABORT ON; BEGIN TRANSACTION;', 'GO')
+        $directives = @(':on error exit', $catalogGuard, 'SET XACT_ABORT ON; BEGIN TRANSACTION;',
+            "EXEC sys.sp_set_session_context @key=N'PickupProductionRelease', @value=1;", 'GO')
         foreach ($migration in $migrations) { $directives += @((':r "' + $migration + '"'),'GO') }
+        if ($pickupConversion) {
+            $directives += @((':setvar SaturdayOrganizerId ' + $SaturdayPickupOrganizerId), (':r "' + $pickupConversion + '"'), 'GO')
+        }
         $directives += @(
             "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL OR OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
             "IF OBJECT_ID('dbo.LeagueNightWorkflow','U') IS NULL OR OBJECT_ID('dbo.HistoricalSeason','U') IS NULL OR OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL OR OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL OR OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THROW 51125,'Historical and league night schema verification failed.',1;",

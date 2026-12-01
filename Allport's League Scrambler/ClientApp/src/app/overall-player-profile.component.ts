@@ -68,6 +68,7 @@ interface ActivityHistory { activities: Activity[]; legacyPickupDates: number; }
 
 interface PickupHistory {
     id: string;
+    seriesId?: string;
     name: string;
     date: string;
     sport: string;
@@ -236,7 +237,7 @@ interface PickupHistory {
                 @for (session of pickups(); track session.id) {
                   <article class="archive-card season-card">
                     <h3>{{ session.name }}</h3>
-                    <p>{{ session.date }} &middot; {{ session.sport }}</p>
+                    <p>{{ session.date }} &middot; {{ session.sport }} @if (session.seriesId) { &middot; Recurring Pickup }</p>
                     @if (session.sets) { <p>{{ session.sets }} saved game sets @if (session.byes) { &middot; {{ session.byes }} byes }</p> }
                     @if (session.scoredGames) { <p>{{ session.scoredGames }} scored games</p> }
                     <a mat-stroked-button [routerLink]="['/profile', playerId(), 'pickup', session.id]">View Pickup Session</a>

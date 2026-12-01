@@ -14,6 +14,10 @@ namespace Allport_s_League_Scrambler.Data
 
         public DbSet<HistoricalEventClosure> HistoricalEventClosures { get; set; }
         public DbSet<HistoricalActivityClassification> HistoricalActivityClassifications { get; set; }
+        public DbSet<PickupSeries> PickupSeries { get; set; }
+        public DbSet<PickupSeriesPlayer> PickupSeriesPlayers { get; set; }
+        public DbSet<PickupScoreRevision> PickupScoreRevisions { get; set; }
+        public DbSet<PickupSeriesManager> PickupSeriesManagers { get; set; }
         public DbSet<PickupGameSet> PickupGameSets { get; set; }
         public DbSet<PickupVenue> PickupVenues { get; set; }
         public DbSet<FacilityProfile> FacilityProfiles { get; set; }
@@ -133,8 +137,16 @@ namespace Allport_s_League_Scrambler.Data
                 .OnDelete(DeleteBehavior.Cascade);
             eventFacility.HasOne(row => row.Venue).WithMany().HasForeignKey(row => row.VenueId).OnDelete(DeleteBehavior.Restrict);
             eventFacility.HasOne<User>().WithMany().HasForeignKey(row => row.LeadAdminId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<PickupSeries>().ToTable("PickupSeries", "dbo");
+            modelBuilder.Entity<PickupSeriesPlayer>().ToTable("PickupSeriesPlayer", "dbo").HasKey(row => new { row.SeriesId, row.PlayerId });
+            modelBuilder.Entity<PickupScoreRevision>().ToTable("PickupScoreRevision", "dbo").HasKey(row => new { row.GameSetId, row.Version });
+            modelBuilder.Entity<PickupSeriesManager>().ToTable("PickupSeriesManager", "dbo").HasKey(row => new { row.SeriesId, row.AccountId });
+            modelBuilder.Entity<PickupSeries>().HasIndex(row => row.LegacyLeagueId).IsUnique().HasFilter("[LegacyLeagueId] IS NOT NULL");
+            modelBuilder.Entity<PickupGameSet>().HasIndex(row => new { row.SessionId, row.RequestId }).IsUnique().HasFilter("[RequestId] IS NOT NULL");
             var pickup = modelBuilder.Entity<PickupSession>().ToTable("PickupSession", "dbo");
+            pickup.HasIndex(row => new { row.SeriesId, row.LocalDate }).IsUnique().HasFilter("[SeriesId] IS NOT NULL");
             pickup.HasOne<User>().WithMany().HasForeignKey(session => session.OrganizerId).OnDelete(DeleteBehavior.Restrict);
+            pickup.HasOne<PickupSeries>().WithMany().HasForeignKey(row => row.SeriesId).OnDelete(DeleteBehavior.Restrict);
             pickup.HasOne(session => session.Venue).WithMany().HasForeignKey(session => session.VenueId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<PickupGameSet>().ToTable("PickupGameSet", "dbo").HasOne<PickupSession>().WithMany()
                 .HasForeignKey(set => set.SessionId).OnDelete(DeleteBehavior.Restrict);

@@ -73,3 +73,5 @@
 .session-counts .session-lifecycle { margin: 0; }
 
 .workspace .danger-action { color: var(--hub-loss-text, #861d2c); border-color: currentColor; }
+.dated-player-choice { display: inline-flex; align-items: center; justify-content: flex-start; gap: .45rem; min-height: 2.5rem; margin: 0; }
+.dated-player-choice input[type="checkbox"] { width: 1.1rem; height: 1.1rem; min-height: 0; flex: none; }

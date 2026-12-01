@@ -44,7 +44,7 @@ public sealed partial class PickupController
         var sets = await db.PickupGameSets.AsNoTracking().Where(s => s.SessionId == id).OrderBy(s => s.Number).ToListAsync();
         return Ok(new {
             players = owner ? players : null,
-            session.CheckedInOnly,
+            session.CheckedInOnly, session.SeriesId, session.AttendanceVersion, defaults = Snapshot(session)?.Defaults,
             playing = players.Count(r => Eligible(session, r)),
             gameSets = sets.Count,
             gamesPlayed = sets.Sum(s => Scores(s).Length),
@@ -104,7 +104,7 @@ public sealed partial class PickupController
         return NoContent();
     });
 
-    private bool CanReopen(PickupSession session) => session?.State == SessionState.Cancelled &&
+    private bool CanReopen(PickupSession session) => session?.SeriesId == null && session?.State == SessionState.Cancelled &&
         (IsOwner(session) || User.IsInRole("Admin"));
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/players")]
@@ -141,6 +141,7 @@ public sealed partial class PickupController
     [Authorize, SameOrigin, HttpPut("sessions/{id:guid}/attendance")]
     public Task<IActionResult> Attendance(Guid id, AttendanceInput input) => Operate(id, async (db, session) =>
     {
+        if (session.SeriesId.HasValue) return ConflictMessage("Save the dated attendance selection together.");
         if (input.CheckedInOnly.HasValue) session.CheckedInOnly = input.CheckedInOnly.Value;
         if (input.All || input.PlayerId.HasValue)
         {
@@ -151,6 +152,37 @@ public sealed partial class PickupController
         }
         return NoContent();
     });
+
+    public sealed record DatedAttendance(int Version, Guid[] Present);
+
+    [Authorize, SameOrigin, HttpPut("sessions/{id:guid}/dated-attendance")]
+    public Task<IActionResult> SaveDatedAttendance(Guid id, DatedAttendance input) => Operate(id, async (db, session) =>
+    {
+        if (!session.SeriesId.HasValue) return NotFound();
+        if (session.AttendanceVersion != input.Version) return ConflictMessage("Attendance changed. Reload before saving.");
+        var players = await db.PickupRegistrations.Where(row => row.SessionId == id && row.State == RegistrationState.Confirmed).ToListAsync();
+        var selected = input.Present?.ToHashSet();
+        if (selected == null || !selected.IsSubsetOf(players.Select(row => row.Id)))
+            return Invalid("Select confirmed players from this occurrence.");
+        foreach (var player in players) player.Playing = selected.Contains(player.Id);
+        return NoContent();
+    });
+
+    [Authorize, HttpGet("sessions/{id:guid}/previous-attendance")]
+    public async Task<IActionResult> PreviousAttendance(Guid id)
+    {
+        if (!PickupEnvironment.Enabled) return NotFound();
+        await using var db = new DataContext();
+        var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
+        if (session?.SeriesId == null || !IsOwner(session)) return NotFound();
+        var previous = await db.PickupSessions.Where(row => row.SeriesId == session.SeriesId &&
+            row.LocalDate < session.LocalDate && row.State == SessionState.Completed)
+            .OrderByDescending(row => row.LocalDate).Select(row => (Guid?)row.Id).FirstOrDefaultAsync();
+        return Ok(new { found = previous.HasValue, players = await db.PickupRegistrations.Where(current =>
+            current.SessionId == id && current.State == RegistrationState.Confirmed && current.PlayerId.HasValue &&
+            db.PickupRegistrations.Any(last => last.SessionId == previous && last.PlayerId == current.PlayerId &&
+                last.Playing == true && last.State == RegistrationState.Confirmed)).Select(row => row.Id).ToListAsync() });
+    }
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/lifecycle")]
     public Task<IActionResult> Lifecycle(Guid id, LifecycleInput input) => Operate(id, (db, session) =>
@@ -164,11 +196,19 @@ public sealed partial class PickupController
     [Authorize, SameOrigin, RequestSizeLimit(32768), HttpPost("sessions/{id:guid}/sets")]
     public Task<IActionResult> SaveSet(Guid id, SetInput input) => Operate(id, async (db, session) =>
     {
+        if (input.RequestId is Guid request)
+        {
+            var saved = await db.PickupGameSets.AsNoTracking().FirstOrDefaultAsync(row => row.SessionId == id && row.RequestId == request);
+            if (saved != null) return Ok(new { saved.Id, saved.Number });
+        }
+        if (session.SeriesId.HasValue && (!input.RequestId.HasValue || input.AttendanceVersion != session.AttendanceVersion))
+            return ConflictMessage("Session attendance or results changed. Reload before saving this draw.");
         if (!ValidBoard(input.Teams, input.Byes) || input.GamesPerMatchup is < 1 or > 20 || input.Options == null)
             return Invalid("Check the teams and games per matchup.");
-        var roster = (await Roster(db, id)).Where(p => Eligible(session, p)).ToDictionary(p => p.Id);
-        if (roster.Count > ScrambleLimit) return ConflictMessage("Select at most 80 playing participants before saving teams.");
         var ids = input.Teams.SelectMany(t => t).Concat(input.Byes).ToHashSet();
+        var roster = (await Roster(db, id)).Where(p => Eligible(session, p) &&
+            (session.SeriesId == null || ids.Contains(p.Id))).ToDictionary(p => p.Id);
+        if (roster.Count > ScrambleLimit) return ConflictMessage("Select at most 80 playing participants before saving teams.");
         if (!ids.SetEquals(roster.Keys)) return ConflictMessage("The playing roster changed. Generate teams again.");
         var option = input.Options;
         var expected = option.ConfigurationMode switch
@@ -195,7 +235,7 @@ public sealed partial class PickupController
         var board = new GameBoard(input.Teams.Select(Map).ToArray(), Map(input.Byes), input.GamesPerMatchup, option);
         var prior = await db.PickupGameSets.Where(s => s.SessionId == id).MaxAsync(s => (int?)s.Number) ?? 0;
         var set = new PickupGameSet { Id = Guid.NewGuid(), SessionId = id, Number = prior + 1,
-            CreatedUtc = DateTimeOffset.UtcNow, Version = 1, BoardJson = JsonSerializer.Serialize(board), ScoresJson = "[]" };
+            CreatedUtc = DateTimeOffset.UtcNow, Version = 1, RequestId = input.RequestId, BoardJson = JsonSerializer.Serialize(board), ScoresJson = "[]" };
         db.PickupGameSets.Add(set);
         return Ok(new { set.Id, set.Number });
     });
@@ -215,7 +255,12 @@ public sealed partial class PickupController
         var requested = input.Scores.Select(s => (s.Matchup, s.Game)).ToHashSet();
         if (Scores(set).Any(s => !requested.Contains((s.Matchup, s.Game))))
             return Invalid("Previously recorded games need both scores when correcting results.");
-        set.ScoresJson = JsonSerializer.Serialize(input.Scores);
+        var updated = JsonSerializer.Serialize(input.Scores);
+        if (session.SeriesId.HasValue && updated == set.ScoresJson) return NoContent();
+        if (session.SeriesId.HasValue && Scores(set).Length != 0 && LeagueAccess.TryGetAccountId(User, out var actor))
+            db.PickupScoreRevisions.Add(new PickupScoreRevision { GameSetId = set.Id, Version = set.Version,
+                ChangedBy = actor, ChangedUtc = DateTimeOffset.UtcNow, PriorScoresJson = set.ScoresJson });
+        set.ScoresJson = updated;
         set.Version++;
         return NoContent();
     });
@@ -273,7 +318,7 @@ public sealed partial class PickupController
     public sealed record LifecycleInput(bool Complete);
     public sealed record ReopenInput(bool StartNow, string Start);
     public sealed record GameOptions(int? TeamCount, int? MaxTeamSize, bool Balanced, string History, Guid[] Top, Guid[] Low, bool AllowMinimumRepeats, string ConfigurationMode = null);
-    public sealed record SetInput(Guid[][] Teams, Guid[] Byes, int GamesPerMatchup, GameOptions Options);
+    public sealed record SetInput(Guid[][] Teams, Guid[] Byes, int GamesPerMatchup, GameOptions Options, Guid? RequestId, int? AttendanceVersion);
     public sealed record TeamInput(int Version, Guid[][] Teams);
     public sealed record ScoreInput(int Version, GameScore[] Scores);
     public sealed record GameScore(int Matchup, int Game, int First, int Second);

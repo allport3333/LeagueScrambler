@@ -20,11 +20,13 @@ public sealed partial class PickupController
         var registrations = PlayerRegistrations(db, playerId);
         var sessions = await db.PickupSessions.AsNoTracking().Where(session =>
             registrations.Any(row => row.SessionId == session.Id) &&
-            (session.OrganizerId == account || (session.State != SessionState.Draft &&
+            (session.OrganizerId == account || (session.SeriesId.HasValue && (User.IsInRole("Admin") ||
+                db.PickupSeriesManagers.Any(manager => manager.SeriesId == session.SeriesId && manager.AccountId == account))) ||
+             (session.State != SessionState.Draft &&
                 db.PickupRegistrations.Any(row => row.SessionId == session.Id && row.AccountId == account &&
                     row.State == RegistrationState.Confirmed))))
             .OrderByDescending(session => session.LocalDate)
-            .Select(session => new { session.Id, session.Name, session.LocalDate, session.Sport, session.State,
+            .Select(session => new { session.Id, session.Name, session.LocalDate, session.Sport, session.State, session.SeriesId,
                 CheckIn = registrations.Any(row => row.SessionId == session.Id && row.Playing == true && row.State == RegistrationState.Confirmed) })
             .ToListAsync();
 
@@ -34,7 +36,7 @@ public sealed partial class PickupController
         var boards = sets.Select(set => (set.SessionId, Result: PlayerSet(set, playerId, registrationIds)))
             .Where(row => row.Result != null).ToLookup(row => row.SessionId, row => row.Result);
         return Ok(sessions.Where(session => session.CheckIn || boards.Contains(session.Id)).Select(session => new {
-            session.Id, session.Name, Date = session.LocalDate, session.Sport, session.State,
+            session.Id, session.Name, Date = session.LocalDate, session.Sport, session.State, session.SeriesId,
             Sets = boards[session.Id].Count(), Byes = boards[session.Id].Count(result => result.Bye),
             ScoredGames = boards[session.Id].Sum(result => result.Scores.Length),
             Wins = boards[session.Id].Sum(result => result.Scores.Count(score => score.For > score.Against)),
