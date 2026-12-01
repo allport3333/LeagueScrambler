@@ -229,6 +229,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'historical-seasons', component: HistoricalSeasonsComponent },
             { path: 'profile/:playerId/event/:eventId', loadComponent: () => import('./player-activity-results.component').then(m => m.PlayerActivityResultsComponent) },
             { path: 'profile/:playerId/pickup/:sessionId', loadComponent: () => import('./player-activity-results.component').then(m => m.PlayerActivityResultsComponent) },
+            { path: 'historical-event-review', loadComponent: () => import('./historical-event-review.component').then(m => m.HistoricalEventReviewComponent) },
             { path: 'legacy-event-classification', loadComponent: () => import('./activity-classification.component').then(m => m.ActivityClassificationComponent) },
             { path: 'profile/:playerId', loadComponent: () => import('./overall-player-profile.component').then(m => m.OverallPlayerProfileComponent) },
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },

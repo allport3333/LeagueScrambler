@@ -169,16 +169,21 @@ const archivePath = '/historical-seasons/' + expected.slug;
         }
         assert.ok(history.legacyPickupDates > 0);
         assert.equal(history.activities.find(activity => activity.id === 30).tournamentStatus, 'Ended');
+        const winter2025 = history.activities.find(activity => activity.id === 27);
+        assert.equal(winter2025.leagueStatus, 'Ended');
+        assert.equal(winter2025.kingQueenFinal, true);
+        assert.equal(history.activities.find(activity => activity.id === 33).kingQueenFinal, false);
         assert.ok([401, 403].includes((await context.request.get(origin + '/api/player-activity/classifications')).status()));
         await page.goto(origin + '/profile/1');
         const failureRoute = '**/api/player-activity/1';
-        await context.route(failureRoute, route => route.fulfill({status: 503, json: {message: 'Fixture unavailable'}}), {times: 1});
+        await context.route(failureRoute, route => route.fulfill({status: 503, json: {message: 'Fixture unavailable'}}));
         await page.reload();
         await expect(page.getByRole('alert').filter({hasText: 'Could not load league and event history.'})).toBeVisible();
         await expect(page.getByRole('heading', {name: 'Wall Warriors Fall 2026'})).toBeVisible();
         await expect(page.locator('.career-summary').getByText('League seasons', {exact: true})).toHaveCount(0);
         await expect(page.getByRole('heading', {name: 'Tournament History'})).toHaveCount(0);
         await page.screenshot({path: path.join(output, 'profile-failed-history.png'), fullPage: true});
+        await context.unroute(failureRoute);
         await page.getByRole('button', {name: 'Retry league and event history'}).click();
         const tournamentHistory = page.getByRole('region', {name: 'Tournament History'});
         const pickupHistory = page.getByRole('region', {name: 'Pickup History'});
@@ -190,10 +195,14 @@ const archivePath = '/historical-seasons/' + expected.slug;
         for (const activity of history.activities.filter(activity => activity.activityType === 1)) {
             await expect(leagues.getByRole('heading', {name: activity.name, exact: true})).toBeVisible();
         }
-        const winter = leagues.getByRole('article').filter({has: page.getByRole('heading', {name: 'WW Winter 2026', exact: true})});
-        await expect(winter.getByText(/^Current rank /).first()).toBeVisible();
+        const winter = leagues.getByRole('article').filter({has: page.getByRole('heading', {name: 'WW Winter 2025', exact: true})});
+        await expect(winter.getByText(/^Final rank 5 of /)).toBeVisible();
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toContainText('5');
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toContainText('WW Winter 2025');
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).not.toContainText('WW Fall 2025');
         await expect(winter.getByText(/^K\/Q Score /)).toBeVisible();
-        await expect(tournamentHistory.getByText('Final placement unavailable')).toBeVisible();
+        await expect(tournamentHistory.getByText(/^Recorded placement/)).toBeVisible();
+        await expect(tournamentHistory.getByText(/^Final placement/)).toHaveCount(0);
         for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
             await page.setViewportSize({width, height: 950});
             await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), {message: "Profile fits at " + width + " px"}).toBe(true);
@@ -235,7 +244,7 @@ const archivePath = '/historical-seasons/' + expected.slug;
         };
         await context.route('**/api/ScrambleData/GetByLeague/Tournament%20registration%20fixture',
             route => route.fulfill({json: tournamentStandings}));
-        for (const [status, label] of [['In Progress', 'Provisional placement'], ['Completed', 'Final placement']]) {
+        for (const [status, label] of [['In Progress', 'Current placement'], ['Completed', 'Final placement']]) {
             await context.route(noahEvents, route => route.fulfill({json: {
                 activities: [{...onlyTournament, legacy: false, assigned: true, scoredRounds: 1, tournamentStatus: status}],
                 legacyPickupDates: 0
@@ -243,6 +252,19 @@ const archivePath = '/historical-seasons/' + expected.slug;
             await page.reload();
             await expect(page.getByText(new RegExp(label + '.*2 of 2'))).toBeVisible();
         }
+
+        await context.route('**/api/Statistics/league-standings/999001', route => route.fulfill({json: [
+            {teamId: 22, teamName: 'Fixture team', division: 'Gold', wins: 3, losses: 1, totalPoints: 80},
+            {teamId: 23, teamName: 'Fixture leader', division: 'Gold', wins: 4, losses: 0, totalPoints: 84}
+        ]}));
+        await context.route(noahEvents, route => route.fulfill({json: {
+            activities: [{...onlyTournament, assigned: true, hasFixedTeams: true, teamIds: [22], tournamentStatus: 'Ended'}],
+            legacyPickupDates: 0
+        }}), {times: 1});
+        await page.reload();
+        await expect(page.getByText('Fixture team', {exact: false})).toBeVisible();
+        await expect(page.getByText(/^Recorded placement 2/)).toBeVisible();
+        await expect(page.getByText(/Best Tournament Finish|Tournament Championships/)).toHaveCount(0);
 
         const savedPickup = {id: '00000000-0000-0000-0000-000000000042', name: 'Pickup session fixture',
             date: '2026-11-29', sport: 'Wallyball', sets: 1, byes: 0, scoredGames: 0, wins: 0, losses: 0};

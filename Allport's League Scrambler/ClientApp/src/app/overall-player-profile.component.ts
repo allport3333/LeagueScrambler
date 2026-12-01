@@ -54,7 +54,12 @@ interface Activity {
     scoredRounds: number;
     roundWins: number;
     tournamentStatus: string | null;
+    leagueStatus?: string;
+    kingQueenFinal?: boolean;
+    dateConflict?: boolean;
+    recordedDate?: string | null;
     teamIds?: number[];
+    hasFixedTeams?: boolean;
 }
 
 interface ActivityHistory { activities: Activity[]; legacyPickupDates: number; }
@@ -78,6 +83,7 @@ interface PickupHistory {
         .profile-navigation, .account-settings { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
         .career-summary { display: flex; justify-content: center; gap: .6rem; flex-wrap: wrap; margin: .6rem auto; max-width: 74rem; }
         .career-summary p { flex: 0 1 9rem; margin: 0; padding: .55rem .45rem; font-size: .875rem; }
+        .finish-seasons span { display: block; }
         .career-summary strong { display: block; font-size: 1.4rem; line-height: 1.15; }
         .load-status { margin: .4rem 0; }
         .season-card .result { border-top: 1px solid var(--hub-border, #ccd8e4); padding-top: .35rem; width: 100%; }
@@ -115,7 +121,13 @@ interface PickupHistory {
                 <h2 id="career-overview">Career Overview</h2>
                 <div class="career-summary">
                   @for (metric of metrics(); track metric.label) {
-                    <p class="archive-card"><strong>{{ metric.value }}</strong>{{ metric.label }}</p>
+                    <p class="archive-card"><strong>{{ metric.value }}</strong>{{ metric.label }}
+                      @if (metric.seasons?.length) {
+                        <small class="finish-seasons">
+                          @for (season of metric.seasons; track season) { <span>{{ season }}</span> }
+                        </small>
+                      }
+                    </p>
                   }
                 </div>
               </section>
@@ -137,23 +149,24 @@ interface PickupHistory {
                 @for (league of leagues(); track league.id) {
                   <article class="archive-card season-card">
                     <h3>{{ league.name }}</h3>
-                    <p>{{ league.isActive ? 'Current league' : 'Past league' }} &middot; {{ league.isSub ? 'Substitute' : league.registered ? 'Roster member' : 'Recorded participant' }}</p>
+                    <p>{{ (league.leagueStatus ?? (league.isActive ? 'Current' : 'Ended')) + ' league' }} &middot; {{ league.isSub ? 'Substitute' : league.registered ? 'Roster member' : 'Recorded participant' }}</p>
                     <p>{{ formats[league.format] }}</p>
                     @if (performance()[league.id]; as result) {
                       @if (result.individual; as individual) {
                         <div class="result">
                           <p><strong>{{ individual.division }} Standings</strong></p>
-                          <p>{{ league.isActive ? 'Current rank' : 'Final rank' }} {{ individual.rank }} of {{ individual.fieldSize }}</p>
+                          <p>{{ league.kingQueenFinal || league.leagueStatus === 'Completed' ? 'Final rank' : league.isActive ? 'Current rank' : 'Recorded rank' }} {{ individual.rank }} of {{ individual.fieldSize }}</p>
                           <p>K/Q Score {{ individual.score }} &middot; Total {{ individual.total }}</p>
                         </div>
                       }
                       @for (team of result.teams; track team.teamId) {
                         <div class="result">
                           <p><strong>{{ team.teamName }}</strong> @if (team.division) { &middot; {{ team.division }} }</p>
-                          <p>{{ league.isActive ? 'Current rank' : 'Final rank' }} {{ team.rank }} &middot; {{ team.wins }} W / {{ team.losses }} L</p>
+                          <p>{{ league.leagueStatus === 'Completed' ? 'Final rank' : league.isActive ? 'Current rank' : 'Recorded rank' }} {{ team.rank }} &middot; {{ team.wins }} W / {{ team.losses }} L</p>
                         </div>
                       }
                       @if (result.failed) { <p>Some standings are unavailable.</p> }
+                      @if (league.scoredRounds) { <small>{{ league.scoredRounds }} scored K/Q rounds</small> }
                     }
                     <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId()]" [queryParams]="{seasonLeague: league.id}">View Season Stats</a>
                   </article>
@@ -178,15 +191,20 @@ interface PickupHistory {
                     <h3>{{ event.name }}</h3>
                     <p>{{ event.assigned ? 'Recorded participant' : event.checkedIn ? 'Checked in' : 'Registered' }}</p>
                     @if (event.tournamentStatus) { <p>{{ event.tournamentStatus }}</p> }
-                    @if (event.date) { <p>{{ event.date }}</p> }
+                    @if (event.dateConflict) {
+                      <small>Configured {{ event.date }} @if (event.recordedDate) { &middot; Saved draws {{ event.recordedDate }} }</small>
+                    } @else if (event.date) { <p>{{ event.date }}</p> }
                     @if (performance()[event.id]?.individual; as finish) {
-                      <p class="result">{{ event.tournamentStatus === 'Completed' ? 'Final placement' : 'Provisional placement' }}
+                      <p class="result">{{ placementLabel(event) }}
                         <strong>{{ finish.rank }} of {{ finish.fieldSize }}</strong> &middot; {{ finish.division }}</p>
                       <p>{{ event.tournamentStatus === 'Completed' ? 'Final score' : 'Score' }} {{ finish.score }}</p>
-                    } @else if (event.tournamentStatus === 'Ended') {
-                      <p>Final placement unavailable</p>
-                    } @else if (performance()[event.id]?.failed) {
-                      <p>Standings are unavailable.</p>
+                    } @else if (performance()[event.id]?.teams?.length) {
+                      @for (team of performance()[event.id].teams; track team.teamId) {
+                        <div class="result"><p><strong>{{ team.teamName }}</strong> @if (team.division) { &middot; {{ team.division }} }</p>
+                          <p>{{ placementLabel(event) }} {{ team.rank }} &middot; {{ team.wins }} W / {{ team.losses }} L</p></div>
+                      }
+                    } @else if (event.tournamentStatus === 'Ended' || performance()[event.id]?.failed) {
+                      <p>Placement unavailable</p>
                     }
                     @if (event.scoredRounds) { <small>{{ event.scoredRounds }} scored games</small> }
                     <a mat-stroked-button [routerLink]="['/profile', playerId(), 'event', event.id]">View Tournament Results</a>
@@ -263,7 +281,7 @@ export class OverallPlayerProfileComponent {
     historyComplete() { return this.historySources.every(source => this.states[source]() === 'ready'); }
 
     metrics() {
-        const cards: {label: string; value: string | number}[] = [];
+        const cards: {label: string; value: string | number; seasons?: string[]}[] = [];
         const add = (label: string, value: number) => { if (value > 0) cards.push({label, value}); };
         if (this.states.events() === 'ready' && this.states.archive() === 'ready')
             add('League seasons', this.verifiedLeagueCount());
@@ -271,10 +289,15 @@ export class OverallPlayerProfileComponent {
             add('Tournaments played', this.tournamentAppearances());
         if (this.states.events() === 'ready' && this.states.pickup() === 'ready')
             add('Pickup sessions', this.pickups().length + this.legacyPickupDates());
-        if (this.archive().length) add('Best archived K/Q rank', this.bestArchivedFinish());
-        if (this.states.events() === 'ready') {
-            add('Scored league K/Q rounds', this.recordedLeagueRounds());
-            add('Recorded league K/Q wins', this.recordedLeagueWins());
+        const best = this.bestKingQueenFinish();
+        if (best) cards.push({label: 'Best K/Q Finish', value: best.rank, seasons: best.seasons});
+        const verifiedTournaments = this.tournaments().filter(event => event.tournamentStatus === 'Completed' &&
+            !event.dateConflict && !event.hasFixedTeams && event.assigned).map(event => this.performance()[event.id]);
+        if (verifiedTournaments.length && verifiedTournaments.every(result => result && !result.failed)) {
+            const ranks = verifiedTournaments.flatMap(result => result.individual ? [result.individual.rank] : result.teams.map(team => team.rank));
+            if (ranks.length) add('Best Tournament Finish', Math.min(...ranks));
+            add('Tournament Championships', verifiedTournaments.filter(result =>
+                result.individual?.rank === 1 || result.teams.some(team => team.rank === 1)).length);
         }
         if (this.states.pickup() === 'ready' && this.pickupScoreCount()) {
             add('Scored pickup games', this.pickupScoreCount());
@@ -290,9 +313,28 @@ export class OverallPlayerProfileComponent {
     }
 
     tournamentAppearances(): number { return this.tournaments().filter(event => event.assigned).length; }
-    bestArchivedFinish(): number { return Math.min(...this.archive().map(finish => finish.rank)); }
-    recordedLeagueRounds(): number { return this.leagues().reduce((total, league) => total + league.scoredRounds, 0); }
-    recordedLeagueWins(): number { return this.leagues().reduce((total, league) => total + league.roundWins, 0); }
+    private bestKingQueenFinish() {
+        if (this.states.events() !== 'ready' || this.states.archive() !== 'ready') return null;
+        const finalized = this.leagues().filter(league => !league.isActive &&
+            (league.kingQueenFinal || league.leagueStatus === 'Completed') && supportsKingQueen(league.format) && league.scoredRounds > 0);
+        if (finalized.some(league => !this.performance()[league.id] || this.performance()[league.id].failed)) return null;
+        const places = [
+            ...this.archive().map(finish => ({rank: finish.rank, season: finish.name})),
+            ...finalized.flatMap(league => {
+                const finish = this.performance()[league.id].individual;
+                return finish ? [{rank: finish.rank, season: league.name}] : [];
+            })
+        ];
+        if (!places.length) return null;
+        const rank = Math.min(...places.map(place => place.rank));
+        return {rank, seasons: [...new Set(places.filter(place => place.rank === rank).map(place => place.season))]};
+    }
+
+    placementLabel(event: Activity): string {
+        if (event.tournamentStatus === 'Completed' && !event.dateConflict && !event.hasFixedTeams) return 'Final placement';
+        if (event.tournamentStatus === 'In Progress' && !event.dateConflict) return 'Current placement';
+        return 'Recorded placement';
+    }
     pickupScoreCount(): number { return this.pickups().reduce((total, session) => total + session.scoredGames, 0); }
     pickupWins(): number { return this.pickups().reduce((total, session) => total + session.wins, 0); }
     pickupLosses(): number { return this.pickups().reduce((total, session) => total + session.losses, 0); }
@@ -309,9 +351,9 @@ export class OverallPlayerProfileComponent {
 
     private resultsFor(activity: Activity, id: number): Observable<Performance> {
         const tournament = activity.activityType === 2;
+        const fixedTournament = tournament && (activity.hasFixedTeams || !!activity.teamIds?.length);
         const canRank = tournament
-            ? !activity.legacy && activity.assigned && activity.scoredRounds > 0 &&
-              (activity.tournamentStatus === 'Completed' || activity.tournamentStatus === 'In Progress')
+            ? !fixedTournament && activity.assigned && activity.scoredRounds > 0
             : supportsKingQueen(activity.format) && activity.scoredRounds > 0;
         const individual = canRank ? forkJoin({
             subs: this.login.getSettingValue('numberOfSubsAllowed', activity.id),
@@ -327,7 +369,8 @@ export class OverallPlayerProfileComponent {
                 const player = rows.find(row => row.playerId === id && row.scores.length);
                 if (!player) return of(null);
                 const number = (value: string, fallback: number) => Number.isFinite(parseFloat(value)) ? parseFloat(value) : fallback;
-                const standings = transformKingQueenStandings(rows.filter(row => row.isMale === player.isMale), {
+                const standings = transformKingQueenStandings(rows.filter(row => row.isMale === player.isMale &&
+                    (!tournament || activity.tournamentStatus !== 'Ended' || row.scores.length > 0)), {
                     numberOfSubsAllowed: number(settings.subs, 100), dropLowestNumber: number(settings.drop, 0),
                     subScorePercent: number(settings.percent, 100)
                 }, mode, result.matchupWins);
@@ -336,7 +379,7 @@ export class OverallPlayerProfileComponent {
                     score: standings[place].totalScore, total: player.scores.reduce((sum, score) => sum + score.score, 0)});
             }));
         }), catchError(() => of(undefined))) : of(null);
-        const teams = !tournament && supportsFixedTeams(activity.format) && activity.teamIds?.length
+        const teams = (fixedTournament ? activity.teamIds?.length === 1 : !tournament && supportsFixedTeams(activity.format) && activity.teamIds?.length)
             ? this.stats.getLeagueStandings(activity.id).pipe(mergeMap((rows: SavedTeamStanding[]) => of(
                 rows.filter(row => activity.teamIds.includes(row.teamId) && row.wins + row.losses > 0).map(row => ({
                     ...row, rank: rows.filter(candidate => candidate.division === row.division).sort(compareTeamStandings)

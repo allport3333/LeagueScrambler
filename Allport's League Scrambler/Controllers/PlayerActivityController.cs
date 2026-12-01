@@ -35,9 +35,29 @@ public sealed class PlayerActivityController : ControllerBase
         var attendance = await db.Set<PlayerSignIn>().AsNoTracking().Where(row => row.PlayerId == playerId && eventIds.Contains(row.LeagueId))
             .Select(row => new { row.LeagueId, row.DateTime }).ToListAsync();
         var recordedLeagueEvents = await LeagueEvidence(db, playerId).Where(id => eventIds.Contains(id)).ToListAsync();
+        var closed = await HistoricalEventReviewController.HasStorage(db)
+            ? (await db.HistoricalEventClosures.AsNoTracking().Where(row => eventIds.Contains(row.LeagueId))
+                .OrderByDescending(row => row.Id).ToListAsync()).DistinctBy(row => row.LeagueId).ToDictionary(row => row.LeagueId)
+            : new Dictionary<int, HistoricalEventClosure>();
+        var today = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "America/New_York").Date;
+        var upcomingLeagueIds = (await db.LeagueSchedule.Where(row => eventIds.Contains(row.LeagueId) && row.Date.Date >= today)
+            .Select(row => row.LeagueId).Union(db.LeagueScheduleEvent
+                .Where(row => eventIds.Contains(row.LeagueId) && row.Date.Date >= today).Select(row => row.LeagueId)).ToListAsync()).ToHashSet();
+        var tournamentIds = events.Where(row => row.ActivityType == 2).Select(row => row.Id).ToArray();
+        var tournamentDrawDates = (await db.KingQueenTeam.AsNoTracking().Where(team => tournamentIds.Contains(team.LeagueID) &&
+            team.ScrambleWithScoresToBeSaved && !db.TournamentRounds.Any(round => round.LeagueId == team.LeagueID &&
+                round.ScrambleNumber == team.ScrambleNumber && round.VoidedAtUtc != null))
+            .Select(team => new { team.LeagueID, Date = team.DateOfTeam.Date }).Distinct().ToListAsync())
+            .ToLookup(team => team.LeagueID, team => DateOnly.FromDateTime(team.Date));
+        var fixedTournamentIds = (await db.LeagueTeam.Where(team => tournamentIds.Contains(team.LeagueID))
+            .Select(team => team.LeagueID).Distinct().ToListAsync()).ToHashSet();
         var nativeTournaments = events.Where(row => row.OriginalType == 2).Select(row => row.Id).ToArray();
         var configurations = await db.TournamentConfigurations.AsNoTracking().Where(row => nativeTournaments.Contains(row.LeagueId))
             .ToDictionaryAsync(row => row.LeagueId);
+        var legacyTournamentIds = (await db.KingQueenTeam.Where(team => nativeTournaments.Contains(team.LeagueID) &&
+                team.ScrambleWithScoresToBeSaved && !db.TournamentRounds.Any(round =>
+                    round.LeagueId == team.LeagueID && round.ScrambleNumber == team.ScrambleNumber))
+            .Select(team => team.LeagueID).Distinct().ToListAsync()).ToHashSet();
         var tournamentRounds = await db.TournamentRounds.AsNoTracking().Where(row =>
             nativeTournaments.Contains(row.LeagueId) && row.VoidedAtUtc == null).ToListAsync();
         var tournamentTeams = await db.KingQueenTeam.AsNoTracking().Where(team => nativeTournaments.Contains(team.LeagueID) &&
@@ -61,8 +81,12 @@ public sealed class PlayerActivityController : ControllerBase
                     team.Games == round.GamesPerMatchup && team.FirstGame == 1 &&
                     team.LastGame == round.GamesPerMatchup && team.DistinctGames == round.GamesPerMatchup);
             });
-            var planned = config?.RoundSettingsJson == null ? rounds.Length : TournamentsController.DecodeSettings(config).NumberOfRounds;
-            return TournamentMatchupResults.TournamentStatus(planned, rounds.Length, completed, config?.WorkflowStep ?? 1);
+            var planned = config?.RoundSettingsJson == null ? 0 : TournamentsController.DecodeSettings(config).NumberOfRounds;
+            var status = TournamentMatchupResults.TournamentStatus(planned, rounds.Length, completed, config?.WorkflowStep ?? 1);
+            if (status == "Completed" && (legacyTournamentIds.Contains(eventId) ||
+                !rounds.Select(round => round.RoundNumber).ToHashSet().SetEquals(Enumerable.Range(1, planned))))
+                return "Review required";
+            return status;
         }
         var byEvent = assigned.ToLookup(row => row.LeagueID);
         var checkIns = attendance.ToLookup(row => row.LeagueId);
@@ -75,15 +99,24 @@ public sealed class PlayerActivityController : ControllerBase
                 ? checkIns[row.Id].Any(entry => DateOnly.FromDateTime(entry.DateTime) == configured)
                 : checkIns.Contains(row.Id);
             var firstTeamDate = teams.Select(team => (DateOnly?)DateOnly.FromDateTime(team.DateOfTeam)).Min();
+            var closure = !row.IsActive ? closed.GetValueOrDefault(row.Id) : null;
+            var scheduled = upcomingLeagueIds.Contains(row.Id);
+            var leagueStatus = row.IsActive ? "Current" : scheduled ? "Scheduled" : closure?.Status ?? "Ended";
+            var dates = tournamentDrawDates[row.Id].Order().ToArray();
+            var dateConflict = configured != default && dates.Any(date => date != configured);
             var tournamentStatus = row.ActivityType == 2 ? TournamentStatus(row.Id, config) : null;
             if (row.ActivityType == 2 && tournamentStatus != "Completed" && !row.IsActive)
                 tournamentStatus = "Ended";
+            if (dateConflict) tournamentStatus = "Review required";
             return new { row.Id, row.Name, row.ActivityType, row.IsActive, row.Format, row.IsSub, row.Registered,
                 Legacy = row.OriginalType == 1 && row.ActivityType != 1,
                 Participated = teams.Any() || checkedIn || (row.ActivityType == 1 && recordedLeagueEvents.Contains(row.Id)),
                 Assigned = teams.Any(), CheckedIn = checkedIn,
-                TournamentStatus = tournamentStatus, TeamIds = teamIdsByLeague[row.Id].ToArray(),
-                Date = configured == default ? firstTeamDate : configured,
+                LeagueStatus = leagueStatus, KingQueenFinal = !scheduled && closure?.KingQueenFinal == true,
+                TournamentStatus = tournamentStatus, HasFixedTeams = fixedTournamentIds.Contains(row.Id),
+                TeamIds = teamIdsByLeague[row.Id].ToArray(),
+                Date = configured == default && dates.Length == 1 ? dates[0] : configured == default ? firstTeamDate : configured,
+                DateConflict = dateConflict, RecordedDate = dates.Length == 1 ? (DateOnly?)dates[0] : null,
                 Scrambles = teams.Select(team => team.ScrambleNumber).Distinct().Count(),
                 ScoredRounds = teams.Sum(team => team.Games), RoundWins = teams.Sum(team => team.Wins) };
         }).ToArray();
