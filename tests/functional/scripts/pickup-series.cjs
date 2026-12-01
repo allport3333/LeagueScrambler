@@ -135,24 +135,96 @@ withPickupTestHost(async origin => {
         assert.equal(preSignup.playing, 0);
         await playerPage.reload();
         await expect(leave).toBeVisible();
-        await playerPage.getByRole('button', {name: 'Sign Up for This Saturday'}).click();
-        await expect(playerPage.getByText('Signed up to play.', {exact: true})).toBeVisible();
+        await playerPage.getByRole('button', {name: 'Join This Saturday'}).click();
+        await expect(playerPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
         let signupBoard = await ok('get', registeredSession + '/workspace');
         assert.equal(signupBoard.playing, 1);
         assert.equal(signupBoard.players.length, 1);
         assert.equal(signupBoard.players[0].seriesRsvp, true);
-        await playerPage.getByRole('button', {name: 'Cancel Weekly Signup'}).click();
-        await expect(playerPage.getByRole('button', {name: 'Sign Up for This Saturday'})).toBeVisible();
+        await playerPage.getByRole('button', {name: 'Cancel This Saturday'}).click();
+        await expect(playerPage.getByRole('button', {name: 'Join This Saturday'})).toBeVisible();
         assert.equal((await ok('get', registeredSession + '/workspace')).playing, 0);
         await ok('put', signup, {...registrationSettings, version: (await ok('get', signup)).version, registrationEnabled: false});
         assert.equal((await request('post', registeredSession + '/join', {}, outsider)).status(), 409);
         await playerPage.reload();
         playerPage.once('dialog', dialog => dialog.accept());
         await leave.click();
+        await expect(leave).toHaveCount(0);
         await expect(playerPage.getByText('Registration Closed', {exact: true})).toBeVisible();
         assert.equal((await ok('get', signup)).roster.length, 0);
         assert.equal((await request('put', signup + '/membership', {joined: true}, outsider)).status(), 409);
         await playerPage.close();
+
+        const combinedSettings = {...settings, name: 'Saturday Combined ' + token};
+        const combinedId = (await ok('post', 'series', combinedSettings)).id;
+        const combined = 'series/' + combinedId;
+        const combinedDate = (await ok('get', combined)).nextDate;
+        const combinedSessionId = (await ok('post', combined + '/occurrences', {date: combinedDate})).id;
+        const combinedSession = 'sessions/' + combinedSessionId;
+        const stale = await request('put', combined + '/membership', {joined: true, occurrenceId: randomUUID()}, outsider);
+        assert.equal(stale.status(), 409);
+        assert.equal((await ok('get', combined)).roster.length, 0);
+        assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+
+        // A conflicting session registration fails after membership has been staged.
+        const conflictingPlayer = signupDetails.roster[0].id;
+        await ok('post', combinedSession + '/players', {playerIds: [conflictingPlayer]});
+        const changeFixtureRegistration = statement => execFileSync('sqlcmd.exe',
+            ['-S', 'lpc:localhost', '-d', 'LeagueScramblerPickupTest', '-E', '-C', '-b', '-I', '-Q',
+             "IF DB_NAME()<>'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1; " + statement +
+             " WHERE SessionId='" + combinedSessionId + "' AND PlayerId=" + conflictingPlayer]);
+        changeFixtureRegistration('UPDATE dbo.PickupRegistration SET State=4,Playing=0');
+        const failedSignup = await request('put', combined + '/membership', {joined: true, occurrenceId: combinedSessionId}, outsider);
+        assert.equal(failedSignup.status(), 409);
+        assert.match(await failedSignup.text(), /existing session registration/);
+        assert.equal((await ok('get', combined)).roster.length, 0);
+        assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+        changeFixtureRegistration('DELETE FROM dbo.PickupRegistration');
+
+        const combinedPage = await outsider.context.newPage();
+        await combinedPage.goto(origin + '/pickup/series/' + combinedId);
+        const combinedJoin = combinedPage.getByRole('button', {name: 'Join ' + combinedSettings.name});
+        await expect(combinedJoin).toBeVisible({timeout: 15000});
+        await expect(combinedPage.getByRole('button', {name: 'Join This Saturday'})).toHaveCount(0);
+        await combinedPage.setViewportSize({width: 390, height: 940});
+        await combinedPage.screenshot({path: path.join(output, 'combined-join-mobile.png')});
+        await combinedJoin.click();
+        await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
+        const writes = await Promise.all(Array.from({length: 2}, () => ok('put', combined + '/membership',
+            {joined: true, occurrenceId: combinedSessionId}, outsider)));
+        assert.ok(writes.every(write => write.joined && write.playing && write.occurrenceId === combinedSessionId));
+        const combinedRoster = await ok('get', combined);
+        assert.equal(combinedRoster.roster.length, 1);
+        const combinedBoard = await ok('get', combinedSession + '/workspace');
+        assert.equal(combinedBoard.players.length, 1);
+        assert.equal(combinedBoard.playing, 1);
+        assert.equal((await ok('get', combinedSession + '/sign-in')).players[0].present, true);
+        await page.goto(origin + '/pickup/' + combinedSessionId + '?tab=Players');
+        await expect(page.getByRole('heading', {name: '1 Player', exact: true})).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Remove PickupSignup ' + token})).toBeVisible();
+        await page.getByRole('tab', {name: 'Scramble Teams'}).click();
+        await expect(page.getByText('1 playing participants.', {exact: false})).toBeVisible();
+        await combinedPage.reload();
+        await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
+        await combinedPage.setViewportSize({width: 1440, height: 940});
+        await combinedPage.screenshot({path: path.join(output, 'combined-joined-desktop.png')});
+        await combinedPage.getByRole('button', {name: 'Cancel This Saturday'}).click();
+        await expect(combinedPage.getByRole('button', {name: 'Join This Saturday'})).toBeVisible();
+        assert.equal((await ok('get', combined)).roster.length, 1);
+        assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+        await ok('post', combinedSession + '/lifecycle', {complete: true});
+        const followingDate = (await ok('get', combined)).nextDate;
+        const followingSession = 'sessions/' + (await ok('post', combined + '/occurrences', {date: followingDate})).id;
+        const future = await ok('get', followingSession + '/workspace');
+        assert.equal(future.players.length, 1);
+        assert.equal(future.playing, 0);
+        await combinedPage.reload();
+        await combinedPage.getByRole('button', {name: 'Join This Saturday'}).click();
+        await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
+        assert.equal((await ok('get', followingSession + '/workspace')).playing, 1);
+        assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+        await combinedPage.close();
+        console.log('Combined registration, rollback, concurrent retries, playing roster and independent weekly participation passed.');
 
         await page.goto(origin + '/pickup/series/' + created.id);
         try {

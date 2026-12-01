@@ -85,12 +85,15 @@ public sealed partial class PickupController
                                               where member.SeriesId == id orderby user.Email select user.Email).ToListAsync() : null;
         var nextDate = NextDate(series, closedDates);
         var next = nextDate.HasValue ? await schedule.FirstOrDefaultAsync(row => row.LocalDate == nextDate) : null;
-        var registered = next != null && viewerPlayer != null && await db.PickupRegistrations.AnyAsync(row =>
-            row.SessionId == next.Id && row.PlayerId == viewerPlayer.Id && row.AccountId == viewer && row.SeriesRsvp);
+        var participation = next == null || viewerPlayer == null ? null : await db.PickupRegistrations.AsNoTracking()
+            .Where(row => row.SessionId == next.Id && row.PlayerId == viewerPlayer.Id && row.State == RegistrationState.Confirmed)
+            .Select(row => new { row.AccountId, row.SeriesRsvp, row.Playing }).FirstOrDefaultAsync();
+        var registered = participation?.AccountId == viewer && participation.SeriesRsvp;
+        var playing = participation != null && (participation.Playing ?? (registered || !next.CheckedInOnly));
         return Ok(new { series.Id, series.Name, series.Sport, series.Description, series.VenueId, series.TimeZone, series.Weekday,
             series.StartTime, series.EndDate, series.DurationMinutes, series.Status, NextDate = nextDate, series.RegistrationEnabled, Facility = venue?.Name,
             Joined = joined, HasLinkedPlayer = viewerPlayer != null, RegistrationOpen = nextDate.HasValue && series.RegistrationEnabled,
-            Weekly = next == null ? null : new { next.Id, next.LocalDate, Registered = registered,
+            Weekly = next == null ? null : new { next.Id, next.LocalDate, Registered = registered, Playing = playing,
                 Open = SeriesRsvpOpen(next) },
             Version = manage ? (int?)series.Version : null, Defaults = JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson),
             Manage = manage, EditManagers = owner, ManagerEmails = managerEmails, Sessions = sessions, Roster = roster, LegacyDates = legacyDates });

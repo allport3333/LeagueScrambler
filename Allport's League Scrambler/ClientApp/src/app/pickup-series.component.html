@@ -13,7 +13,7 @@
           @if (item.startTime) { · {{ item.startTime.slice(0,5) }} {{ item.timeZone }} }
         </p>
       }
-      @if (current; as occurrence) {
+      @if (item.manage && current; as occurrence) {
         <p>In progress · {{ occurrence.localDate + 'T12:00:00' | date:'fullDate' }}</p>
       }
       @if (item.manage) {
@@ -37,34 +37,41 @@
     </header>
     @if (!item.manage) {
       <section class="panel" aria-label="Pickup registration" [attr.aria-busy]="busy">
-        <h2>Registration</h2>
         @if ((signedIn | async) === true) {
           @if (item.hasLinkedPlayer) {
-            <p role="status"><strong>{{ item.joined ? 'Joined' : item.registrationOpen ? 'Not Joined' : 'Registration Closed' }}</strong></p>
+            @let weekly = item.weekly;
+            @let day = weekdays[item.weekday];
+            @if (weekly?.playing) {
+              <p role="status"><strong>You're Playing This {{ day }}</strong></p>
+            } @else if (item.joined) {
+              <p role="status">Joined {{ item.name }}</p>
+            }
+            @if (!item.joined && item.registrationOpen && weekly?.open && !weekly.playing) {
+              <p>Join the recurring group and play this {{ day }}.</p>
+            }
             <div class="series-actions">
-              @if (item.joined) {
-                <button type="button" [disabled]="busy" (click)="setMembership(false)">Leave {{ item.name }}</button>
-              } @else if (item.registrationOpen) {
+              @if (!item.joined && item.registrationOpen) {
                 <button type="button" class="primary" [disabled]="busy" (click)="setMembership(true)">Join {{ item.name }}</button>
+              } @else if (item.joined && item.registrationOpen && weekly?.open && !weekly.playing) {
+                <button type="button" class="primary" [disabled]="busy" (click)="setWeeklyRegistration(true)">Join This {{ day }}</button>
+              } @else if (!item.registrationOpen && !weekly?.playing) {
+                <p role="status">Registration Closed</p>
+              } @else if (!weekly?.open && !weekly?.playing) {
+                <p>You can join a dated session when registration opens.</p>
               }
             </div>
-            @if (item.weekly; as weekly) {
-              <h3>{{ weekly.localDate + 'T12:00:00' | date:'fullDate' }}</h3>
-              @if (weekly.registered) {
-                <p role="status">Signed up to play.</p>
-                <div class="series-actions">
-                  @if (weekly.open) {
-                    <button type="button" [disabled]="busy" (click)="setWeeklyRegistration(false)">Cancel Weekly Signup</button>
-                  }
+            @if (item.joined || weekly?.registered) {
+              <div class="series-actions">
+                @if (weekly?.open && weekly.registered && weekly.playing) {
+                  <button type="button" [disabled]="busy" (click)="setWeeklyRegistration(false)">Cancel This {{ day }}</button>
+                }
+                @if (weekly?.playing && weekly.registered) {
                   <a [routerLink]="['/pickup', weekly.id]">View Session Details</a>
-                </div>
-              } @else if (weekly.open && item.registrationOpen && item.joined) {
-                <button type="button" class="primary" [disabled]="busy" (click)="setWeeklyRegistration(true)">Sign Up for This {{ weekdays[item.weekday] }}</button>
-              } @else if (!weekly.open || !item.registrationOpen) {
-                <p>Weekly registration is closed.</p>
-              }
-            } @else if (item.registrationOpen && item.joined) {
-              <p>Weekly signup opens when the organizer starts the dated session.</p>
+                }
+                @if (item.joined) {
+                  <button type="button" [disabled]="busy" (click)="setMembership(false)">Leave {{ item.name }}</button>
+                }
+              </div>
             }
           } @else {
             <p>Link your player profile from <a routerLink="/">Home</a> to register.</p>
@@ -75,18 +82,18 @@
         @if (busy) { <p role="status">Saving registration…</p> }
       </section>
     }
-    @if (section === 'history' || !item.manage && item.sessions.length) {
+    @if (section === 'history' || !item.manage && historySessions.length) {
       <section class="panel">
         <h2>Session History</h2>
         <div class="history-rows">
-          @for (session of item.sessions; track session.id) {
+          @for (session of historySessions; track session.id) {
             <a [routerLink]="['/pickup',session.id]">{{ session.localDate + 'T12:00:00' | date:'fullDate' }} · {{ states[session.state] }} · {{ session.gameSets }} game sets</a>
           }
           @for (day of item.legacyDates; track day.date) {
             <button type="button" [disabled]="busy" (click)="openLegacy(day.date)">{{ day.date + 'T12:00:00' | date:'fullDate' }} · Archived · {{ day.draws }} draws</button>
           }
         </div>
-        @if (!item.sessions.length && !item.legacyDates?.length) { <p>No sessions recorded yet.</p> }
+        @if (!historySessions.length && !item.legacyDates?.length) { <p>No sessions recorded yet.</p> }
         @if (legacy; as history) {
           <h3>{{ history.date + 'T12:00:00' | date:'fullDate' }}</h3>
           @if (history.attendance.length) { <p>Attendance · {{ history.attendance.join(', ') }}</p> }

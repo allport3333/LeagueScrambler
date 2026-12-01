@@ -12,7 +12,7 @@ namespace Allport_s_League_Scrambler.Pickup;
 
 public sealed partial class PickupController
 {
-    public sealed record SeriesMembership(bool Joined);
+    public sealed record SeriesMembership(bool Joined, Guid? OccurrenceId = null);
 
     [Authorize, SameOrigin, HttpPut("series/{id:guid}/membership")]
     public async Task<IActionResult> SetSeriesMembership(Guid id, SeriesMembership input)
@@ -27,23 +27,55 @@ public sealed partial class PickupController
         var player = await RegistrationPlayer(db, account);
         if (player == null) return Invalid("Link your player profile before registering for Pickup.");
         var membership = await db.PickupSeriesPlayers.FindAsync(id, player.Id);
-        if (input.Joined == (membership != null)) return NoContent();
+        PickupSession occurrence = null;
+        if (!input.Joined && membership == null) return Ok(new { Joined = false });
         if (input.Joined)
         {
             if (!series.RegistrationEnabled || !NextDate(series, Array.Empty<DateOnly>()).HasValue)
                 return ConflictMessage("Registration is closed for this series.");
-            if (await db.PickupSeriesPlayers.CountAsync(row => row.SeriesId == id) >= 250)
-                return ConflictMessage("The series roster is full.");
-            db.PickupSeriesPlayers.Add(new PickupSeriesPlayer { SeriesId = id, PlayerId = player.Id });
+            var next = await SignupOccurrence(db, series);
+            if (input.OccurrenceId.HasValue && (next?.Id != input.OccurrenceId || !SeriesRsvpOpen(next)))
+                return ConflictMessage("The available session changed. Refresh before joining.");
+            if (next != null && SeriesRsvpOpen(next))
+            {
+                if (!await AcquirePickupLock(db, "pickup-session:" + next.Id))
+                    return ConflictMessage("The session is busy. Try again.");
+                occurrence = await db.PickupSessions.SingleAsync(row => row.Id == next.Id);
+                if (!SeriesRsvpOpen(occurrence)) return ConflictMessage("Registration is closed for this session.");
+            }
+            if (membership == null)
+            {
+                if (await db.PickupSeriesPlayers.CountAsync(row => row.SeriesId == id) >= 250)
+                    return ConflictMessage("The series roster is full.");
+                membership = new PickupSeriesPlayer { SeriesId = id, PlayerId = player.Id };
+                db.PickupSeriesPlayers.Add(membership);
+                series.Version++;
+            }
+            if (occurrence != null)
+            {
+                var result = await ApplySeriesRsvp(db, occurrence, membership, player, account, true);
+                if (result is not NoContentResult) return result;
+                if (db.ChangeTracker.Entries<PickupRegistration>().Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+                    occurrence.AttendanceVersion++;
+            }
         }
         else
         {
             db.PickupSeriesPlayers.Remove(membership);
+            series.Version++;
         }
-        series.Version++;
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
-        return NoContent();
+        return Ok(new { input.Joined, OccurrenceId = occurrence?.Id, Playing = occurrence != null });
+    }
+
+    private static async Task<PickupSession> SignupOccurrence(DataContext db, PickupSeries series)
+    {
+        var schedule = db.PickupSessions.AsNoTracking().Where(row => row.SeriesId == series.Id);
+        var closed = await schedule.Where(row => row.State == SessionState.Completed || row.State == SessionState.Cancelled)
+            .Select(row => row.LocalDate).ToArrayAsync();
+        var date = NextDate(series, closed);
+        return date.HasValue ? await schedule.SingleOrDefaultAsync(row => row.LocalDate == date.Value) : null;
     }
 
     private static async Task<Player> RegistrationPlayer(DataContext db, int account)
@@ -62,8 +94,6 @@ public sealed partial class PickupController
     private async Task<IActionResult> ChangeSeriesRsvp(DataContext db, PickupSession session, bool registered)
     {
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
-        if (!await AcquirePickupLock(db, "pickup-series:" + session.SeriesId))
-            return ConflictMessage("The series is busy. Try again.");
         var series = await db.PickupSeries.FindAsync(session.SeriesId.Value);
         if (series?.Status != "Active") return NotFound();
         var player = await RegistrationPlayer(db, account);
@@ -73,6 +103,12 @@ public sealed partial class PickupController
             return ConflictMessage("Registration is closed for this series.");
         var member = await db.PickupSeriesPlayers.FindAsync(series.Id, player.Id);
         if (registered && member == null) return ConflictMessage("Join the recurring series before signing up for a session.");
+        return await ApplySeriesRsvp(db, session, member, player, account, registered);
+    }
+
+    private async Task<IActionResult> ApplySeriesRsvp(DataContext db, PickupSession session, PickupSeriesPlayer member,
+        Player player, int account, bool registered)
+    {
         var rows = await db.PickupRegistrations.Where(row => row.SessionId == session.Id &&
             (row.PlayerId == player.Id || row.AccountId == account)).Take(2).ToArrayAsync();
         var registration = rows.FirstOrDefault();
@@ -91,7 +127,11 @@ public sealed partial class PickupController
             if (registered)
             {
                 registration.AccountId = account;
-                if (!registration.SeriesRsvp && registration.Playing != true) registration.Playing = null;
+                if (registration.Playing == false) registration.Playing = null;
+            }
+            else if (registration.SeriesRsvp)
+            {
+                registration.Playing = false;
             }
             registration.SeriesRsvp = registered;
         }

@@ -20,7 +20,7 @@ interface SeriesSettings {
 interface SeriesDetails extends SeriesSettings {
     id: string; nextDate?: string; manage: boolean; version: number; editManagers: boolean; managerEmails?: string[];
     joined: boolean; hasLinkedPlayer: boolean; registrationOpen: boolean; facility?: string;
-    weekly?: {id: string; localDate: string; registered: boolean; open: boolean};
+    weekly?: {id: string; localDate: string; registered: boolean; playing: boolean; open: boolean};
     sessions: {id: string; localDate: string; state: number; gameSets: number}[];
     roster?: Player[]; legacyDates?: {date: string; draws: number}[];
 }
@@ -77,6 +77,14 @@ export class PickupSeriesComponent {
     }
 
     get nextDate(): string | undefined { return this.details?.nextDate; }
+
+    get historySessions(): SeriesDetails['sessions'] {
+        const item = this.details;
+        if (!item) return [];
+        const weekly = item.weekly;
+        return !item.manage && weekly?.registered && weekly.playing
+            ? item.sessions.filter(session => session.id !== weekly.id) : item.sessions;
+    }
 
     get current() { return this.details?.sessions.find(session => session.state === 1 || session.state === 2); }
     canLeave(): boolean {
@@ -142,8 +150,13 @@ export class PickupSeriesComponent {
     setMembership(joined: boolean): void {
         if (!joined && !window.confirm('Leave ' + this.details.name + '? Existing weekly signups and attendance will stay saved.')) return;
         void this.action(async () => {
-            await firstValueFrom(this.http.put(this.endpoint + '/membership', {joined}));
-            if (!this.destroy.destroyed) this.details.joined = joined;
+            const weekly = this.details.weekly;
+            const state = await firstValueFrom(this.http.put<{joined: boolean; occurrenceId?: string; playing?: boolean}>(
+                this.endpoint + '/membership', {joined, occurrenceId: joined && weekly?.open ? weekly.id : null}));
+            if (this.destroy.destroyed) return;
+            this.details.joined = state.joined;
+            if (weekly && state.occurrenceId === weekly.id) weekly.registered = weekly.playing = state.playing;
+            await this.load();
         });
     }
 
@@ -153,7 +166,7 @@ export class PickupSeriesComponent {
         void this.action(async () => {
             await firstValueFrom(this.http.post('/api/pickup/sessions/' + weekly.id + (registered ? '/join' : '/leave'), {}));
             if (this.destroy.destroyed) return;
-            weekly.registered = registered;
+            weekly.registered = weekly.playing = registered;
             await this.load();
         });
     }

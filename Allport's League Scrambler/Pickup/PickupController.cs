@@ -193,7 +193,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             hasLinkedPlayer = LeagueAccess.TryGetAccountId(User, out var accountId)
                 ? (bool?)await db.UsersPlayer.AnyAsync(link => link.UserId == accountId) : null,
             registration = mine?.State,
-            weeklyRegistered = mine?.SeriesRsvp == true,
+            weeklyRegistered = mine?.SeriesRsvp == true && mine.Playing != false,
             registrations
         });
     }
@@ -278,7 +278,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         row.State = await JoiningState(db, session);
         if (row.State == RegistrationState.Confirmed) row.Playing = true;
         return Ok(new { registration = row.State });
-    });
+    }, lockSeries: true);
 
     [SameOrigin, EnableRateLimiting("pickup-guest"), HttpPost("sessions/{id:guid}/guest")]
     public async Task<IActionResult> Guest(Guid id, GuestInput input, bool waitlist = false)
@@ -374,7 +374,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             row.State = RegistrationState.Cancelled;
         if (confirmed) await PromoteWaitlist(db, session, await Confirmed(db, id) - 1);
         return NoContent();
-    });
+    }, lockSeries: true);
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/registrations/{registration:guid}")]
     public Task<IActionResult> Decide(Guid id, Guid registration, DecisionInput input) => WithSession(id, async (db, session) =>
@@ -389,11 +389,17 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         return NoContent();
     });
 
-    private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work)
+    private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        if (lockSeries)
+        {
+            var seriesId = await db.PickupSessions.Where(row => row.Id == id).Select(row => row.SeriesId).SingleOrDefaultAsync();
+            if (seriesId.HasValue && !await AcquirePickupLock(db, "pickup-series:" + seriesId.Value))
+                return ConflictMessage("The series is busy. Try again.");
+        }
         if (!await AcquirePickupLock(db, "pickup-session:" + id))
             return ConflictMessage("The session is busy. Try again.");
         var session = await db.PickupSessions.SingleOrDefaultAsync(s => s.Id == id);
