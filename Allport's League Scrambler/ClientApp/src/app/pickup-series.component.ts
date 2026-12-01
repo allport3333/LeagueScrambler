@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
+import { injectConfirmation } from './confirmation-dialog';
 import { protectPendingWork } from './pwa/pending-work.service';
 
 export const pickupWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -51,6 +52,8 @@ export class PickupSeriesComponent {
     error = '';
     notice = '';
     busy = false;
+    pendingRegistration?: 'join-series' | 'leave-series' | 'join-week' | 'cancel-week';
+    private readonly confirm = injectConfirmation();
     query = '';
     results: Player[] = [];
     private searchVersion = 0;
@@ -78,21 +81,29 @@ export class PickupSeriesComponent {
 
     get nextDate(): string | undefined { return this.details?.nextDate; }
 
+    get hasWeeklyAccess(): boolean {
+        const item = this.details;
+        return !!item?.weekly && item.sessions.some(session => session.id === item.weekly.id);
+    }
+
     get historySessions(): SeriesDetails['sessions'] {
         const item = this.details;
         if (!item) return [];
         const weekly = item.weekly;
-        return !item.manage && weekly?.registered && weekly.playing
+        return !item.manage && weekly
             ? item.sessions.filter(session => session.id !== weekly.id) : item.sessions;
     }
 
     get current() { return this.details?.sessions.find(session => session.state === 1 || session.state === 2); }
-    canLeave(): boolean {
-        return !this.busy && (!this.rosterDirty && !this.settingsDirty || window.confirm('Discard unsaved Pickup series changes?'));
+    async canLeave(): Promise<boolean> {
+        if (this.busy) return false;
+        if (!this.rosterDirty && !this.settingsDirty) return true;
+        return this.confirm({title: 'Discard Unsaved Changes?', message: 'Your Pickup series changes have not been saved.',
+            action: 'Discard Changes', dismiss: 'Keep Editing'});
     }
 
-    changeSection(section: string): void {
-        if (!this.canLeave()) return;
+    async changeSection(section: string): Promise<void> {
+        if (!await this.canLeave()) return;
         this.rosterDirty = this.settingsDirty = false;
         this.resetDrafts();
         this.section = this.section === section ? '' : section;
@@ -119,13 +130,14 @@ export class PickupSeriesComponent {
         return error?.error?.message || (error?.status === 404 ? 'This Pickup series is unavailable.' : 'The request failed. Try again.');
     }
 
-    private async action(work: () => Promise<void>): Promise<void> {
+    private async action(work: () => Promise<void>, pending?: PickupSeriesComponent['pendingRegistration']): Promise<void> {
         if (this.busy) return;
         this.busy = true;
+        this.pendingRegistration = pending;
         this.error = this.notice = '';
         try { await work(); }
         catch (error) { if (!this.destroy.destroyed) this.error = this.message(error); }
-        finally { this.busy = false; }
+        finally { this.busy = false; this.pendingRegistration = undefined; }
     }
 
     save(): void {
@@ -148,7 +160,6 @@ export class PickupSeriesComponent {
     }
 
     setMembership(joined: boolean): void {
-        if (!joined && !window.confirm('Leave ' + this.details.name + '? Existing weekly signups and attendance will stay saved.')) return;
         void this.action(async () => {
             const weekly = this.details.weekly;
             const state = await firstValueFrom(this.http.put<{joined: boolean; occurrenceId?: string; playing?: boolean}>(
@@ -157,7 +168,8 @@ export class PickupSeriesComponent {
             this.details.joined = state.joined;
             if (weekly && state.occurrenceId === weekly.id) weekly.registered = weekly.playing = state.playing;
             await this.load();
-        });
+            this.notice = state.joined ? 'You joined ' + this.details.name + '.' : 'You left ' + this.details.name + '.';
+        }, joined ? 'join-series' : 'leave-series');
     }
 
     setWeeklyRegistration(registered: boolean): void {
@@ -168,11 +180,12 @@ export class PickupSeriesComponent {
             if (this.destroy.destroyed) return;
             weekly.registered = weekly.playing = registered;
             await this.load();
-        });
+            this.notice = registered ? 'Your signup is saved.' : 'Your weekly signup was cancelled.';
+        }, registered ? 'join-week' : 'cancel-week');
     }
 
-    start(date: string): void {
-        if (!date || !this.canLeave()) return;
+    async start(date: string): Promise<void> {
+        if (!date || !await this.canLeave()) return;
         void this.action(async () => {
             const session = await firstValueFrom(this.http.post<{id: string}>(this.endpoint + '/occurrences', {date}));
             if (this.destroy.destroyed) return;

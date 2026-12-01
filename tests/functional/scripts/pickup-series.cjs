@@ -147,9 +147,12 @@ withPickupTestHost(async origin => {
         await ok('put', signup, {...registrationSettings, version: (await ok('get', signup)).version, registrationEnabled: false});
         assert.equal((await request('post', registeredSession + '/join', {}, outsider)).status(), 409);
         await playerPage.reload();
-        playerPage.once('dialog', dialog => dialog.accept());
+        let nativeDialogs = 0;
+        playerPage.on('dialog', dialog => { nativeDialogs++; void dialog.dismiss(); });
         await leave.click();
         await expect(leave).toHaveCount(0);
+        await expect(playerPage.getByText('You left ' + registrationSettings.name + '.', {exact: true})).toBeVisible();
+        assert.equal(nativeDialogs, 0);
         await expect(playerPage.getByText('Registration Closed', {exact: true})).toBeVisible();
         assert.equal((await ok('get', signup)).roster.length, 0);
         assert.equal((await request('put', signup + '/membership', {joined: true}, outsider)).status(), 409);
@@ -182,12 +185,25 @@ withPickupTestHost(async origin => {
         changeFixtureRegistration('DELETE FROM dbo.PickupRegistration');
 
         const combinedPage = await outsider.context.newPage();
+        combinedPage.on('dialog', dialog => { nativeDialogs++; void dialog.dismiss(); });
         await combinedPage.goto(origin + '/pickup/series/' + combinedId);
         const combinedJoin = combinedPage.getByRole('button', {name: 'Join ' + combinedSettings.name});
         await expect(combinedJoin).toBeVisible({timeout: 15000});
         await expect(combinedPage.getByRole('button', {name: 'Join This Saturday'})).toHaveCount(0);
-        await combinedPage.setViewportSize({width: 390, height: 940});
-        await combinedPage.screenshot({path: path.join(output, 'combined-join-mobile.png')});
+        const reviewRegistration = async state => {
+            for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+                await combinedPage.setViewportSize({width, height: 940});
+                await expect.poll(() => combinedPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+                await combinedPage.screenshot({path: path.join(output, 'registration-' + state + '-' + width + '.png')});
+            }
+        };
+        await reviewRegistration('open');
+        const membershipRoute = '**/api/pickup/' + combined + '/membership';
+        await combinedPage.route(membershipRoute, route => route.fulfill({status: 409, json: {message: 'Registration is temporarily unavailable.'}}), {times: 1});
+        await combinedJoin.click();
+        await expect(combinedPage.getByRole('alert')).toHaveText('Registration is temporarily unavailable.');
+        await expect(combinedJoin).toBeVisible();
+        assert.equal((await ok('get', combined)).roster.length, 0);
         await combinedJoin.click();
         await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
         const writes = await Promise.all(Array.from({length: 2}, () => ok('put', combined + '/membership',
@@ -206,12 +222,74 @@ withPickupTestHost(async origin => {
         await expect(page.getByText('1 playing participants.', {exact: false})).toBeVisible();
         await combinedPage.reload();
         await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
-        await combinedPage.setViewportSize({width: 1440, height: 940});
-        await combinedPage.screenshot({path: path.join(output, 'combined-joined-desktop.png')});
-        await combinedPage.getByRole('button', {name: 'Cancel This Saturday'}).click();
+        await reviewRegistration('playing');
+        const viewSession = combinedPage.getByRole('link', {name: 'View Session', exact: true});
+        await expect(viewSession).toHaveClass(/primary/);
+        await viewSession.click();
+        await expect(combinedPage).toHaveURL(origin + '/pickup/' + combinedSessionId);
+        await combinedPage.goBack();
+        await expect(viewSession).toBeVisible();
+
+        await ok('post', combinedSession + '/players', {guestName: 'Registration test guest'});
+        const scoredRoster = await ok('get', combinedSession + '/workspace');
+        const guestPlayer = scoredRoster.players.find(player => player.name === 'Registration test guest');
+        const saved = await ok('post', combinedSession + '/sets', {
+            teams: [[combinedBoard.players[0].id], [guestPlayer.id]], byes: [], gamesPerMatchup: 1,
+            requestId: randomUUID(), attendanceVersion: scoredRoster.attendanceVersion,
+            options: {configurationMode: 'count', teamCount: 2, maxTeamSize: null, balanced: false,
+                history: 'none', top: [], low: [], allowMinimumRepeats: false}
+        });
+        await ok('put', combinedSession + '/sets/' + saved.id + '/scores',
+            {version: 1, scores: [{matchup: 1, game: 1, first: 7, second: 10}]});
+        const savedBeforeLeave = (await ok('get', combinedSession + '/workspace')).sets;
+
+        await combinedPage.route(membershipRoute, route => route.fulfill({status: 409, json: {message: 'Could not leave. Try again.'}}), {times: 1});
+        const leaveCombined = combinedPage.getByRole('button', {name: 'Leave ' + combinedSettings.name});
+        await leaveCombined.click();
+        await expect(combinedPage.getByRole('alert')).toHaveText('Could not leave. Try again.');
+        await expect(leaveCombined).toBeVisible();
+        assert.equal((await ok('get', combined)).roster.length, 1);
+
+        let leaveRequests = 0;
+        let finishLeave;
+        const pendingLeave = new Promise(resolve => { finishLeave = resolve; });
+        await combinedPage.route(membershipRoute, async route => {
+            leaveRequests++;
+            await pendingLeave;
+            await route.continue();
+        });
+        try {
+            await leaveCombined.evaluate(button => { button.click(); button.click(); });
+            await expect(combinedPage.getByRole('button', {name: 'Leaving...'})).toBeDisabled();
+            await expect(combinedPage.getByText('You left ' + combinedSettings.name + '.', {exact: true})).toHaveCount(0);
+        } finally { finishLeave(); }
+        await expect(combinedPage.getByText('You left ' + combinedSettings.name + '.', {exact: true})).toBeVisible();
+        await combinedPage.unroute(membershipRoute);
+        assert.equal(leaveRequests, 1);
+        assert.equal((await ok('get', combined)).roster.length, 0);
+        const afterLeave = await ok('get', combinedSession + '/workspace');
+        assert.deepEqual(afterLeave.players.find(player => player.id === combinedBoard.players[0].id), combinedBoard.players[0]);
+        assert.deepEqual(afterLeave.sets, savedBeforeLeave);
+        await expect(viewSession).toBeVisible();
+        const cancel = combinedPage.getByRole('button', {name: 'Cancel This Saturday'});
+        await combinedPage.route('**/api/pickup/' + combinedSession + '/leave',
+            route => route.fulfill({status: 409, json: {message: 'Could not cancel. Try again.'}}), {times: 1});
+        await cancel.click();
+        await expect(combinedPage.getByRole('alert')).toHaveText('Could not cancel. Try again.');
+        await expect(viewSession).toBeVisible();
+        await cancel.click();
+        await expect(combinedJoin).toBeVisible();
+        const afterCancel = await ok('get', combinedSession + '/workspace');
+        assert.equal(afterCancel.playing, 1);
+        assert.deepEqual(afterCancel.sets, savedBeforeLeave);
+        await ok('put', combinedSession + '/sign-in', {version: afterCancel.attendanceVersion, playerId: guestPlayer.id, present: false});
+        await combinedJoin.click();
+        await expect(viewSession).toBeVisible();
+        await cancel.click();
         await expect(combinedPage.getByRole('button', {name: 'Join This Saturday'})).toBeVisible();
         assert.equal((await ok('get', combined)).roster.length, 1);
         assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+        await reviewRegistration('joined');
         await ok('post', combinedSession + '/lifecycle', {complete: true});
         const followingDate = (await ok('get', combined)).nextDate;
         const followingSession = 'sessions/' + (await ok('post', combined + '/occurrences', {date: followingDate})).id;
@@ -223,6 +301,9 @@ withPickupTestHost(async origin => {
         await expect(combinedPage.getByText("You're Playing This Saturday", {exact: true})).toBeVisible();
         assert.equal((await ok('get', followingSession + '/workspace')).playing, 1);
         assert.equal((await ok('get', combinedSession + '/workspace')).playing, 0);
+        await combinedPage.getByText('View Session History', {exact: true}).click();
+        await expect(combinedPage.locator('.player-session-history a')).toHaveAttribute('href', '/pickup/' + combinedSessionId);
+        assert.equal(nativeDialogs, 0);
         await combinedPage.close();
         console.log('Combined registration, rollback, concurrent retries, playing roster and independent weekly participation passed.');
 

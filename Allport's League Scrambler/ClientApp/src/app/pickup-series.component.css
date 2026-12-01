@@ -13,3 +13,19 @@
 .player-list label { flex-wrap: nowrap; min-width: 0; overflow-wrap: anywhere; }
 .series .player-list input[type="checkbox"] { flex: 0 0 auto; width: 1.05rem; height: 1.05rem; min-height: 0; }
 .player-list > div button { min-height: 2rem; padding: .2rem .55rem; }
+.series .player-series-header { margin: 1.15rem auto .85rem; }
+.player-series-header h1 { font-size: clamp(1.65rem, 4vw, 2.3rem); margin: 0 0 .3rem; overflow-wrap: anywhere; }
+.player-series-header p { color: var(--hub-muted, #475569); margin: 0; }
+.series .player-session-card { max-width: 26rem; margin: .85rem auto; padding: 1rem; }
+.player-session-card h2 { font-size: 1.2rem; margin: 0 0 .35rem; }
+.player-session-card p { margin: 0 0 .65rem; }
+.player-session-date span, .player-session-date time { display: block; }
+.player-session-date span { font-size: .85rem; color: var(--hub-muted, #475569); }
+.player-session-card .series-button { min-height: 44px; text-decoration: none; }
+.player-session-card .cancel-week { display: block; margin: .45rem auto 0; }
+.series-membership { margin-top: .6rem; border-top: 1px solid var(--hub-border, #a4b5c8); }
+.series-membership button { border: 0; background: transparent; color: var(--hub-link, #30577e); font-size: .9rem; text-decoration: underline; }
+.player-session-card :is(.registration-error, .registration-notice) { font-size: .9rem; margin: .5rem 0 0; }
+.registration-error { color: var(--hub-loss-text, #a32231); }
+.series .player-session-history { max-width: 26rem; margin-inline: auto; }
+.player-session-history summary { cursor: pointer; color: var(--hub-link, #30577e); margin-bottom: .4rem; }
