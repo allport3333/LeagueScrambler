@@ -169,7 +169,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:00[789]|01[0-9])-' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:00[789]|01[0-9]|020)-' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $pickupConversion = if ($SaturdayPickupOrganizerId) {
     (Resolve-Path -LiteralPath (Join-Path $root 'migrations\Convert-SaturdayPickupSeries.sql')).Path
@@ -198,7 +198,16 @@ function Get-LiveManifest {
     if (Compare-Object $baselineDatabaseIds @(Get-ProductionLeagueIds $false)) { throw 'The set of saved leagues changed in production SQL.' }
     Write-Host "Verified $($liveLeagueIds.Count) active public leagues and $($baselineDatabaseIds.Count) saved leagues."
     $facilities = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/facilities/count') -TimeoutSec 30
-    return $facilities.StatusCode -eq 200
+    if ($facilities.StatusCode -ne 200) { return $false }
+    $seriesResponse = Invoke-WebRequest -UseBasicParsing -Uri ($siteUrl + 'api/pickup/series') -TimeoutSec 30
+    if ($seriesResponse.StatusCode -ne 200 -or !$seriesResponse.Content.TrimStart().StartsWith('[')) { return $false }
+    if ($SaturdayPickupOrganizerId) {
+        $saturday = @(($seriesResponse.Content | ConvertFrom-Json) | Where-Object Name -eq 'Saturday Pickup')
+        if ($saturday.Count -ne 1 -or $saturday[0].weekday -ne 6 -or $saturday[0].status -ne 'Active') { return $false }
+        $details = Invoke-RestMethod -Uri ($siteUrl + 'api/pickup/series/' + $saturday[0].id) -TimeoutSec 30
+        if ($details.registrationEnabled -ne $true -or $details.manage -ne $false) { return $false }
+    }
+    return $true
 }
 
 $siteTouched = $false
@@ -243,6 +252,7 @@ SELECT @file AS VerifiedBackup;
         $directives += @(
             "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL OR OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
             "IF OBJECT_ID('dbo.LeagueNightWorkflow','U') IS NULL OR OBJECT_ID('dbo.HistoricalSeason','U') IS NULL OR OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL OR OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL OR OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THROW 51125,'Historical and league night schema verification failed.',1;",
+            "IF COL_LENGTH('dbo.PickupSession','SeriesId') IS NULL OR OBJECT_ID('dbo.PickupScoreRevision','U') IS NULL OR COL_LENGTH('dbo.PickupSeriesPlayer','DisplayName') IS NULL OR COL_LENGTH('dbo.PickupSeries','RegistrationEnabled') IS NULL OR COL_LENGTH('dbo.PickupRegistration','SeriesRsvp') IS NULL THROW 51126,'Pickup schema verification failed.',1;",
             'COMMIT TRANSACTION;','GO'
         )
         Set-Content -LiteralPath $driver -Value $directives -Encoding Ascii
