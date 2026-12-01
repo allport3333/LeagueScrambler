@@ -208,7 +208,7 @@
                 </mat-form-field>
               </div>
             }
-            @if (!reviewOnly && !hasSaved(matchup)) {
+            @if (!reviewOnly && (!hasSaved(matchup) || matchup.correction?.games)) {
               @if (!matchup.manual && !scheduledNight) {
                 <div class="score-columns team-names">
                   <span aria-hidden="true"></span>
@@ -216,7 +216,7 @@
                   <strong>{{ teamName(matchup.team2Id) }}</strong>
                 </div>
               }
-              @for (game of matchup.games; track game; let gameIndex = $index) {
+              @for (game of matchup.correction?.games || matchup.games; track game; let gameIndex = $index) {
                 <div class="score-columns game-row">
                   <span class="game-label">Game {{ gameIndex + 1 }}</span>
                   <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -235,10 +235,32 @@
                   @if (!scheduledNight) { <button class="action-success" mat-raised-button color="primary" type="button" (click)="saveMatchup(matchup)"
                   [disabled]="matchup.saving || !valid(matchup)">{{ matchup.saving ? 'Saving…' : 'Save matchup scores' }}</button> }
                 }
-                @if (hasSaved(matchup)) {
+                @if (!reviewOnly && matchup.correction && !matchup.correction.games) {
+                  <div class="saved-results">
+                    <p class="historical-score-note">Edit each recorded score by team and record ID. Recorded wins and losses are kept because game pairings are unavailable.</p>
+                    @for (teamId of [matchup.team1Id, matchup.team2Id]; track teamId) {
+                      <div class="saved-team-results">
+                        <h5>{{ teamName(teamId) }}</h5>
+                        @for (row of matchup.correction.rows; track row.id) {
+                          @if (row.teamId === teamId) {
+                            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="legacy-score-input">
+                              <mat-label>Record #{{ row.id }}</mat-label>
+                              <input matInput type="number" inputmode="numeric" min="0" max="2147483647" step="1"
+                                [(ngModel)]="row.score" (ngModelChange)="matchup.error = ''" [disabled]="anySaving()"
+                                [attr.aria-label]="teamName(teamId) + ' score record ' + row.id" required>
+                            </mat-form-field>
+                          }
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+                @if (hasSaved(matchup) && (reviewOnly || !matchup.correction)) {
                   <section class="saved-results" aria-label="Saved Matchup Results">
                     <h4>Saved Matchup Results</h4>@if (!scheduledNight || reviewOnly) { <p class="score-success" role="status">Saved</p> }
-                    <p class="historical-score-note">Individual historical scores are shown because game pairings are unavailable.</p>
+                    @if (storedRows(matchup).some(isUnpairedScore)) {
+                      <p class="historical-score-note">Individual historical scores are shown because game pairings are unavailable.</p>
+                    }
                     @for (result of savedTeamResults(matchup); track result.teamId) {
                       <div class="saved-team-results"><h5>{{ result.name }}</h5><ul>@for (score of result.scores; track score) {
                       <li [class.saved-win]="score.wonGame" [class.saved-loss]="!score.wonGame"><strong>{{ score.teamScore }}</strong><span>{{ score.wonGame ? 'Won' : 'Lost' }}</span></li>
@@ -256,8 +278,15 @@
             }
             @if (scheduledNight && !reviewOnly) {
               <div class="night-matchup-footer">
-                <button mat-flat-button color="primary" type="button" (click)="saveMatchup(matchup)"
-                  [disabled]="anySaving() || !hasPendingScores(matchup)">{{ matchup.saving ? 'Saving…' : 'Save Matchup' }}</button>
+                @if (hasSaved(matchup) && !matchup.correction) {
+                  <button mat-stroked-button type="button" (click)="editScores(matchup)" [disabled]="anySaving()">Edit Scores</button>
+                } @else {
+                  @if (matchup.correction) {
+                    <button mat-stroked-button type="button" (click)="cancelCorrection(matchup)" [disabled]="anySaving()">Cancel</button>
+                  }
+                  <button mat-flat-button color="primary" type="button" (click)="saveMatchup(matchup)"
+                    [disabled]="anySaving() || !hasPendingScores(matchup)">{{ matchup.saving ? 'Saving…' : matchup.correction ? 'Save Changes' : 'Save Matchup' }}</button>
+                }
               </div>
             }
           </mat-card>

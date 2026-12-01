@@ -21,6 +21,8 @@ namespace Allport_s_League_Scrambler.Models
         [ForeignKey(nameof(OpponentsLeagueTeamId))]
         public LeagueTeam OpponentsTeam { get; set; }
 
+        public int? GameNumber { get; set; }
+        public Guid? CorrectionVersion { get; set; }
         public int TeamScore { get; set; }
         public bool WonGame { get; set; }
         public DateTime Date { get; set; }

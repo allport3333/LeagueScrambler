@@ -27,6 +27,7 @@ namespace Allport_s_League_Scrambler.Data
         public DbSet<LadderWeekSlot> LadderWeekSlots { get; set; }
         public DbSet<LadderGame> LadderGames { get; set; }
         public DbSet<LadderScoreCorrection> LadderScoreCorrections { get; set; }
+        public DbSet<LeagueTeamScoreCorrection> LeagueTeamScoreCorrections { get; set; }
         public DbSet<CasualSession> CasualSessions { get; set; }
         public DbSet<CasualParticipant> CasualParticipants { get; set; }
         public DbSet<CasualScore> CasualScores { get; set; }
@@ -92,6 +93,7 @@ namespace Allport_s_League_Scrambler.Data
             facility.HasOne(row => row.Venue).WithOne().HasForeignKey<FacilityProfile>(row => row.VenueId)
                 .OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<LadderScoreCorrection>().ToTable("LadderScoreCorrection", "dbo");
+            modelBuilder.Entity<LeagueTeamScoreCorrection>().ToTable("LeagueTeamScoreCorrection", "dbo");
             var nightly = modelBuilder.Entity<LeagueNightWorkflow>().ToTable("LeagueNightWorkflow", "dbo");
             nightly.HasKey(row => new { row.LeagueId, row.Activity, row.Date });
             nightly.Property(row => row.Activity).HasMaxLength(16);

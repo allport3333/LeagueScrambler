@@ -12,6 +12,14 @@ namespace Allport_s_League_Scrambler.Models
         public string Date { get; set; }
         public int? ScheduleId { get; set; }
         public List<MatchupGameDto> Games { get; set; }
+        public List<MatchupScoreCorrectionDto> Corrections { get; set; }
+    }
+
+    public class MatchupScoreCorrectionDto
+    {
+        public int Id { get; set; }
+        public Guid? Version { get; set; }
+        public int? Score { get; set; }
     }
 
     public class MatchupGameDto

@@ -785,9 +785,10 @@ withPickupTestHost(async origin => {
         const teamOnly = await json(api('post','/api/ScrambleData/AddNewLeague/TeamBulk-'+token+'?format=1'));
         for (let index=0;index<8;index++) {
             const division = index < 3 || index === 7 ? 'Gold' : 'Silver';
-            const home = index === 0 ? 'Is It Sunday Yet? A Very Long Team Name for Matchup Review' : 'Home '+index;
+            const home = index === 0 ? 'Is It Sunday Yet?!' : 'Home '+index;
+            const away = index === 0 ? 'Will Work For Sets' : 'Away '+index;
             sql("DECLARE @h int,@a int; INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('"+home+"',0,0,"+teamOnly.id+",'"+division+"'); SET @h=SCOPE_IDENTITY(); "+
-                "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('Away "+index+"',0,0,"+teamOnly.id+",'"+division+"'); SET @a=SCOPE_IDENTITY(); "+
+                "INSERT dbo.LeagueTeam(TeamName,TotalWins,TotalLosses,LeagueID,Division) VALUES('"+away+"',0,0,"+teamOnly.id+",'"+division+"'); SET @a=SCOPE_IDENTITY(); "+
                 "INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
                 teamOnly.id+",1,'"+today+"',@h,@a,'Court "+(index+1)+"'),("+teamOnly.id+",2,'"+nextDate+"',@h,@a,'Court "+(index+1)+"');");
         }
@@ -821,6 +822,20 @@ withPickupTestHost(async origin => {
         }
         await expect(scoreGroups.nth(0).locator('[data-matchup-index="7"] .team-names strong')).toHaveText(['Home 7', 'Away 7']);
         const scoreCard = index => page.locator('.night-score-entry [data-matchup-index="' + index + '"]');
+        const gameCountField = scoreCard(0).locator('.game-count');
+        for (const width of [390, 1440]) {
+            await page.setViewportSize({width, height: 900});
+            const labelFits = () => gameCountField.locator('mat-label').evaluate(label => {
+                const text = document.createRange();
+                text.selectNodeContents(label);
+                const bounds = text.getBoundingClientRect();
+                const notch = label.closest('.mdc-notched-outline__notch').getBoundingClientRect();
+                return bounds.left >= notch.left - 1 && bounds.right <= notch.right + 1;
+            });
+            await expect.poll(labelFits).toBe(true);
+            await gameCountField.getByRole('combobox').focus();
+            await expect.poll(labelFits).toBe(true);
+        }
         const enterScores = async (start,end) => {
             for (let card=start;card<end;card++) {
                 const inputs = scoreCard(card).locator('input[type=number]');
@@ -860,7 +875,7 @@ withPickupTestHost(async origin => {
         await firstSave.evaluate(button => { button.click(); button.click(); });
         await expect(cards.nth(0).getByRole('status')).toHaveText('Scores saved.');
         await expect(page.locator('.night-matchup-summary')).toContainText('1 of 8');
-        await expect(firstSave).toBeDisabled();
+        await expect(cards.nth(0).getByRole('button',{name:'Edit Scores',exact:true})).toBeEnabled();
         await expect(secondDraft.first()).toHaveValue('27');
         await defaultGames.click();
         await page.getByRole('option',{name:'2',exact:true}).click();
@@ -933,6 +948,21 @@ withPickupTestHost(async origin => {
         await expect(overview.locator('.night-matchup-status')).toHaveText('Partially Scored');
         await expect(overview.locator('.night-matchup-scores')).toHaveText('15');
         await expect(overview.locator('.night-matchup-division > h3')).toHaveText('Gold');
+        await continueWizard(3);
+        const legacyCard = scoreCard(0);
+        await legacyCard.getByRole('button',{name:'Edit Scores'}).click();
+        const legacyInput = legacyCard.getByRole('spinbutton');
+        await expect(legacyInput).toHaveCount(1);
+        await expect(legacyInput).toHaveValue('15');
+        await legacyInput.fill('16');
+        await legacyCard.getByRole('button',{name:'Save Changes'}).click();
+        await expect(legacyCard.locator('.saved-results li strong')).toHaveText('16');
+        await expect(legacyCard.locator('.saved-results li span')).toHaveText('Won');
+        const legacyScoreUrl = '/api/Statistics/GetMatchupScores/'+teamOnly.id+'?date='+historicalDate;
+        const legacyRows = await json(api('get',legacyScoreUrl));
+        assert.equal(legacyRows.length,1);
+        assert.equal(legacyRows[0].gameNumber,null);
+        assert.match(String(sql('SET NOCOUNT ON; SELECT OriginalScore, CorrectedScore FROM dbo.LeagueTeamScoreCorrection WHERE ScoreId='+legacyRows[0].id)), /15\s+16/);
         const concurrent = todayMatches[1];
         sql("INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES("+
             teamOnly.id+",0,'"+historicalDate+"',"+concurrent.team1Id+","+concurrent.team2Id+",'Court 2');");
@@ -943,6 +973,93 @@ withPickupTestHost(async origin => {
             [pendingScore(concurrentMatch,historicalDate)])));
         assert.deepEqual(concurrentSaves.map(response=>response.status()).sort(),[200,409]);
         assert.equal((await json(api('get','/api/Statistics/GetMatchupScores/'+teamOnly.id+'?date='+historicalDate))).length,3);
+
+        // Reproduce the six unpaired WW Test League rows without editing the real league.
+        const sampleDate = '2020-01-13';
+        sql("INSERT dbo.LeagueSchedule(LeagueId,WeekNumber,Date,Team1Id,Team2Id,MatchDescription) VALUES(" +
+            teamOnly.id+",3,'"+sampleDate+"',"+historical.team1Id+","+historical.team2Id+",'Court 1'); " +
+            "INSERT dbo.LeagueTeamScore(LeagueTeamId,OpponentsLeagueTeamId,Date,TeamScore,WonGame) " +
+            "SELECT team.Id,team.Opponent,'"+sampleDate+"',team.Score,team.Won FROM (VALUES (" +
+            historical.team1Id+","+historical.team2Id+",15,1),("+historical.team2Id+","+historical.team1Id+
+            ",1,0)) team(Id,Opponent,Score,Won) CROSS JOIN (VALUES (1),(2),(3)) copies(n);");
+        await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+sampleDate,{waitUntil:'domcontentloaded'});
+        await step(1);
+        await continueWizard(2);
+        await continueWizard(3);
+        await legacyCard.getByRole('button',{name:'Edit Scores'}).click();
+        const sunday = legacyCard.getByRole('spinbutton',{name:/Is It Sunday Yet/});
+        const sets = legacyCard.getByRole('spinbutton',{name:/Will Work For Sets/});
+        await expect(sunday).toHaveCount(3);
+        await expect(sets).toHaveCount(3);
+        await expect(sunday.first()).toHaveValue('15');
+        await expect(sets.first()).toHaveValue('1');
+        await sunday.first().fill('14');
+        await legacyCard.getByRole('button',{name:'Save Changes'}).click();
+        await expect(legacyCard.locator('.saved-results li strong')).toHaveText(['14','15','15','1','1','1']);
+
+        await page.goto(origin+'/league-play/'+teamOnly.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
+        await step(4);
+        await page.locator('app-wizard-steps').getByRole('button',{name:/Enter Scores/}).click();
+        await step(3);
+        const correctedCard = scoreCard(7);
+        const openCorrection = () => correctedCard.getByRole('button',{name:'Edit Scores'}).click();
+        await openCorrection();
+        const correctionInputs = correctedCard.getByRole('spinbutton');
+        await expect(correctionInputs).toHaveCount(6);
+        await expect(correctionInputs.first()).toHaveValue('27');
+        await correctionInputs.first().fill('2');
+        await correctedCard.getByRole('button',{name:'Cancel',exact:true}).click();
+        await openCorrection();
+        await expect(correctionInputs.first()).toHaveValue('27');
+        await correctionInputs.first().fill('2');
+        for (const width of [390, 768, 1440]) await capture('team-score-correction',width);
+        await correctedCard.getByRole('button',{name:'Save Changes'}).click();
+        await expect(correctedCard.locator('.saved-results li strong').first()).toHaveText('2');
+        const match8 = todayMatches[7];
+        const rowsAfterCorrection = await json(api('get',scoreUrl));
+        const pairRows = rows => rows.filter(row => [match8.team1Id, match8.team2Id].includes(row.teamId));
+        const changed = pairRows(rowsAfterCorrection);
+        assert.equal(changed.length,6);
+        const revised = changed.find(row => row.teamId === match8.team1Id && row.gameNumber === 1);
+        assert.equal(revised.teamScore,2);
+        assert.equal(revised.wonGame,false);
+        assert.match(String(sql('SET NOCOUNT ON; SELECT OriginalScore, CorrectedScore FROM dbo.LeagueTeamScoreCorrection WHERE ScoreId='+revised.id)), /27\s+2/);
+        const updatedTeams = await json(api('get','/api/Statistics/GetTeamsByLeagueId/'+teamOnly.id));
+        assert.equal(updatedTeams.find(team=>team.id===match8.team1Id).totalWins,5);
+        assert.equal(updatedTeams.find(team=>team.id===match8.team2Id).totalWins,1);
+        const correctionRequest = (rows, score) => ({...pendingScore(match8),games:undefined,
+            corrections:rows.map(row => ({id:row.id,version:row.version,score:row.id === revised.id ? score : row.teamScore}))});
+        await openCorrection();
+        await expect(correctionInputs.first()).toHaveValue('2');
+        await correctionInputs.first().fill('4');
+        await json(api('post','/api/Statistics/RecordNightMatchupScores',[correctionRequest(changed,3)]));
+        await correctedCard.getByRole('button',{name:'Save Changes'}).click();
+        await expect(correctedCard.getByRole('alert')).toContainText('Saved scores changed');
+        await expect(correctionInputs.first()).toHaveValue('4');
+        await correctedCard.getByRole('button',{name:'Cancel',exact:true}).click();
+        await page.reload({waitUntil:'domcontentloaded'});
+        await step(4);
+        await page.locator('app-wizard-steps').getByRole('button',{name:/Enter Scores/}).click();
+        await step(3);
+        await expect(correctedCard.locator('.saved-results li strong').first()).toHaveText('3');
+        await openCorrection();
+        await correctionInputs.first().fill('5');
+        await scoreCard(6).getByRole('button',{name:'Edit Scores'}).click();
+        await scoreCard(6).getByRole('spinbutton').first().fill('19');
+        await button('Save All Matchups').click();
+        await expect(page.getByRole('status').filter({hasText:'2 matchups saved.'})).toBeVisible();
+        await openCorrection();
+        await correctionInputs.first().fill('7');
+        await continueWizard(4);
+        await expect(page.locator('[data-matchup-index="7"] .saved-results li strong').first()).toHaveText('7');
+        await continueWizard(5);
+        await button('Complete and Go Home').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Complete Night',exact:true}).click();
+        await expect(page).toHaveURL(origin+'/?leagueId='+teamOnly.id);
+        const finalizedScores = await json(api('get',scoreUrl));
+        const finalizedEdit = await api('post','/api/Statistics/RecordNightMatchupScores',[correctionRequest(pairRows(finalizedScores),8)]);
+        assert.equal(finalizedEdit.status(),409);
+        assert.deepEqual(await json(api('get',scoreUrl)),finalizedScores);
         await page.setViewportSize({width:1920,height:900});
         await page.goto(origin+'/king-queen/'+league.id+'/wizard?date='+today,{waitUntil:'domcontentloaded'});
         const desktopNav = page.locator('.desktop-navigation');

@@ -100,6 +100,9 @@ async function withPickupTestHost(run, testAssembly = assembly) {
                 '-i',path.resolve(__dirname,'../../../tools/pickup',migration)]);
 
 
+        execFileSync('sqlcmd.exe',['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b',
+            '-i',path.resolve(__dirname,'../../../tools/schedule-management/002-team-score-corrections.sql')]);
+
         async function startHost() {
             const host = launch(testAssembly);
             const deadline = Date.now() + 30000;

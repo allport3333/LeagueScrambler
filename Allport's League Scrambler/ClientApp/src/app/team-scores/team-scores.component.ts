@@ -10,7 +10,11 @@ import { LoginService } from '../services/login.service';
 import { AuthService } from '../auth.service';
 
 interface ScoreEntry { team1Score: number | null; team2Score: number | null; }
+interface SavedScore { id: number; teamId: number; opponentsTeamId: number; teamScore: number;
+    wonGame: boolean; gameNumber?: number; version?: string; }
+interface MatchupCorrection { rows: (SavedScore & {score: number | null})[]; games?: ScoreEntry[]; }
 interface MatchupEditor {
+    correction?: MatchupCorrection;
     scheduleId?: number;
     team1Id: number;
     team2Id: number;
@@ -52,7 +56,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     loadedDate: Date = new Date();
     isActionAllowed = false;
     matchups: MatchupEditor[] = [];
-    savedScores: any[] = [];
+    savedScores: SavedScore[] = [];
     loadError = '';
     scheduledCount = 0;
     bulkSaving = false;
@@ -118,6 +122,9 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     hasPendingScores(matchup: MatchupEditor): boolean {
+        if (matchup.correction) {
+            return this.correctionValues(matchup).some((value, index) => value.score !== matchup.correction.rows[index].teamScore);
+        }
         return !this.hasSaved(matchup) && matchup.games.some(game => game.team1Score !== null || game.team2Score !== null);
     }
 
@@ -139,6 +146,38 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
         return Array.from(groups.values());
     }
 
+    editScores(matchup: MatchupEditor): void {
+        if (!this.scheduledNight || this.reviewOnly || this.anySaving()) return;
+        const rows = this.storedRows(matchup).map(row => ({...row, score: row.teamScore}));
+        if (!rows.length) return;
+        const numbers = [...new Set(rows.map(row => row.gameNumber))].sort((a, b) => a - b);
+        const games = numbers.map(gameNumber => ({
+            home: rows.filter(row => row.gameNumber === gameNumber && row.teamId === matchup.team1Id),
+            away: rows.filter(row => row.gameNumber === gameNumber && row.teamId === matchup.team2Id)
+        }));
+        const paired = numbers.every((number, index) => number === index + 1)
+            && games.every(game => game.home.length === 1 && game.away.length === 1);
+        matchup.correction = {rows, games: paired ? games.map(game => ({
+            team1Score: game.home[0].score, team2Score: game.away[0].score
+        })) : undefined};
+        matchup.error = '';
+        matchup.message = '';
+    }
+
+    cancelCorrection(matchup: MatchupEditor): void {
+        matchup.correction = undefined;
+        matchup.error = '';
+    }
+
+    private correctionValues(matchup: MatchupEditor) {
+        const {rows, games} = matchup.correction;
+        return rows.map(row => ({
+            id: row.id, version: row.version,
+            score: !games ? row.score : row.teamId === matchup.team1Id
+                ? games[row.gameNumber - 1].team1Score : games[row.gameNumber - 1].team2Score
+        }));
+    }
+
     scoreStatus(matchup: MatchupEditor): string {
         const [home, away] = this.savedTeamResults(matchup);
         if (!home.scores.length && !away.scores.length) return 'Awaiting Scores';
@@ -146,7 +185,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     entryStatus(matchup: MatchupEditor): string {
-        if (this.hasSaved(matchup)) return this.scoreStatus(matchup);
+        if (this.hasSaved(matchup) && !this.hasPendingScores(matchup)) return this.scoreStatus(matchup);
         return this.hasPendingScores(matchup) ? 'Unsaved Changes' : 'Not Scored';
     }
 
@@ -176,6 +215,7 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
         try {
             const result = await firstValueFrom(this.statisticsService.recordNightMatchupScores(
                 pending.map(matchup => this.scorePayload(matchup))));
+            pending.forEach(matchup => matchup.correction = undefined);
             if (individual) {
                 const belongsToMatchup = row => this.isPair(individual, row.teamId, row.opponentsTeamId);
                 this.savedScores = this.savedScores.filter(row => !belongsToMatchup(row))
@@ -325,24 +365,27 @@ export class TeamScoresComponent implements OnInit, OnDestroy, OnChanges {
     isPair(matchup: MatchupEditor, one: number, two: number): boolean {
         return (matchup.team1Id === one && matchup.team2Id === two) || (matchup.team1Id === two && matchup.team2Id === one);
     }
-    storedRows(matchup: MatchupEditor): any[] {
+    storedRows(matchup: MatchupEditor): SavedScore[] {
         return this.savedScores.filter(s => this.isPair(matchup, s.teamId, s.opponentsTeamId));
     }
     savedTeamResults(matchup: MatchupEditor): any[] {
         return [matchup.team1Id, matchup.team2Id].map(teamId => ({ teamId, name: this.teamName(teamId),
             scores: this.storedRows(matchup).filter(row => row.teamId === teamId) }));
     }
+    readonly isUnpairedScore = (score: SavedScore) => score.gameNumber == null;
     hasSaved(matchup: MatchupEditor): boolean { return this.storedRows(matchup).length > 0; }
     valid(matchup: MatchupEditor): boolean {
+        const scores = matchup.correction ? this.correctionValues(matchup).map(row => row.score)
+            : matchup.games.flatMap(game => [game.team1Score, game.team2Score]);
         return !!matchup.team1Id && !!matchup.team2Id && matchup.team1Id !== matchup.team2Id &&
-            matchup.games.every(g => [g.team1Score, g.team2Score].every(score =>
-                score !== null && score !== undefined && Number.isInteger(score) && score >= 0 && score <= 2147483647));
+            scores.every(score => Number.isInteger(score) && score >= 0 && score <= 2147483647);
     }
     anySaving(): boolean { return this.bulkSaving || this.matchups.some(m => m.saving); }
     private scorePayload(matchup: MatchupEditor) {
         return { leagueId: this.leagueID, date: this.dateKey(this.loadedDate),
             scheduleId: matchup.scheduleId, team1Id: matchup.team1Id, team2Id: matchup.team2Id,
-            games: matchup.games.map(game => ({...game})) };
+            games: matchup.correction ? undefined : matchup.games.map(game => ({...game})),
+            corrections: matchup.correction ? this.correctionValues(matchup) : undefined };
     }
 
     saveMatchup(matchup: MatchupEditor) {
