@@ -13,7 +13,7 @@ import { PerformanceMetricsComponent, PerformanceTrendComponent } from './player
             <app-performance-metrics [metrics]="primary()"></app-performance-metrics>
             <details>
               <summary>Detailed performance statistics</summary>
-              <app-performance-metrics [metrics]="secondary()" [secondary]="true"></app-performance-metrics>
+              <app-performance-metrics [metrics]="secondary()" [secondary]="true" [balanced]="true"></app-performance-metrics>
               @if (totals().best?.date || totals().lowest?.date) {
                 <p>Best matchup {{ totals().best?.date | date:'mediumDate' }} &middot; Lowest matchup {{ totals().lowest?.date | date:'mediumDate' }}</p>
               }
@@ -90,7 +90,7 @@ export class KingQueenSeasonPerformanceComponent {
         ];
     });
     readonly secondary = computed<PerformanceMetric[]>(() => {
-        const data = this.data(), totals = this.totals(), bestNight = [...this.nights()].sort((a,b) => b[1].points-a[1].points)[0];
+        const data = this.data(), totals = this.totals();
         const average = totals.averageScore;
         const consistency = average !== null && totals.matchups >= 3 ? [
             {label: 'Matchup score standard deviation', value: Math.sqrt(totals.scores.reduce((sum, matchup) =>
@@ -101,12 +101,11 @@ export class KingQueenSeasonPerformanceComponent {
         return [
             {label: 'Recorded points', value: data.points}, {label: 'Credited points before drops', value: totals.points},
             {label: 'Round wins', value: data.wins}, {label: 'Scored matchups', value: data.matchups.length},
-            {label: 'Scored league nights', value: data.nights}, {label: 'Recorded rounds', value: data.scoredRounds},
+            {label: 'Recorded rounds', value: data.scoredRounds},
             {label: 'Average recorded game score', value: ratio(data.points, data.scoredRounds)},
-            {label: 'Best matchup points', value: totals.best?.credited ?? null}, {label: 'Lowest matchup points', value: totals.lowest?.credited ?? null},
+            {label: 'Lowest matchup points', value: totals.lowest?.credited ?? null},
             {label: 'Average points per scored night', value: totals.datedPoints === null ? null : ratio(totals.datedPoints, data.nights)},
-            {label: 'Best scored night', value: totals.points !== null && bestNight ? bestNight[1].points : null,
-                detail: totals.points !== null ? bestNight?.[0] : undefined}, ...consistency
+            ...consistency
         ];
     });
 }

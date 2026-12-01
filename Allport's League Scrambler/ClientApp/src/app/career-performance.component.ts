@@ -33,7 +33,7 @@ export interface CareerSeasonRow {
             <app-performance-metrics [metrics]="kingQueen().slice(0, 4)"></app-performance-metrics>
             <details>
               <summary>King/Queen career totals</summary>
-              <app-performance-metrics [metrics]="kingQueen().slice(4)" [secondary]="true"></app-performance-metrics>
+              <app-performance-metrics [metrics]="kingQueen().slice(4)" [secondary]="true" [balanced]="true"></app-performance-metrics>
               <p>Scored matchup and round averages use detailed league records. Imported weekly scores are shown in the season comparison.</p>
             </details>
           }
@@ -158,9 +158,7 @@ export function careerMetrics(seasons: {
             {label: 'Career round win percentage', value: ratio(wins * 100, sum(kq, row => row.data.kingQueen.completedRounds)), suffix: '%'},
             {label: 'Verified round wins', value: wins}, {label: 'Scored matchups', value: matchups},
             {label: 'Scored league nights', value: nights},
-            {label: 'Best final K/Q rank', value: bestFinish ?? null},
-            {label: 'Best matchup points', value: credited.length ? Math.max(...credited.map(row => row.totals.best.credited)) : null},
-            {label: 'Eligible credited points', value: credited.length ? points : null}
+            {label: 'Best final K/Q rank', value: bestFinish ?? null}
         ] : []) as PerformanceMetric[],
         regular: (regular.length ? [
             {label: 'Scored seasons', value: regular.length}, {label: 'Verified games', value: teamGames},

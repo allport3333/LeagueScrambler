@@ -6,7 +6,7 @@ import { PerformanceMetric, TrendPoint } from './player-performance';
     selector: 'app-performance-metrics',
     imports: [DecimalPipe],
     template: `
-        <dl class="metrics" [class.secondary]="secondary()">
+        <dl class="metrics" [class.secondary]="secondary()" [class.balanced]="balanced()">
           @for (metric of metrics(); track metric.label) {
             <div>
               <dt>{{ metric.label }}</dt>
@@ -27,12 +27,18 @@ import { PerformanceMetric, TrendPoint } from './player-performance';
         .detail { font-size: .78rem; font-weight: 400; color: var(--hub-muted, #596575); }
         .secondary > div { padding: .35rem; background: transparent; }
         .secondary dd:not(.detail) { font-size: 1.05rem; }
-        @media (max-width: 540px) { .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+        .balanced { display: flex; flex-wrap: wrap; justify-content: center; max-width: 52rem; }
+        .balanced > div { flex: 0 0 9.5rem; box-sizing: border-box; }
+        @media (max-width: 540px) {
+            .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+            .balanced > div { flex-basis: calc((100% - .5rem) / 2); }
+        }
     `
 })
 export class PerformanceMetricsComponent {
     readonly metrics = input.required<PerformanceMetric[]>();
     readonly secondary = input(false);
+    readonly balanced = input(false);
     numeric(value: number | string): value is number { return typeof value === 'number'; }
 }
 

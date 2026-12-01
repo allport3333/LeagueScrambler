@@ -55,8 +55,12 @@ const metric = (page, name) => page.locator('app-performance-metrics dt').filter
         await expect(metric(page, 'Round win percentage')).toHaveText('60%');
         await expect(metric(page, 'Official K/Q score')).toHaveText('759');
         await page.getByText('Detailed performance statistics', {exact: true}).click();
+        await expect(page.locator('app-king-queen-season-performance details').first().locator('dt')).toHaveText([
+            'Recorded points', 'Credited points before drops', 'Round wins', 'Scored matchups', 'Recorded rounds',
+            'Average recorded game score', 'Lowest matchup points', 'Average points per scored night',
+            'Matchup score standard deviation', 'Matchups above average'
+        ]);
         await expect(metric(page, 'Average recorded game score')).toHaveText('17.52');
-        await expect(metric(page, 'Best matchup points')).toHaveText('100');
         await expect(metric(page, 'Lowest matchup points')).toHaveText('51');
         await page.getByLabel('Round wins by').selectOption('night');
         const expansion = page.locator('.kq-history .history-entry').first();
@@ -80,6 +84,10 @@ const metric = (page, name) => page.locator('app-performance-metrics dt').filter
         await page.evaluate(() => sessionStorage.setItem('league-hub-selected-league', '133'));
         await page.reload();
         await expect(metric(page, 'Career average matchup points')).toHaveText(originalCareer);
+        await career.getByText('King/Queen career totals', {exact: true}).click();
+        await expect(career.locator('details').first().locator('dt')).toHaveText([
+            'Verified round wins', 'Scored matchups', 'Scored league nights', 'Best final K/Q rank'
+        ]);
         await career.getByText('Performance by season', {exact: true}).click();
         await career.getByText('Career trends', {exact: true}).click();
         await career.getByText('Regular league career', {exact: true}).click();
