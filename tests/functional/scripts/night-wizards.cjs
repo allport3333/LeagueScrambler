@@ -147,7 +147,7 @@ withPickupTestHost(async origin => {
         await button('Confirm Sign In Everyone').click();
         await expect(page.locator('.signed-in-scroll li').filter({hasText:'Night Player 7'})).toContainText('Substitute');
         await continueWizard(2);
-        await expect(page.getByText('Based on 8 selected players')).toBeVisible();
+        await expect(page.locator('.night-config-stats div').first().getByText('8', {exact: true})).toBeVisible();
         await expect(page.locator('app-wizard-steps option[value="1"]')).toHaveText('1. Sign In');
         await page.getByLabel('Maximum Courts Available').fill('1');
         await expect(page.getByRole('checkbox',{name:'No Byes'})).not.toBeChecked();
@@ -460,7 +460,7 @@ withPickupTestHost(async origin => {
         await page.reload({waitUntil:'domcontentloaded'});
         await step(1);
         await continueWizard(2);
-        await expect(page.getByText('Based on 61 selected players')).toBeVisible();
+        await expect(page.locator('.night-config-stats div').first().getByText('61', {exact: true})).toBeVisible();
         const courtLimit = page.getByLabel('Maximum Courts Available');
         await courtLimit.fill('10');
         await page.getByText('Number of Teams',{exact:true}).first().click();
@@ -468,14 +468,15 @@ withPickupTestHost(async origin => {
         await page.getByRole('option',{name:'20',exact:true}).click();
         await courtLimit.fill('8');
         await expect(page.getByText('20 teams require 10 courts. Only 8 courts are available.',{exact:true})).toBeVisible();
-        await expect(page.getByText('Options that require byes',{exact:true})).toBeVisible();
+        await expect(page.getByText('Options that require byes',{exact:true})).toHaveCount(0);
         await page.getByRole('checkbox',{name:'No Byes'}).check();
         await expect(page.getByText('Options that require byes',{exact:true})).toHaveCount(0);
-        await expect(page.locator('.night-suggestions-grid article')).toHaveCount(1);
+        await expect(page.locator('.night-suggestions-grid article')).toHaveCount(0);
+        await page.getByRole('combobox',{name:'Number of Teams'}).click();
+        await page.getByRole('option',{name:'16',exact:true}).click();
         for (const width of widths) await capture('king-queen-61-configuration',width);
-        await page.getByRole('article').filter({hasText:'Maximum participation'}).getByRole('button',{name:'Use configuration'}).click();
         await expect(page.locator('.night-config-stats div').filter({hasText:'Players participating'}).locator('dd')).toHaveText('61');
-        await expect(page.getByRole('article').filter({hasText:'Maximum participation'}).locator('.night-matchup-breakdown')).toContainText('1 game of 4 vs 3');
+        await expect(page.locator('.night-current-composition .night-matchup-breakdown')).toContainText('1 matchup of 4 vs 3');
         await continueWizard(3);
         await expect(reviewCount).toHaveText('61');
         await expect(page.getByText('Ready for Draw',{exact:true})).toHaveCount(0);
@@ -515,7 +516,7 @@ withPickupTestHost(async origin => {
         await button('Refresh Attendance').click();
         await expect(button('Refresh Attendance')).toBeEnabled();
         await wizardStep(/Team Configuration/).click();
-        await expect(page.getByText('Based on 61 selected players')).toBeVisible();
+        await expect(page.locator('.night-config-stats div').first().getByText('61', {exact: true})).toBeVisible();
         await wizardStep(/Select Players and Adjust Priorities/).click();
 
         await button('Select All').click();
@@ -576,7 +577,7 @@ withPickupTestHost(async origin => {
             await expect(attendancePage.locator('.signed-in-scroll')).toContainText('Extra Player 0 '+token);
         } finally { await attendancePage.close(); }
         await wizardStep(/Team Configuration/).click();
-        await expect(page.getByText('Based on 62 selected players')).toBeVisible();
+        await expect(page.locator('.night-config-stats div').first().getByText('62', {exact: true})).toBeVisible();
         await wizardStep(/Select Players and Adjust Priorities/).click();
         await extra.locator('.desktop-player-name').click();
         await button('Save Attendance Changes').click();
@@ -667,8 +668,7 @@ withPickupTestHost(async origin => {
         await expect(selected).toHaveCount(59);
         assert.deepEqual(await json(api('get',largeRoot+'/'+today+'/scrambles')),recorded);
         await wizardStep(/Team Configuration/).click();
-        await expect(page.getByText('Based on 59 selected players')).toBeVisible();
-        await page.getByRole('article').filter({hasText:'Maximum participation'}).getByRole('button',{name:'Use configuration'}).click();
+        await expect(page.locator('.night-config-stats div').first().getByText('59', {exact: true})).toBeVisible();
         await wizardStep(/Select Players and Adjust Priorities/).click();
         await continueWizard(6);
         await expect(selectedSummary).toHaveText('59 selected players');

@@ -150,7 +150,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (!TryNightDate(date, out var day) || draw == null || draw.RequestId == Guid.Empty ||
                 draw.ExpectedRounds < 1 || draw.ExpectedRounds > 10 || draw.Teams == null ||
                 draw.Teams.Length < 2 || draw.Teams.Length % 2 != 0 || draw.Teams.Length > 40 ||
-                draw.Teams.Any(team => team == null || team.Length == 0 || team.Length > 10))
+                draw.Teams.Any(team => team == null || team.Length < 2 || team.Length > 10))
                 return BadRequest(new { message = "Supply a full draw with paired teams and one to ten rounds." });
             var byes = draw.Byes ?? Array.Empty<int>();
             var participants = draw.Teams.SelectMany(team => team).Concat(byes).ToArray();
@@ -180,6 +180,9 @@ namespace Allport_s_League_Scrambler.Controllers
                 return Conflict(new { message = "Save a valid maximum court count in Team Configuration before saving a draw." });
             if (draw.Teams.Length / 2 > maximumCourts)
                 return BadRequest(new { message = $"{draw.Teams.Length} teams require {draw.Teams.Length / 2} courts. Only {maximumCourts} courts are available." });
+
+            if (!MatchesTeamConfiguration(night.Configuration, draw.Teams))
+                return BadRequest(new { message = "The teams do not match the saved team count or maximum size. Review Team Configuration and generate again." });
 
             var numbers = (draw.AvoidScrambles ?? Array.Empty<int>()).Distinct().ToArray();
             if (!MatchesReviewedSettings(night.Configuration, participants, byes, numbers, draw.AllowRepeats))
@@ -275,6 +278,31 @@ namespace Allport_s_League_Scrambler.Controllers
                 return true;
             }
             catch (JsonException) { return false; }
+        }
+
+        private static bool MatchesTeamConfiguration(string configuration, int[][] teams)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(configuration);
+                var settings = document.RootElement;
+                var playing = teams.Sum(team => team.Length);
+                var requested = settings.GetProperty("mode").GetString() switch
+                {
+                    "count" when settings.GetProperty("count").TryGetInt32(out var count) => count,
+                    "size" when settings.GetProperty("size").TryGetInt32(out var size) && size is >= 2 and <= 5
+                        => 2 * ((playing + 2 * size - 1) / (2 * size)),
+                    _ => 0
+                };
+                if (requested != teams.Length) return false;
+                // Scrambler V2 balances capacities with each larger team holding one extra player.
+                return teams.All(team => team.Length >= playing / requested &&
+                    team.Length <= (playing + requested - 1) / requested);
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            {
+                return false;
+            }
         }
 
         private static bool MatchesReviewedSettings(string configuration, int[] participants, int[] byes, int[] history, bool allowRepeats)

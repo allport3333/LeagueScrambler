@@ -507,13 +507,14 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private nightPlan(size?: number, count?: number, playing = this.nightEligibleRoster.length) {
+        if (playing > 256) return undefined;
         let sizes: number[];
-        try { sizes = capacitiesFor(playing, size, count); }
-        catch { return undefined; }
-        if (sizes.length < 2 || sizes.length % 2 || sizes.some(value => value < 2 || value > 10) || playing > 256) return undefined;
-        return { size, count, teams: sizes.length, matchups: sizes.length / 2,
-            threes: sizes.filter(value => value === 3).length, fours: sizes.filter(value => value === 4).length,
-            minSize: Math.min(...sizes), maxSize: Math.max(...sizes),
+        try {
+            sizes = capacitiesFor(playing, size, count);
+            // Validate a simultaneous pairing independently of the court limit so the summary can explain shortages.
+            validateScrambleCapacities(sizes, undefined, true);
+        } catch { return undefined; }
+        return { size, teams: sizes.length, matchups: sizes.length / 2,
             // Equal sizes are grouped for the example. V2 can pair them differently during the draw.
             breakdown: matchupSizeBreakdown(sizes),
             pairingMayVary: sizes.length >= 4 && sizes[1] !== sizes[sizes.length - 2],
@@ -581,41 +582,31 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     get nightSuggestions() {
-        if (!this.hasNightCourtLimit) return {roster: [], byes: []};
+        if (this.teamConfigurationMode !== 'size' || !this.hasNightCourtLimit ||
+            !Number.isInteger(this.teamSize) || this.teamSize < 2 || this.teamSize > 5)
+            return {roster: [], byes: []};
         const available = this.nightEligibleRoster.length;
         if (this.nightNoByes && available !== this.nightConfigurationRoster.length) return {roster: [], byes: []};
-        const allPlayers = this.nightTeamCountOptions.filter(count => count % 2 === 0 && count <= this.nightMaximumCourts * 2)
-            .map(count => this.nightPlan(undefined, count)).filter(plan => plan && plan.maxSize <= 5);
-        const max = [4, 5].map(size => this.nightPlan(size, undefined, Math.min(available, this.nightMaximumCourts * 2 * size)))
-            .filter(plan => !!plan).sort((a,b) => b.assigned - a.assigned)[0];
-        const fullThrees = this.nightPlan(3, undefined, Math.min(Math.floor(available / 6), this.nightMaximumCourts) * 6);
-        const fullFours = this.nightPlan(4, undefined, Math.min(Math.floor(available / 8), this.nightMaximumCourts) * 8);
-        const fullRoster = [...(max?.extraByes === 0 ? [max] : []), ...allPlayers]
-            .sort((a,b) => b.matchups - a.matchups);
-        const ranked = (size: number) => fullRoster.filter(plan => plan.breakdown.some(pair => pair.first === size && pair.second === size))
-            .sort((a, b) => b.breakdown.find(pair => pair.first === size && pair.second === size).count -
-                a.breakdown.find(pair => pair.first === size && pair.second === size).count);
-        const options = [
-            {title: 'Maximum participation', plan: fullRoster[0]},
-            {title: 'More 3-player games', plan: ranked(3)[0]},
-            {title: 'More 4-player games', plan: ranked(4)[0]}
-        ];
-        if (!this.nightNoByes) options.push(
-            {title: 'Maximum participation', plan: max?.extraByes > 0 ? max : undefined},
-            {title: 'More 3-player games', plan: fullThrees?.extraByes > 0 ? fullThrees : undefined},
-            {title: 'More 4-player games', plan: fullFours?.extraByes > 0 ? fullFours : undefined});
-        const key = (plan: ReturnType<ScramblerComponent['nightPlan']>) => plan && [plan.assigned, plan.teams, plan.threes, plan.fours].join(':');
-        const distinct = options.filter((option, index) => option.plan &&
-            options.findIndex(other => key(other.plan) === key(option.plan)) === index);
-        return {roster: distinct.filter(option => option.plan.extraByes === 0),
-            byes: distinct.filter(option => option.plan.extraByes > 0)};
+
+        const current = this.nightConfigurationEstimate;
+        const options: {title: string; plan: ReturnType<ScramblerComponent['nightPlan']>}[] = [];
+        const seen = new Set<string>();
+        const key = (plan: ReturnType<ScramblerComponent['nightPlan']>) => plan.assigned + ':' + plan.teams;
+        if (current && current.matchups <= this.nightMaximumCourts) seen.add(key(current));
+        for (let size = this.teamSize; size >= 2; size--) {
+            const playing = Math.min(available, 2 * this.nightMaximumCourts * size);
+            if (this.nightNoByes && playing !== available) continue;
+            const plan = this.nightPlan(size, undefined, playing);
+            if (!plan || plan.matchups > this.nightMaximumCourts || seen.has(key(plan))) continue;
+            seen.add(key(plan));
+            options.push({title: 'Maximum team size ' + size, plan});
+        }
+        return {roster: options.filter(option => !option.plan.extraByes), byes: options.filter(option => option.plan.extraByes)};
     }
 
-
-    applyNightSuggestion(plan: { size?: number; count?: number; assigned: number; extraByes: number }): void {
-        this.teamConfigurationMode = plan.size ? 'size' : 'count';
-        if (plan.size) this.updateNumberOfTeams(plan.size);
-        else this.updateTeamSize(plan.count);
+    applyNightSuggestion(plan: {size: number; assigned: number; extraByes: number}): void {
+        if (this.teamConfigurationMode !== 'size' || plan.size > this.teamSize) return;
+        this.updateNumberOfTeams(plan.size);
         this.nightTargetPlaying = plan.extraByes ? plan.assigned : null;
     }
 

@@ -334,17 +334,27 @@ Apply Top Players (Male Standings)
   <section class="night-preparation">
     @if (nightAttendanceBusy) { <p role="status">Loading sign-ins…</p> }
     @else {
-      <p>Based on {{ nightConfigurationRoster.length }} {{ nightUsesSelectedRoster ? 'selected' : 'signed-in' }} players</p>
       @let plan = nightConfigurationEstimate;
       <dl class="night-config-stats" aria-label="Current team configuration">
         <div><dt>{{ nightUsesSelectedRoster ? 'Players selected' : 'Players signed in' }}</dt><dd>{{ nightConfigurationRoster.length }}</dd></div>
-        <div><dt>Courts available</dt><dd>{{ nightMaximumCourts ?? '–' }}</dd></div>
+        <div><dt>Courts used</dt><dd>{{ !nightCapacityError && plan ? plan.matchups + ' of ' + nightMaximumCourts : '–' }}</dd></div>
         <div><dt>Teams</dt><dd>{{ plan?.teams ?? '–' }}</dd></div>
-        <div><dt>Matchups</dt><dd>{{ plan?.matchups ?? '–' }}</dd></div>
+        <div class="night-matchup-total"><dt>Matchups</dt><dd>{{ plan?.matchups ?? '–' }}</dd></div>
         <div><dt>Players participating</dt><dd>{{ nightCapacityError ? '–' : plan?.assigned ?? '–' }}</dd></div>
-        <div><dt>Byes</dt><dd>{{ plan?.byes ?? '–' }}</dd></div>
+        <div><dt>Byes</dt><dd>{{ nightCapacityError ? '–' : plan?.byes ?? '–' }}</dd></div>
       </dl>
       @if (nightCapacityError) { <p class="night-config-warning" role="status">{{ nightCapacityError }}</p> }
+      @else if (plan) {
+        <section class="night-current-composition">
+          <h3 class="night-suggestion-heading">Team Composition</h3>
+          @if (plan.pairingMayVary) { <small>Example pairing</small> }
+          <ul class="night-matchup-breakdown">
+            @for (pair of plan.breakdown; track $index) {
+              <li>{{ pair.count }} {{ pair.count === 1 ? 'matchup' : 'matchups' }} of {{ pair.first }} vs {{ pair.second }}</li>
+            }
+          </ul>
+        </section>
+      }
     }
     @if (nightAttendanceError) {
       <p role="alert">{{ nightAttendanceError }}</p>
@@ -379,9 +389,6 @@ Apply Top Players (Male Standings)
     @if (suggestions.roster.length) {
       <h3 class="night-suggestion-heading">Suggested configurations</h3>
       <ng-container *ngTemplateOutlet="suggestionCards; context: {$implicit: suggestions.roster}" />
-      @if (suggestions.roster.length < 3) { <p class="night-config-warning">Some team-size preferences share a configuration or have no distinct option for this roster.</p> }
-    } @else if (nightConfigurationRoster.length && hasNightCourtLimit && !suggestions.byes.length) {
-      <p class="night-config-warning">No suggested configuration can seat this roster. Increase courts, change team size or review the selected roster.</p>
     }
     @if (suggestions.byes.length) {
       <details class="night-optional-byes"><summary>Options that require byes</summary>
