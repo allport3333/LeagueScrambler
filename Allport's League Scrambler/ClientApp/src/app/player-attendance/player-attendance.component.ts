@@ -1,3 +1,4 @@
+import { backgroundPageRequest } from '../page-readiness';
 import { injectConfirmation } from '../confirmation-dialog';
 import { onLeagueResume, protectPendingWork } from '../pwa/pending-work.service';
 import {Component, inject, Input, OnInit, OnChanges, OnDestroy, ChangeDetectionStrategy} from '@angular/core';
@@ -32,7 +33,7 @@ export class PlayerAttendanceComponent implements OnInit,OnChanges,OnDestroy {
   if(this.request)this.request.unsubscribe();if(this.mutation)this.mutation.unsubscribe();const version=++this.version;
   if(!background){this.state=null;this.error='';this.busy=false;}
   this.loading=false;if(!(this.playerId>0&&this.leagueId>0))return;this.loading=!background;
-  this.request=this.attendanceStatus().subscribe(state=>{if(version!==this.version)return;this.loading=false;
+  this.request=this.attendanceStatus(background).subscribe(state=>{if(version!==this.version)return;this.loading=false;
    if(!state||typeof state.visible!=='boolean'||typeof state.canSignIn!=='boolean'){this.error='Unable to verify attendance. Please retry.';return;}this.state=state;this.error='';
   },error=>{if(version===this.version){this.loading=false;this.error=error.status===401?'Your session has expired. Sign in again.':'Unable to load attendance. Please retry.';}});
  }
@@ -56,8 +57,8 @@ export class PlayerAttendanceComponent implements OnInit,OnChanges,OnDestroy {
   });
  }
  private get tournamentAttendanceUrl() { return '/api/tournament-attendance/' + this.leagueId; }
- private attendanceStatus() {
-  if (!this.tournament) return this.players.getSelfAttendance(this.leagueId, this.playerId);
+ private attendanceStatus(background: boolean) {
+  if (!this.tournament) return this.players.getSelfAttendance(this.leagueId, this.playerId, background ? backgroundPageRequest() : undefined);
   return this.http.get<{ ownPlayerId: number | null; roster: { id: number; present: boolean }[] }>(this.tournamentAttendanceUrl).pipe(map(data => {
    const player = data.ownPlayerId === this.playerId ? data.roster.find(row => row.id === this.playerId) : undefined;
    return { visible: !!player, isOwnProfile: !!player, signedIn: !!player?.present,

@@ -1,6 +1,6 @@
-﻿import { NgTemplateOutlet } from '@angular/common';
+import { PageReadiness } from './page-readiness';
 import { HttpClient } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -79,22 +79,13 @@ interface PickupHistory {
 }
 
 @Component({
-    imports: [MatButtonModule, RouterLink, NgTemplateOutlet],
+    imports: [MatButtonModule, RouterLink],
     styleUrl: './historical-seasons.component.css',
     styles: [`
         .profile-navigation, .account-settings { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
         .career-summary { display: flex; justify-content: center; gap: .6rem; flex-wrap: wrap; margin: .6rem auto; max-width: 74rem; }
         .career-summary p { flex: 0 1 9rem; margin: 0; padding: .55rem .45rem; font-size: .875rem; }
         .finish-seasons span { display: block; }
-        .skeleton { background: var(--hub-section, #e5ecf3); display: block; border-radius: .25rem; margin: .55rem auto; }
-        .skeleton.line { height: .9rem; width: 62%; }
-        .skeleton.short { width: 38%; }
-        .skeleton.name { height: 2.4rem; width: min(78%, 23rem); }
-        .skeleton-card { pointer-events: none; min-height: 6.5rem; }
-        @media (prefers-reduced-motion: no-preference) {
-            .skeleton { animation: profile-pulse 1.5s ease-in-out infinite alternate; }
-            @keyframes profile-pulse { to { opacity: .5; } }
-        }
         .career-summary strong { display: block; font-size: 1.4rem; line-height: 1.15; }
         .load-status { margin: .4rem 0; }
         .season-card .result { border-top: 1px solid var(--hub-border, #ccd8e4); padding-top: .35rem; width: 100%; }
@@ -113,33 +104,19 @@ interface PickupHistory {
     `],
     template: `
         <main class="history">
-          <ng-template #historySkeleton>
-            <div class="history-grid" aria-hidden="true">
-              @for (placeholder of placeholders; track placeholder) {
-                <div class="archive-card season-card skeleton-card">
-                  <span class="skeleton line"></span><span class="skeleton line short"></span>
-                  <span class="skeleton line"></span>
-                </div>
-              }
-            </div>
-          </ng-template>
           <header>
             <div class="profile-navigation"><a mat-button routerLink="/">Home</a><a mat-button routerLink="/past-leagues">Past Leagues</a></div>
             <p>Profile</p>
             @if (profile(); as player) {
               <h1>{{ player.firstName }} {{ player.lastName }}</h1>
               @if (player.gender) { <p>{{ player.gender }}</p> }
-            } @else if (states.identity() === 'loading') {
-              <span class="skeleton name" aria-hidden="true"></span>
-              <span class="skeleton line short" aria-hidden="true"></span>
             }
           </header>
           @if (states.identity() === 'error' && !profile()) {
             <p role="alert">Unable to load this player profile.</p>
             <button mat-stroked-button (click)="retry('identity')">Retry Profile</button>
           } @else {
-            @if (states.identity() === 'loading' && !profile()) { <p role="status">Loading profile&hellip;</p> }
-            @if (metrics().length || careerPending()) {
+            @if (metrics().length || careerUnavailable()) {
               <section aria-labelledby="career-overview">
                 <h2 id="career-overview">Career Overview</h2>
                 <div class="career-summary">
@@ -152,24 +129,12 @@ interface PickupHistory {
                       }
                     </p>
                   }
-                  @if (careerPending()) {
-                    <p class="archive-card" aria-hidden="true"><span class="skeleton line short"></span><span class="skeleton line"></span></p>
-                    @if (!metrics().length) {
-                      <p class="archive-card" aria-hidden="true"><span class="skeleton line short"></span><span class="skeleton line"></span></p>
-                    }
-                  }
                 </div>
-                @if (careerPending()) { <p role="status">Loading career results&hellip;</p> }
-                @else if (careerUnavailable()) { <p>Some career results are unavailable.</p> }
+                @if (careerUnavailable()) { <p>Some career results are unavailable.</p> }
               </section>
             }
             @for (source of historySources; track source) {
-              @if (states[source]() === 'loading') {
-                <p class="load-status" role="status">Loading {{ sourceLabels[source] }}&hellip;</p>
-                @if (showHistorySkeleton(source)) {
-                  <ng-container [ngTemplateOutlet]="historySkeleton"></ng-container>
-                }
-              } @else if (states[source]() === 'error') {
+              @if (states[source]() === 'error') {
                 <div class="load-status" role="alert">
                   Could not load {{ sourceLabels[source] }}.
                   <button mat-button (click)="retry(source)">Retry {{ sourceLabels[source] }}</button>
@@ -185,9 +150,6 @@ interface PickupHistory {
                     <h3>{{ league.name }}</h3>
                     <p>{{ (league.leagueStatus ?? (league.isActive ? 'Current' : 'Ended')) + ' league' }} &middot; {{ league.isSub ? 'Substitute' : league.registered ? 'Roster member' : 'Recorded participant' }}</p>
                     <p>{{ formats[league.format] }}</p>
-                    @if (!performance()[league.id] && (league.scoredRounds || league.teamIds?.length)) {
-                      <span aria-hidden="true" class="skeleton line"></span>
-                    }
                     @if (performance()[league.id]; as result) {
                       @if (standingsPending(league.id)) { <small>Updating standings&hellip;</small> }
                       @if (result.individual; as individual) {
@@ -235,9 +197,6 @@ interface PickupHistory {
                     @if (event.dateConflict) {
                       <small>Configured {{ event.date }} @if (event.recordedDate) { &middot; Saved draws {{ event.recordedDate }} }</small>
                     } @else if (event.date) { <p>{{ event.date }}</p> }
-                    @if (!performance()[event.id] && (event.scoredRounds || event.teamIds?.length)) {
-                      <span aria-hidden="true" class="skeleton line"></span>
-                    }
                     @if (performance()[event.id]?.individual; as finish) {
                       <p class="result">{{ placementLabel(event) }}
                         <strong>{{ finish.rank }} of {{ finish.fieldSize }}</strong> &middot; {{ finish.division }}</p>
@@ -319,9 +278,8 @@ export class OverallPlayerProfileComponent {
     readonly states = {
         identity: signal<LoadState>('loading'), events: signal<LoadState>('loading'),
         tournament: signal<LoadState>('loading'), legacyPickup: signal<LoadState>('loading'),
-        archive: signal<LoadState>('loading'), pickup: signal<LoadState>('loading'), account: signal<LoadState>('ready')
+        archive: signal<LoadState>('loading'), pickup: signal<LoadState>('loading'), account: signal<LoadState>('loading')
     };
-    readonly placeholders = [1, 2];
     readonly historySources = ['events', 'archive', 'tournament', 'legacyPickup', 'pickup'] as const;
     readonly sourceLabels = {events: 'league history', archive: 'archived seasons', tournament: 'tournament history',
         legacyPickup: 'historical pickup', pickup: 'pickup sessions'};
@@ -338,22 +296,9 @@ export class OverallPlayerProfileComponent {
 
     historyComplete() { return this.historySources.every(source => this.states[source]() === 'ready'); }
 
-    showHistorySkeleton(source: typeof this.historySources[number]): boolean {
-        if (source === 'events') return !this.leagues().length;
-        if (source === 'tournament') return !this.tournaments().length;
-        return (source === 'legacyPickup' || (source === 'pickup' && this.states.legacyPickup() !== 'loading')) &&
-            !this.legacyPickups().length && !this.pickups().length;
-    }
-
     private eligibleFinals() {
         return this.leagues().filter(league => !league.isActive &&
             (league.kingQueenFinal || league.leagueStatus === 'Completed') && supportsKingQueen(league.format) && league.scoredRounds > 0);
-    }
-
-    careerPending() {
-        return this.historySources.some(source => this.states[source]() === 'loading') ||
-            this.eligibleFinals().some(league => !this.performance()[league.id] || this.pendingStandings().has(league.id)) ||
-            this.tournaments().some(event => event.tournamentStatus === 'Completed' && event.assigned && !this.performance()[event.id]);
     }
 
     careerUnavailable() {
@@ -503,10 +448,28 @@ export class OverallPlayerProfileComponent {
         const route = inject(ActivatedRoute);
         const http = inject(HttpClient);
         const authentication = inject(AuthService).authenticationState$;
+        const page = inject(PageReadiness);
+        const initialLoad = signal<ReturnType<PageReadiness['trackRequest']>>(undefined);
+        effect(() => {
+            const load = initialLoad();
+            if (!load) return;
+            const states = Object.values(this.states).map(state => state());
+            const rankings = Object.values(this.performance());
+            if (states.includes('error') || rankings.some(result => result.failed)) {
+                load.fail();
+            } else if (states.includes('loading') || this.pendingStandings().size) {
+                return;
+            }
+            load.done();
+            initialLoad.set(undefined);
+        });
 
         authentication.pipe(switchMap(signedIn => {
             this.accountPlayerId.set(null);
-            if (!signedIn) { this.states.account.set('ready'); return of(null); }
+            if (signedIn !== true) {
+                this.states.account.set(signedIn === null ? 'loading' : 'ready');
+                return of(null);
+            }
             return this.load('account', () => this.login.getUsersPlayer().pipe(catchError(error => {
                 if (error.status === 404) return of(null);
                 throw error;
@@ -514,8 +477,11 @@ export class OverallPlayerProfileComponent {
         }), takeUntilDestroyed()).subscribe();
 
         route.paramMap.pipe(map(params => Number(params.get('playerId'))), distinctUntilChanged(), switchMap(id => {
+            untracked(() => initialLoad()?.done());
+            initialLoad.set(page.trackRequest());
             this.playerId.set(id);
             this.profile.set(null);
+            this.states.identity.set('loading');
             this.resetHistory();
             if (!Number.isSafeInteger(id) || id < 1) {
                 this.states.identity.set('error');

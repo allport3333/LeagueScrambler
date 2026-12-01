@@ -1,3 +1,4 @@
+import { PageReadiness } from './page-readiness';
 import { ChangeDetectionStrategy, Component, inject, OnInit, ViewChild } from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -88,8 +89,10 @@ export class LeagueNightWizardComponent implements OnInit {
         return !this.busy && !this.editor?.anySaving() && (!this.editor?.hasScoreDrafts() ||
             await this.confirm({ title: 'Discard unsaved scores?', message: 'Saved matchup results will be kept.', action: 'Discard unsaved scores', tone: 'danger' }));
     }
+    private readonly pageReadiness = inject(PageReadiness);
+
     async changeNight(date: string, control: HTMLSelectElement): Promise<void> {
-        if (await this.canLeave()) this.selectNight(date, true);
+        if (await this.canLeave()) await this.pageReadiness.rebuild(async () => this.selectNight(date, true));
         control.value = this.night.date;
     }
     move(step: number): void {

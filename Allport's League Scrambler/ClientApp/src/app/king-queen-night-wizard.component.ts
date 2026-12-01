@@ -1,3 +1,4 @@
+import { PageReadiness } from './page-readiness';
 import { ChangeDetectionStrategy, Component, HostListener, inject, OnInit, ViewChild } from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -224,10 +225,12 @@ export class KingQueenNightWizardComponent implements OnInit {
         }
     }
 
+    private readonly pageReadiness = inject(PageReadiness);
+
     async selectNight(date: string): Promise<void> {
         if (!await this.canLeave() || this.busy) return;
         this.openingDate = date;
-        await this.run(() => this.openNight(date), 'Could not open the selected night. Try again.');
+        await this.pageReadiness.rebuild(() => this.run(() => this.openNight(date), 'Could not open the selected night. Try again.'));
         this.openingDate = '';
     }
     @HostListener('window:beforeunload', ['$event'])

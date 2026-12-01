@@ -1,5 +1,5 @@
 import { Component, Inject, Injectable } from '@angular/core';
-import { HttpClient, HttpParams, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams, HttpHeaders } from '@angular/common/http';
 
 import { Player } from '../data-models/player.model';
 import { ProfileMatch } from '../data-models/profile-match';
@@ -69,7 +69,7 @@ export class PlayerService {
     constructor(@Inject('BASE_URL') public baseUrl: string, public httpClient: HttpClient) {
     }
 
-    getSelfAttendance(leagueId:number,playerId:number){return this.httpClient.get<any>(this.baseUrl+'api/PlayerAttendance/'+leagueId+'/'+playerId);}
+    getSelfAttendance(leagueId:number,playerId:number,context?:HttpContext){return this.httpClient.get<any>(this.baseUrl+'api/PlayerAttendance/'+leagueId+'/'+playerId,{context});}
     changeSelfAttendance(leagueId:number,playerId:number,remove:boolean){const url=this.baseUrl+'api/PlayerAttendance/'+leagueId+'/'+playerId;return remove?this.httpClient.delete<any>(url):this.httpClient.post<any>(url,{});}
     public GetPlayers() {
         return this.httpClient.get<Player[]>(this.baseUrl + 'api/ScrambleData/GetPlayers');
@@ -80,12 +80,12 @@ export class PlayerService {
         return this.httpClient.get<Player[]>(`${this.baseUrl}api/ScrambleData/GetPlayerByFirstLastName`, { params });
     }
 
-    public getLeagueAttendanceAvailability(leagueId: number, date?: string): Observable<LeagueAttendanceAvailability> {
-        return this.httpClient.get<LeagueAttendanceAvailability>(`${this.baseUrl}api/Login/LeagueAttendanceAvailability/${leagueId}`, {params: date ? {date} : {}});
+    public getLeagueAttendanceAvailability(leagueId: number, date?: string, context?: HttpContext): Observable<LeagueAttendanceAvailability> {
+        return this.httpClient.get<LeagueAttendanceAvailability>(`${this.baseUrl}api/Login/LeagueAttendanceAvailability/${leagueId}`, {params: date ? {date} : {}, context});
     }
 
-    public getLeagueAttendanceDates(leagueId: number): Observable<{today: string; dates: string[]}> {
-        return this.httpClient.get<{today: string; dates: string[]}>(this.baseUrl + 'api/Login/LeagueAttendanceDates/' + leagueId);
+    public getLeagueAttendanceDates(leagueId: number, context?: HttpContext): Observable<{today: string; dates: string[]}> {
+        return this.httpClient.get<{today: string; dates: string[]}>(this.baseUrl + 'api/Login/LeagueAttendanceDates/' + leagueId, {context});
     }
 
     public getPlayerByPlayerId(): Observable<Player> {
@@ -211,7 +211,7 @@ export class PlayerService {
         );
     }
 
-    public getSignedInPlayers(leagueId: number, date: Date | string): Observable<PlayerSignInResult[]> {
+    public getSignedInPlayers(leagueId: number, date: Date | string, context?: HttpContext): Observable<PlayerSignInResult[]> {
         // Format the date in local time zone as 'YYYY-MM-DD'
         const formattedDateTime = typeof date === "string" ? date : `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')} ` +
             `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}:${date.getSeconds().toString().padStart(2, '0')}`;
@@ -219,7 +219,7 @@ export class PlayerService {
             .set('leagueId', leagueId.toString())
             .set('date', formattedDateTime); // Use the locally formatted date
 
-        return this.httpClient.get<PlayerSignInResult[]>(this.baseUrl + 'api/ScrambleData/GetSignedInPlayers', { params });
+        return this.httpClient.get<PlayerSignInResult[]>(this.baseUrl + 'api/ScrambleData/GetSignedInPlayers', { params, context });
     }
 
 
@@ -246,8 +246,8 @@ export class PlayerService {
             })
         );
     }
-    public GetPlayersByLeague(leagueID: number) {
-        return this.httpClient.get<any[]>(this.baseUrl + 'api/ScrambleData/GetPlayers/' + leagueID);
+    public GetPlayersByLeague(leagueID: number, context?: HttpContext) {
+        return this.httpClient.get<any[]>(this.baseUrl + 'api/ScrambleData/GetPlayers/' + leagueID, {context});
     }
 
     // New method to retrieve KingQueenTeams by ScrambleNumber

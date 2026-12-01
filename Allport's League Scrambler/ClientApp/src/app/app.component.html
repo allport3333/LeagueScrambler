@@ -19,8 +19,17 @@
   </div>
   <div class='row'>
     <div class='col-sm-12 body-content'>
-      <router-outlet>
-      </router-outlet>
+      @if (page.phase() === 'loading') {
+        <app-page-loading class="route-loading" label="Loading page…"></app-page-loading>
+      } @else if (page.phase() === 'error') {
+        <div class="route-loading route-load-error" role="alert">
+          <p>This page could not finish loading. Check your connection and try again.</p>
+          <button type="button" mat-stroked-button (click)="page.retry()">Retry</button>
+        </div>
+      }
+      <div class="route-content" [class.route-content-pending]="page.phase() !== 'ready'" [attr.inert]="page.phase() !== 'ready' ? '' : null">
+        <router-outlet></router-outlet>
+      </div>
     </div>
   </div>
 </div>

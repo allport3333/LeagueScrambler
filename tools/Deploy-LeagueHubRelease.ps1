@@ -43,6 +43,11 @@ $bundle = [regex]::Match($index,'main-[\w-]+\.js').Value
 if (!$bundle) { throw 'The Angular release bundle was not found.' }
 $localBundle = Join-Path $source ("ClientApp\dist\browser\" + $bundle)
 $expectedBundle = (Get-FileHash -LiteralPath $localBundle).Hash
+$releaseAssembly = Get-Item -LiteralPath (Join-Path $source $assembly)
+if ($releaseAssembly.VersionInfo.ProductVersion -notlike "*+$commit") {
+    throw 'The release assembly does not identify the staged commit.'
+}
+$expectedAssembly = (Get-FileHash -LiteralPath $releaseAssembly.FullName).Hash
 if (!(Test-Path -LiteralPath (Join-Path $destination 'web.config'))) { throw 'The live IIS configuration file is missing.' }
 
 $configuration = Join-Path $destination 'web.config'
@@ -140,7 +145,12 @@ SELECT name FROM (VALUES
    OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL
    OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL THEN 1 ELSE 0 END),
  ('012-LadderRuleChanges.sql',CASE WHEN OBJECT_ID('dbo.LadderRuleChange','U') IS NULL THEN 1 ELSE 0 END),
- ('013-LadderWeekReview.sql',CASE WHEN OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THEN 1 ELSE 0 END)
+ ('013-LadderWeekReview.sql',CASE WHEN OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THEN 1 ELSE 0 END),
+ ('014-LeagueNightWorkflow.sql',CASE WHEN OBJECT_ID('dbo.LeagueNightWorkflow','U') IS NULL THEN 1 ELSE 0 END),
+ ('015-HistoricalSeason.sql',CASE WHEN OBJECT_ID('dbo.HistoricalSeason','U') IS NULL THEN 1 ELSE 0 END),
+ ('016-HistoricalIdentityAudit.sql',CASE WHEN OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL THEN 1 ELSE 0 END),
+ ('017-HistoricalActivityClassification.sql',CASE WHEN OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL THEN 1 ELSE 0 END),
+ ('018-HistoricalEventClosure.sql',CASE WHEN OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
 "@)
 function Get-ProductionLeagueIds([bool] $PublicOnly) {
@@ -156,7 +166,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^01[0123]-|^00[789]-' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:00[789]|01[0-8])-' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path (Join-Path $env:LOCALAPPDATA 'LeagueHubProductionBackups') ("LeagueHub-$stamp-"+$commit.Substring(0,12))
@@ -206,22 +216,23 @@ try {
        replacementCommit=$commit; pendingMigrations=$pending; site=$site.Name; pool=$pool } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backup 'release.json')
 
-    if ($migrations.Count) {
-        Invoke-ProductionSql -Query ($catalogGuard + @"
+    Invoke-ProductionSql -Query ($catalogGuard + @"
 
 DECLARE @dir nvarchar(2048)=CONVERT(nvarchar(2048),SERVERPROPERTY('InstanceDefaultBackupPath'));
 IF NULLIF(@dir,N'') IS NULL THROW 51122,'The SQL Server backup directory is unavailable.',1;
 DECLARE @file nvarchar(260)=CONCAT(@dir, CASE WHEN RIGHT(@dir,1) IN (N'\',N'/') THEN N'' ELSE N'\' END,
-  N'LeagueScrambler-before-Ladder-$stamp.bak');
+  N'LeagueScrambler-before-release-$stamp.bak');
 BACKUP DATABASE [LeagueScrambler] TO DISK=@file WITH COPY_ONLY, CHECKSUM;
 RESTORE VERIFYONLY FROM DISK=@file WITH CHECKSUM;
 SELECT @file AS VerifiedBackup;
 "@) | Set-Content -LiteralPath (Join-Path $backup 'sql-backup.txt')
+    if ($migrations.Count) {
         $driver = Join-Path $backup 'apply-migrations.sql'
         $directives = @(':on error exit', $catalogGuard, 'SET XACT_ABORT ON; BEGIN TRANSACTION;', 'GO')
         foreach ($migration in $migrations) { $directives += @((':r "' + $migration + '"'),'GO') }
         $directives += @(
             "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL OR OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
+            "IF OBJECT_ID('dbo.LeagueNightWorkflow','U') IS NULL OR OBJECT_ID('dbo.HistoricalSeason','U') IS NULL OR OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL OR OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL OR OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THROW 51125,'Historical and league night schema verification failed.',1;",
             'COMMIT TRANSACTION;','GO'
         )
         Set-Content -LiteralPath $driver -Value $directives -Encoding Ascii
@@ -230,6 +241,9 @@ SELECT @file AS VerifiedBackup;
 
     $copyStarted = $true
     Copy-Application $source $destination $true
+    if ((Get-FileHash -LiteralPath (Join-Path $destination $assembly)).Hash -ne $expectedAssembly) {
+        throw 'The deployed assembly does not match the verified release package.'
+    }
     if ((Get-FileHash -LiteralPath $configuration).Hash -ne $configurationHash) { throw 'The live web.config changed during copy.' }
     if ($script:connectionToCarryForward) {
         try {

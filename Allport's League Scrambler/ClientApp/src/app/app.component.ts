@@ -1,3 +1,4 @@
+import { PageReadiness } from './page-readiness';
 import { PwaService } from './pwa/pwa.service';
 import { Component, ChangeDetectionStrategy } from '@angular/core';
 @Component({
@@ -9,5 +10,5 @@ import { Component, ChangeDetectionStrategy } from '@angular/core';
 })
 export class AppComponent {
   title = 'app';
-  constructor(public pwa: PwaService) {}
+  constructor(public pwa: PwaService, public page: PageReadiness) {}
 }

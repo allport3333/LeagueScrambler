@@ -4,4 +4,15 @@
   .body-content { padding-top: 6px; }
 }
 
+.body-content { --route-load-height: max(13rem, calc(100dvh - 10rem)); }
+.route-content-pending { height: 0; overflow: hidden; visibility: hidden; }
+.route-load-error {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 1rem;
+  min-height: var(--route-load-height);
+  text-align: center;
+}
+
 .pwa-notice{padding:8px 14px;background:#fff6dc;color:#53451e;text-align:center;font-size:14px}.pwa-update{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;background:#eef5fb;color:#29446c}.pwa-update button{min-height:40px}@media print{.pwa-notice{display:none}}

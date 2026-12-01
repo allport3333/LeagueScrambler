@@ -1,5 +1,6 @@
+import { PageReadiness } from '../page-readiness';
 import { openLadderScoreSheets } from './ladder-score-sheet';
-import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
 import { DatePipe, DecimalPipe, formatDate, Location, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -715,15 +716,17 @@ export class LadderComponent implements OnInit {
         this.viewCourt = court;
         if (results) this.resultsCourt = court;
     }
+    private readonly pageReadiness = inject(PageReadiness);
+
     async selectWeek(id: number): Promise<void> {
         if (this.correctionDraftPending || this.finalizedCorrection?.busy) { this.error = 'Apply or discard the correction draft before changing weeks.'; return; }
         if (this.guided) {
             if (!await this.canLeaveWizard()) return;
-            await this.run(async () => {
+            await this.pageReadiness.rebuild(() => this.run(async () => {
                 this.date = this.suggestedDate = '';
                 await this.readWeek(id);
                 this.resumeWizard(false);
-            });
+            }));
             return;
         }
         const unsubmittedScores = this.editable && this.details?.games.some(game => {
@@ -731,7 +734,7 @@ export class LadderComponent implements OnInit {
             return draft.first !== game.firstScore || draft.second !== game.secondScore;
         });
         if ((unsubmittedScores || this.assignmentsDirty) && !window.confirm('Discard the unsaved edits for this week?')) return;
-        await this.run(async () => {
+        await this.pageReadiness.rebuild(() => this.run(async () => {
             await this.readWeek(id);
             if (this.playerView || this.home) return;
             const [path, search] = this.location.path().split('?');
@@ -740,7 +743,7 @@ export class LadderComponent implements OnInit {
                 query.set('week', String(id));
                 this.location.replaceState(path, query.toString());
             }
-        });
+        }));
     }
     chooseWizardWeek(event: Event): void {
         const select = event.target as HTMLSelectElement;

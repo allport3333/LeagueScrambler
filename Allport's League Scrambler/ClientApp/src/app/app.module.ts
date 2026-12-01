@@ -1,6 +1,7 @@
 import { TournamentRouteReuse } from './tournament-route-reuse';
 import { MatchupPrintSheetComponent, MatchupPrintSixComponent } from './matchup-print-sheet.component';
 import { MatRadioModule } from '@angular/material/radio';
+import { pageReadinessInterceptor } from './page-readiness';
 import { PageLoadingComponent } from './page-loading.component';
 import { AppearanceComponent } from './appearance.component';
 import { ManageScheduleComponent } from './schedule-management/manage-schedule.component';
@@ -17,7 +18,7 @@ import { PlayerNextGameComponent } from './player-next-game/player-next-game.com
 import { BrowserModule } from '@angular/platform-browser';
 import { APP_ID, NgModule, inject } from '@angular/core';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { provideHttpClient, withInterceptorsFromDi, withXhr } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withInterceptorsFromDi, withXhr } from '@angular/common/http';
 import { RouteReuseStrategy, RouterModule, Router } from '@angular/router';
 
 import { AppComponent } from './app.component';
@@ -246,5 +247,5 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             ] }
         ], {}),
         ServiceWorkerModule.register('ngsw-worker.js', { enabled: environment.production }),
-        BrowserAnimationsModule], providers: [{ provide: RouteReuseStrategy, useClass: TournamentRouteReuse }, { provide: APP_ID, useValue: 'ng-cli-universal' }, { provide: MatSnackBar, useClass: LeagueHubSnackBar }, AuthService, provideHttpClient(withXhr(), withInterceptorsFromDi())] })
+        BrowserAnimationsModule], providers: [{ provide: RouteReuseStrategy, useClass: TournamentRouteReuse }, { provide: APP_ID, useValue: 'ng-cli-universal' }, { provide: MatSnackBar, useClass: LeagueHubSnackBar }, AuthService, provideHttpClient(withXhr(), withInterceptors([pageReadinessInterceptor]), withInterceptorsFromDi())] })
 export class AppModule { }

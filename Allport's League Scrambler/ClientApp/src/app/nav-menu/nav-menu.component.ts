@@ -11,6 +11,7 @@ import { LeagueService } from '../services/league.service';
 import { eventDestination, isHistoricalEvent } from '../event-selection';
 import { Leagues } from '../data-models/leagues.model';
 import { LeagueFormat, supportsFixedTeams, supportsKingQueen } from '../data-models/league-format';
+import { backgroundPageRequest } from '../page-readiness';
 import { forkJoin, interval, of, throwError, Subscription } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
@@ -275,7 +276,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         this.expandedEventType = this.inPickup ? 3 : this.selectedEvent ? this.eventType(this.selectedEvent).id : 2;
         this.eventPopup = popup;
         if (popup === 'categories') {
-            this.subscriptions.add(this.http.get<{count: number}>('/api/facilities/count').pipe(catchError(() => of(null)))
+            this.subscriptions.add(this.http.get<{count: number}>('/api/facilities/count', {context: backgroundPageRequest()}).pipe(catchError(() => of(null)))
                 .subscribe(value => { this.facilityCount = value?.count; }));
         }
         if (popup === 'categories') this.loadPickupResume();
@@ -302,7 +303,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             const previous = sessionStorage.getItem('pickup-current-session');
             if (previous) recent.push(previous);
         } catch { /* Session counts do not depend on storage. */ }
-        this.subscriptions.add(this.http.get<{id: string; owned: boolean}[]>('/api/pickup/selector').pipe(catchError(() => of([])))
+        this.subscriptions.add(this.http.get<{id: string; owned: boolean}[]>('/api/pickup/selector', {context: backgroundPageRequest()}).pipe(catchError(() => of([])))
             .subscribe(sessions => {
                 if (version !== this.pickupResumeRequest || !this.loggedIn) return;
                 this.pickupSessionCount = sessions.length;
@@ -391,7 +392,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
 
     ngOnInit() {
         this.subscriptions.add(interval(60000).subscribe(() => { this.selectorDate = new Date(); }));
-        this.subscriptions.add(this.http.get<string[]>('/api/pickup/catalog').pipe(catchError(() => of(null)))
+        this.subscriptions.add(this.http.get<string[]>('/api/pickup/catalog', {context: backgroundPageRequest()}).pipe(catchError(() => of(null)))
             .subscribe(catalog => { this.pickupEnabled = Array.isArray(catalog) && catalog.length > 0; }));
         this.subscriptions.add(this.router.events.subscribe(event => {
             if (event instanceof NavigationStart) { this.collapse(); this.closeEventSelector(false); }

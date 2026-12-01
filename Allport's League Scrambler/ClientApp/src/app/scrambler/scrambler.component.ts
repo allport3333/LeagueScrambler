@@ -1,3 +1,4 @@
+import { PageReadiness } from '../page-readiness';
 import { LeagueFormat, leagueFormatLabels, leagueFormatOptions, supportsFixedTeams, supportsKingQueen } from '../data-models/league-format';
 import { ScrambleDraftComponent, scrambleDraftDialogOptions } from './scramble-draft.component';
 import { buildScrambleDraft, ScrambleDraft } from './scramble-draft';
@@ -102,6 +103,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     @Input() nightStep = 0;
     @Input() nightDate = '';
     private readonly nightHttp = inject(HttpClient);
+    private readonly pageReadiness = inject(PageReadiness);
     @Input('nightDrawContext') wizardDrawContext?: { url: string; version: string; completed: boolean };
     @Input() nightInitialSettings?: NightScramblerSettings;
     @Input() saveNightTopPlayers?: () => Promise<boolean>;
@@ -254,7 +256,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.managementNightChoice = previousChoice;
                 return;
             }
-            await this.openManagementNight(date, create);
+            await this.pageReadiness.rebuild(async () => {
+                await this.openManagementNight(date, create);
+            });
         } catch (error) {
             this.managementNightChoice = previousChoice;
             this.managementNightError = error?.error?.message || 'Could not open that league night. Refresh and try again.';

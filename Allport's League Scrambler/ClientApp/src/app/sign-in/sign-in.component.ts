@@ -1,6 +1,7 @@
 import { Location } from '@angular/common';
-import { Component, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { backgroundPageRequest, PageReadiness } from '../page-readiness';
 import { BehaviorSubject, combineLatest, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
 import { AttendanceLive } from './attendance-live.service';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -62,6 +63,7 @@ export class SignInComponent implements OnInit {
     private readonly routeDate = this.route.snapshot.queryParamMap.get('date');
     calendar?: {today: string; dates: string[]};
     selectedDate = '';
+    private readonly pageReadiness = inject(PageReadiness);
 
     selectAttendanceDate(date: string): void {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || this.signingIn || this.bulkBusy || this.savingSignInMode) return;
@@ -71,7 +73,7 @@ export class SignInComponent implements OnInit {
         params.set('leagueId', String(this.selectedLeague.id));
         params.set('date', date);
         this.location.replaceState(path, params.toString(), this.location.getState());
-        this.loadAttendance();
+        void this.pageReadiness.rebuild(async () => this.loadAttendance());
     }
 
     private readonly routeLeagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
@@ -371,27 +373,28 @@ export class SignInComponent implements OnInit {
                 return;
             }
             this.refreshPending = false;
-            this.loadAttendance();
+            this.loadAttendance(true);
         }, 250);
     }
 
-    loadAttendance(): void {
+    loadAttendance(background = false): void {
+        const context = background ? backgroundPageRequest() : undefined;
         const league = this.selectedLeague;
         this.attendanceRequest?.unsubscribe();
         this.attendanceError = '';
         if (!league) return;
         this.attendanceLoading = !this.hasCurrentAttendance;
-        this.attendanceRequest = (this.calendar ? of(this.calendar) : this.playerService.getLeagueAttendanceDates(league.id)).pipe(
+        this.attendanceRequest = (this.calendar ? of(this.calendar) : this.playerService.getLeagueAttendanceDates(league.id, context)).pipe(
             switchMap(calendar => {
                 this.calendar = calendar;
                 const date = this.wizardNight?.date ?? (this.routeLeagueId === league.id ? this.routeDate : null);
                 this.selectedDate ||= date || calendar.dates?.find(day => day >= calendar.today) || calendar.today || '';
-                return this.playerService.getLeagueAttendanceAvailability(league.id, this.selectedDate || undefined);
+                return this.playerService.getLeagueAttendanceAvailability(league.id, this.selectedDate || undefined, context);
             }),
             switchMap(state => forkJoin([
                 of(state),
-                this.playerService.GetPlayersByLeague(league.id),
-                this.playerService.getSignedInPlayers(league.id, state.attendanceDate)
+                this.playerService.GetPlayersByLeague(league.id, context),
+                this.playerService.getSignedInPlayers(league.id, state.attendanceDate, context)
             ])),
             takeUntilDestroyed(this.destroyRef)
         ).subscribe({
