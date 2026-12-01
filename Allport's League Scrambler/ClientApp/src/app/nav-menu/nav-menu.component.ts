@@ -11,6 +11,7 @@ import { LeagueService } from '../services/league.service';
 import { eventDestination, isHistoricalEvent } from '../event-selection';
 import { Leagues } from '../data-models/leagues.model';
 import { LeagueFormat, supportsFixedTeams, supportsKingQueen } from '../data-models/league-format';
+import { HistoricalTools, historicalAdministration } from '../historical-administration.component';
 import { backgroundPageRequest } from '../page-readiness';
 import { forkJoin, interval, of, throwError, Subscription } from 'rxjs';
 import { catchError } from 'rxjs/operators';
@@ -157,12 +158,10 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         );
         if (this.loggedIn) {
             children.push({ label: 'Connected Accounts', icon: 'link', route: '/connected-accounts' });
-            if (this.userRole === 'Admin' || this.userRole === 'Manager') {
-                children.push({ label: 'Review Legacy Event Types', icon: 'history', route: '/legacy-event-classification' });
-                children.push({ label: 'Historical Event Review', icon: 'event_available', route: '/historical-event-review' });
-                children.push({ label: 'Historical Season Administration', icon: 'history', route: '/historical-season-administration' });
-            }
             children.push({ label: 'Change Email', icon: 'alternate_email', route: '/change-email' });
+            if (this.userRole === 'Admin' || this.historicalAdministrationAvailable) {
+                children.push({ label: 'Administration', icon: 'admin_panel_settings', route: '/administration' });
+            }
             children.push({ label: 'Logout', icon: 'exit_to_app', action: 'logout' });
         }
         return { label: 'Account', icon: 'account_circle', children };
@@ -342,6 +341,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     private subscriptions = new Subscription();
     isExpanded = false;
     loggedIn = false;
+    private historicalAdministrationAvailable = false;
     userRole: string = '';
     playerId: number | null = null;
     leagues: Leagues[] = []; // List of available leagues
@@ -411,6 +411,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             this.authenticationChecked = state === false;
             this.loggedIn = state === true;
             this.userRole = '';
+            this.historicalAdministrationAvailable = false;
             this.managedLeagueId = 0;
             this.playerId = null;
             if (state !== true) {
@@ -434,6 +435,14 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         ]).subscribe(results => {
             if (version !== this.sessionVersion) { return; }
             this.userRole = results[0].role;
+            this.historicalAdministrationAvailable = false;
+            if (this.userRole === 'Manager') {
+                this.subscriptions.add(this.http.get<HistoricalTools>(historicalAdministration, {context: backgroundPageRequest()})
+                    .pipe(catchError(() => of(null))).subscribe(tools => {
+                        if (version === this.sessionVersion)
+                            this.historicalAdministrationAvailable = !!tools && Object.values(tools).some(Boolean);
+                    }));
+            }
             this.playerId = results[1] ? results[1].playerId : null;
             const route = this.router.parseUrl(this.router.url);
             const segments = route.root.children['primary']?.segments;

@@ -157,6 +157,7 @@
           </button>
           <mat-menu #accountMenu="matMenu" xPosition="before">
             @for (entry of account.children; track entry.label) {
+              @if (entry.route === '/administration') { <hr class="account-admin-divider"> }
               @if (entry.route) {
                 <a mat-menu-item [routerLink]="entry.route" [queryParams]="entry.queryParams" [class.active]="destinationActive(entry)"
                   [attr.aria-current]="destinationActive(entry) ? 'page' : null"><mat-icon aria-hidden="true">{{ entry.icon }}</mat-icon>{{ entry.label }}</a>
@@ -197,6 +198,7 @@
             </summary>
             <div class="drawer-child-links">
               @for (entry of item.children; track entry.label) {
+                @if (entry.route === '/administration') { <hr class="account-admin-divider"> }
                 <ng-container *ngTemplateOutlet="drawerLink; context: {$implicit: entry}"></ng-container>
               }
             </div>

@@ -30,6 +30,7 @@ withPickupTestHost(async origin => {
         const other = await setup('Nonparticipant');
         const manager = await setup('Manager');
         const admin = await setup('Administrator');
+        const scoped = await setup('ScopedManager');
         const unaffiliated = await setup('Unaffiliated');
         const cli = ['-S', 'lpc:localhost', '-d', 'LeagueScramblerPickupTest', '-E', '-C', '-b'];
         execFileSync('sqlcmd.exe', [...cli, '-i', path.resolve(__dirname, '../../../tools/pickup/015-HistoricalSeason.sql')]);
@@ -42,13 +43,14 @@ withPickupTestHost(async origin => {
             INSERT dbo.UsersPlayer(UserId,PlayerId)
                 SELECT UserId,CASE WHEN Email='${member.login.email}' THEN @player ELSE @other END FROM dbo.[User]
                 WHERE Email IN ('${member.login.email}','${other.login.email}');
-            UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='${manager.login.email}';
+            UPDATE dbo.[User] SET UserRoleId=2 WHERE Email IN ('${manager.login.email}','${scoped.login.email}');
             UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='${admin.login.email}';
 
             INSERT dbo.LeagueType(LeagueName,EventTypeId,IsActive,Format) VALUES(N'${past}',1,0,0);
             DECLARE @past int=SCOPE_IDENTITY();
             INSERT dbo.LeagueType(LeagueName,EventTypeId,IsActive,Format) VALUES(N'Current league ${token}',1,1,0);
             DECLARE @current int=SCOPE_IDENTITY();
+            INSERT dbo.UserLeague(UserId,LeagueTypeId) SELECT UserId,@current FROM dbo.[User] WHERE Email='${scoped.login.email}';
             INSERT dbo.PlayersLeague(LeagueID,PlayerID) VALUES(@current,@player),(@current,@other);
             INSERT dbo.UserLeague(UserId,LeagueTypeId) SELECT UserId,@past FROM dbo.[User] WHERE Email='${manager.login.email}';
             INSERT dbo.KingQueenTeam(LeagueID,DateOfTeam,ScrambleNumber,ScrambleWithScoresToBeSaved)
@@ -65,7 +67,7 @@ withPickupTestHost(async origin => {
                     JSON_MODIFY(JSON_MODIFY(@payload,'$.visibility',N'private'),'$.sourceLeagueId',@past));
         `]);
         const signIn = async (request, login) => assert.ok((await request.post(origin + '/api/login/login', {data: login})).ok());
-        for (const role of [member, other, manager, admin]) await signIn(role.request, role.login);
+        for (const role of [member, other, manager, admin, scoped]) await signIn(role.request, role.login);
         const get = (viewer, route) => viewer.request.get(origin + '/api/' + route);
         const list = async (viewer, route) => {
             const response = await get(viewer, route);
@@ -127,7 +129,50 @@ withPickupTestHost(async origin => {
         await expect(page.getByRole('link', {name: 'Open ' + privateName})).toHaveCount(0);
         assert.equal((await get(member, privateRoute)).status(), 404);
 
+        const toolPath = 'historical-administration';
+        assert.deepEqual(await list(admin, toolPath), {classifications: true, events: true, seasons: true});
+        assert.deepEqual(await list(scoped, toolPath), {classifications: true, events: true, seasons: false});
+        assert.equal((await get(other, toolPath)).status(), 403);
+        await outsiderPage.goto(origin + '/administration');
+        await expect(outsiderPage.getByRole('heading', {name: 'Access denied'})).toBeVisible();
+        const scopedPage = await scoped.context.newPage();
+        await scopedPage.goto(origin + '/administration');
+        await expect(scopedPage.getByRole('link', {name: 'Open Review Legacy Event Types'})).toBeVisible();
+        await expect(scopedPage.getByRole('link', {name: 'Open Historical Season Administration'})).toHaveCount(0);
+        await scopedPage.goto(origin + '/historical-season-administration');
+        await expect(scopedPage.getByRole('heading', {name: 'Access denied'})).toBeVisible();
+
         const management = await admin.context.newPage();
+        await management.goto(origin + '/administration');
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await management.setViewportSize({width, height: 900});
+            await expect(management.getByRole('heading', {name: 'Administration', exact: true})).toBeVisible();
+            await expect(management.getByRole('link', {name: /^Open /})).toHaveCount(3);
+            await management.screenshot({path: path.join(output, 'administration-' + width + '.png')});
+            if (await management.getByRole('button', {name: 'Open navigation'}).isVisible()) {
+                await management.getByRole('button', {name: 'Open navigation'}).click();
+                const drawer = management.getByRole('dialog', {name: 'Navigation menu'});
+                const accountLink = drawer.getByRole('link', {name: 'Administration', exact: true});
+                if (!await accountLink.isVisible()) await drawer.locator('summary').filter({hasText: 'Account'}).click();
+                await expect(accountLink).toBeVisible();
+                await expect(drawer.getByRole('link', {name: 'Review Legacy Event Types'})).toHaveCount(0);
+                await management.screenshot({path: path.join(output, 'administration-menu-' + width + '.png')});
+                await drawer.getByRole('button', {name: 'Close navigation'}).click();
+            } else {
+                await management.locator('.desktop-account button').click();
+                await expect(management.getByRole('menuitem', {name: 'Administration'})).toBeVisible();
+                await expect(management.getByRole('menuitem', {name: 'Historical Event Review'})).toHaveCount(0);
+                await expect(management.getByRole('menuitem', {name: 'Change Email'})).toBeVisible();
+                await management.screenshot({path: path.join(output, 'administration-menu-' + width + '.png')});
+                await management.keyboard.press('Escape');
+            }
+        }
+        await management.reload();
+        await expect(management.getByRole('heading', {name: 'Administration', exact: true})).toBeVisible();
+        await management.getByRole('link', {name: 'Open Review Legacy Event Types'}).click();
+        await expect(management).toHaveURL(origin + '/legacy-event-classification');
+        await scopedPage.goto(origin + '/historical-event-review');
+        await expect(scopedPage.getByRole('heading', {name: 'Historical Event Review', exact: true})).toBeVisible({timeout: 15000});
         await management.goto(origin + '/historical-season-administration');
         await expect(management.getByRole('heading', {name: 'Historical Season Administration'})).toBeVisible();
         await expect(management.getByRole('option', {name: privateName})).toBeAttached();

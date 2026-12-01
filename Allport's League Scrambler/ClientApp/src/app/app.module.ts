@@ -2,6 +2,7 @@ import { TournamentRouteReuse } from './tournament-route-reuse';
 import { MatchupPrintSheetComponent, MatchupPrintSixComponent } from './matchup-print-sheet.component';
 import { MatRadioModule } from '@angular/material/radio';
 import { pageReadinessInterceptor } from './page-readiness';
+import { resolveHistoricalTools } from './historical-administration.component';
 import { PageLoadingComponent } from './page-loading.component';
 import { AppearanceComponent } from './appearance.component';
 import { ManageScheduleComponent } from './schedule-management/manage-schedule.component';
@@ -228,11 +229,14 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
             { path: 'sign-in/player', component: SignInComponent, data: { playerMode: true } },
             { path: 'historical-seasons/:slug', component: HistoricalSeasonsComponent },
             { path: 'historical-seasons', component: HistoricalSeasonsComponent },
-            { path: 'historical-season-administration', component: HistoricalSeasonsComponent, data: {managed: true} },
+            { path: 'administration', resolve: {tools: resolveHistoricalTools},
+                loadComponent: () => import('./historical-administration.component').then(m => m.HistoricalAdministrationComponent) },
+            { path: 'historical-season-administration', component: HistoricalSeasonsComponent,
+                data: {managed: true, historicalTool: 'seasons'}, resolve: {tools: resolveHistoricalTools} },
             { path: 'profile/:playerId/event/:eventId', loadComponent: () => import('./player-activity-results.component').then(m => m.PlayerActivityResultsComponent) },
             { path: 'profile/:playerId/pickup/:sessionId', loadComponent: () => import('./player-activity-results.component').then(m => m.PlayerActivityResultsComponent) },
-            { path: 'historical-event-review', loadComponent: () => import('./historical-event-review.component').then(m => m.HistoricalEventReviewComponent) },
-            { path: 'legacy-event-classification', loadComponent: () => import('./activity-classification.component').then(m => m.ActivityClassificationComponent) },
+            { path: 'historical-event-review', data: {historicalTool: 'events'}, resolve: {tools: resolveHistoricalTools}, loadComponent: () => import('./historical-event-review.component').then(m => m.HistoricalEventReviewComponent) },
+            { path: 'legacy-event-classification', data: {historicalTool: 'classifications'}, resolve: {tools: resolveHistoricalTools}, loadComponent: () => import('./activity-classification.component').then(m => m.ActivityClassificationComponent) },
             { path: 'profile/:playerId', loadComponent: () => import('./overall-player-profile.component').then(m => m.OverallPlayerProfileComponent) },
             { path: 'player-stats-tabs/:playerId', component: PlayerStatsTabsComponent },
             { path: 'past-leagues/player/:playerId', loadComponent: () => import('./historical-player.component').then(m => m.HistoricalPlayerComponent) },

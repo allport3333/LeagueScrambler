@@ -23,6 +23,14 @@ namespace Allport_s_League_Scrambler.Controllers
             AND link.LeagueTypeId = TRY_CONVERT(int,JSON_VALUE(s.Payload,'$.sourceLeagueId')))))";
         private const string Accessible = "(" + Public + " OR " + Participant + " OR " + Managed + ")";
 
+        internal static System.Threading.Tasks.Task<bool> HasManagedSeasons(DataContext db, int account) =>
+            db.Database.SqlQueryRaw<bool>(
+                "SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.HistoricalSeason s WHERE " + Managed +
+                ") THEN 1 ELSE 0 END AS bit) AS [Value]",
+                new Microsoft.Data.SqlClient.SqlParameter("@account", account),
+                new Microsoft.Data.SqlClient.SqlParameter("@admin", false),
+                new Microsoft.Data.SqlClient.SqlParameter("@manager", true)).SingleAsync();
+
         [HttpGet]
         public IActionResult Index() => List(Public);
 
