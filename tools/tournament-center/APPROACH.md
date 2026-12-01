@@ -51,7 +51,7 @@ Start the app with the production browser bundle serving on `https://localhost:5
 
 The legacy Scrambler submitted teams in screen order and inserted each team separately to obtain its identity. The save path then finalized those rows in ascending ID order. See commit `793577a` for the original client and server paths. Saved scores reference the team ID and game number. Score edits update those values on the existing team, and byes use separate player records.
 
-The results adapter uses the same order for legacy rotating-team draws with consistent saved identities. An empty saved team still occupies its original slot, so its pair stays in the incomplete records and the next pair keeps its number. An odd count or a gap makes the missing slot uncertain, so the adapter keeps the entire draw as separate teams. Guided rounds and fixed-team fixtures retain their current sources.
+The results adapter uses the same order for legacy rotating-team draws with consistent saved identities. Draft and empty teams retain their slots, and missing assignments affect only their own pair. An odd draw retains its complete pairs and checks the remaining team against the saved bye players. An identity allocated to a different draw does not consume a slot. An unexplained gap leaves subsequent pair numbers uncertain, so the adapter retains those later teams separately. Guided rounds and fixed-team fixtures retain their current sources.
 
 The search compares complete schedules within a budget and can report inconclusive results. It makes no guarantee of a globally minimum repeat count.
 

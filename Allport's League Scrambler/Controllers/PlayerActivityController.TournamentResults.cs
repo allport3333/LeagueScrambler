@@ -67,36 +67,68 @@ public sealed partial class PlayerActivityController
         var guidedNumbers = rounds.Where(round => round.VoidedAtUtc == null).Select(round => round.ScrambleNumber).ToArray();
         var legacyScoreCount = drawHistory.Values.Sum(team => team.KingQueenRoundScores.Count);
         var historicalDraws = new List<object>();
+        var unpairedReasons = new Dictionary<int, string>();
         if (!details.HasFixedTeams && activity.Format is LeagueFormat.KingQueenOnly or LeagueFormat.TeamPlayAndKingQueen)
         {
             var legacyGroups = teamsByScramble.Where(group => !guidedNumbers.Contains(group.Key))
                 .OrderByDescending(group => group.Max(team => team.DateOfTeam.Date))
                 .ThenByDescending(group => group.Key).ToArray();
             var legacyNumbers = legacyGroups.Select(group => group.Key).ToArray();
-            var draftNumbers = legacyNumbers.Length == 0 ? new HashSet<int>() :
+            var drafts = legacyNumbers.Length == 0 ? [] :
                 (await db.KingQueenTeam.AsNoTracking().Where(team => team.LeagueID == eventId &&
-                    !team.ScrambleWithScoresToBeSaved && legacyNumbers.Contains(team.ScrambleNumber))
-                    .Select(team => team.ScrambleNumber).Distinct().ToListAsync()).ToHashSet();
-            foreach (var group in legacyGroups.Where(group => !draftNumbers.Contains(group.Key)))
+                    !team.ScrambleWithScoresToBeSaved && legacyNumbers.Contains(team.ScrambleNumber)).ToListAsync()).ToArray();
+            var draftsByDraw = drafts.ToLookup(team => team.ScrambleNumber);
+            foreach (var group in legacyGroups)
             {
-                var sequence = HistoricalTournamentDrawOrder.VerifiedSequence(group);
+                var slots = group.Concat(draftsByDraw[group.Key]).OrderBy(team => team.Id).ToArray();
+                var firstId = slots[0].Id;
+                var lastId = slots[^1].Id;
+                var otherDrawIds = (long)lastId - firstId + 1 > slots.Length
+                    ? (await db.KingQueenTeam.AsNoTracking().Where(team => team.Id > firstId && team.Id < lastId &&
+                        (team.LeagueID != eventId || team.ScrambleNumber != group.Key))
+                        .Select(team => team.Id).ToListAsync()).ToHashSet()
+                    : null;
+                var sequence = HistoricalTournamentDrawOrder.VerifiedSequence(slots, otherDrawIds);
+                var unresolvedOrder = sequence.Length == 0
+                    ? "Original team ordering could not be verified for this draw."
+                    : "A gap in the saved sequence leaves this team's matchup slot uncertain.";
+                foreach (var team in group)
+                    unpairedReasons[team.Id] = unresolvedOrder;
                 if (sequence.Length == 0) continue;
+
                 var date = DateOnly.FromDateTime(sequence[0].DateOfTeam);
-                var pairs = TournamentMatchupResults.Pairs(sequence).Where(pair =>
-                    pair.First.KingQueenPlayers.Count > 0 && pair.Second.KingQueenPlayers.Count > 0).Select(pair =>
+                var pairs = new List<ResultMatchup>();
+                foreach (var (firstTeam, secondTeam, number) in TournamentMatchupResults.Pairs(sequence))
                 {
-                    var first = DrawTeam(pair.First, name: "Team " + (pair.Number * 2 - 1));
-                    var second = DrawTeam(pair.Second, name: "Team " + (pair.Number * 2));
-                    return new ResultMatchup(group.Key, pair.Number, date, first, second, null,
-                        HistoricalScoreStatus(first, second), false);
-                }).ToArray();
-                if (pairs.Length == 0) continue;
-                historicalDraws.Add(new { ScrambleNumber = group.Key, Date = date, Matchups = pairs });
-                foreach (var pair in pairs)
-                {
-                    drawHistory.Remove(pair.First.Id);
-                    drawHistory.Remove(pair.Second.Id);
+                    if (!HasHistoricalAssignments(firstTeam) || !HasHistoricalAssignments(secondTeam) ||
+                        firstTeam.KingQueenPlayers.Select(player => player.PlayerId)
+                            .Intersect(secondTeam.KingQueenPlayers.Select(player => player.PlayerId)).Any())
+                    {
+                        const string reason = "This matchup slot is missing distinct saved team assignments.";
+                        unpairedReasons[firstTeam.Id] = reason;
+                        unpairedReasons[secondTeam.Id] = reason;
+                        continue;
+                    }
+                    var first = DrawTeam(firstTeam, name: "Team " + (number * 2 - 1));
+                    var second = DrawTeam(secondTeam, name: "Team " + (number * 2));
+                    pairs.Add(new ResultMatchup(group.Key, number, date, first, second, null,
+                        HistoricalScoreStatus(first, second), false));
+                    drawHistory.Remove(first.Id);
+                    drawHistory.Remove(second.Id);
                 }
+                if (sequence.Length % 2 != 0 && sequence[^1].ScrambleWithScoresToBeSaved)
+                {
+                    var trailing = sequence[^1];
+                    var byes = await db.ByeRounds.AsNoTracking().Where(row => row.LeagueID == eventId &&
+                        row.ScrambleNumber == group.Key && row.DateOfRound.Date == trailing.DateOfTeam.Date)
+                        .SelectMany(row => row.ByePlayers).Select(player => player.PlayerId).ToListAsync();
+                    unpairedReasons[trailing.Id] = HasHistoricalAssignments(trailing) &&
+                        trailing.KingQueenPlayers.All(player => byes.Contains(player.PlayerId))
+                        ? "These players were recorded as byes for this draw."
+                        : "No opposing team was saved for this slot.";
+                }
+                if (pairs.Count > 0)
+                    historicalDraws.Add(new { ScrambleNumber = group.Key, Date = date, Matchups = pairs });
             }
         }
         if (guidedNumbers.Length > 0)
@@ -137,7 +169,8 @@ public sealed partial class PlayerActivityController
             .Select(matchup => (matchup.Date, matchup.Round)).Distinct().Count();
         var historyTeams = drawHistory.Values.OrderByDescending(team => team.DateOfTeam)
             .ThenBy(team => team.ScrambleNumber).ThenBy(team => team.Id)
-            .Select(team => new { team.ScrambleNumber, team.DateOfTeam, Team = DrawTeam(team) });
+            .Select(team => new { team.ScrambleNumber, team.DateOfTeam, Team = DrawTeam(team), Reason = unpairedReasons.GetValueOrDefault(team.Id,
+                "Saved round assignments could not establish opponents for this team.") });
         return Ok(new
         {
             activity.Name, activity.ActivityType, activity.Format, status,
@@ -153,6 +186,11 @@ public sealed partial class PlayerActivityController
                 matchups.Any(matchup => matchup.Status is "Partially scored" or "Unplayed" or "No scores linked")
         });
     }
+
+    private static bool HasHistoricalAssignments(KingQueenTeam team) =>
+        team.ScrambleWithScoresToBeSaved && team.KingQueenPlayers is { Count: > 0 } &&
+        team.KingQueenPlayers.All(player => player.PlayerId > 0) &&
+        team.KingQueenPlayers.Select(player => player.PlayerId).Distinct().Count() == team.KingQueenPlayers.Count;
 
     private static string HistoricalScoreStatus(ResultTeam first, ResultTeam second)
     {

@@ -108,7 +108,6 @@
 @if (data().drawHistory.length) {
   <section class="result-section" aria-labelledby="draw-history">
     <h2 id="draw-history">Incomplete Historical Records</h2>
-    <p>Missing team assignments or an uncertain saved sequence prevent pairing these records.</p>
     <div class="draw-grid">
       @for (draw of data().drawHistory; track draw.team.id) {
         <article class="archive-card draw-card">
@@ -116,6 +115,7 @@
             <h3>Draw {{ draw.scrambleNumber }}</h3>
             <time [attr.datetime]="draw.dateOfTeam.slice(0, 10)">{{ draw.dateOfTeam.slice(0, 10) | date:'mediumDate' }}</time>
           </div>
+          <p class="unpaired-reason">{{ draw.reason }}</p>
           <ng-container *ngTemplateOutlet="players; context: { $implicit: draw.team }"></ng-container>
           <ng-container *ngTemplateOutlet="scores; context: { $implicit: draw.team }"></ng-container>
         </article>

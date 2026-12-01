@@ -49,6 +49,7 @@
 }
 .draw-card { flex: 1 1 14rem; max-width: 19rem; min-width: 0; text-align: start; padding: .65rem .8rem; }
 .draw-grid { max-width: 55rem; margin-inline: auto; }
+.unpaired-reason { font-size: .9rem; margin: .25rem 0 .5rem; }
 .draw-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .5rem; margin-bottom: .35rem; }
 .draw-heading time { font-size: .85rem; }
 .selected-player { font-weight: 700; }

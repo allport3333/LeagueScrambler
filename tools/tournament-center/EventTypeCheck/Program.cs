@@ -402,7 +402,13 @@ static void CheckHistoricalOrder()
     foreach (var count in new[] { 2, 4, 6, 8 })
         Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(count).Reverse()).Select(team => team.Id)
             .SequenceEqual(Enumerable.Range(100, count)), "Complete draws sort by saved ID independent of scores and team size");
-    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(5)).Length == 0, "An odd count does not establish the missing slot");
+    var odd = HistoricalTournamentDrawOrder.VerifiedSequence(Draw(5));
+    Assert(TournamentMatchupResults.Pairs(odd).Count() == 2 && odd[^1].Id == 104, "Odd draws keep every complete pair and the trailing slot");
+    var sparse = Draw(6).Where(team => team.Id != 102).ToArray();
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(sparse).Select(team => team.Id).SequenceEqual(new[] { 100, 101 }),
+        "An unexplained gap retains complete pairs before the uncertain slot");
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(sparse, new HashSet<int> { 102 }).SequenceEqual(sparse),
+        "An identity used by another draw does not consume a slot");
     Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(6).Where(team => team.Id != 101 && team.Id != 102)).Length == 0,
         "Gapped IDs cannot establish the original matchup slots even with an even team count");
     var invalid = Draw(4);
@@ -413,7 +419,7 @@ static void CheckHistoricalOrder()
     Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 0, "Missing date evidence falls back to independent teams");
     invalid = Draw(4);
     invalid[1].ScrambleWithScoresToBeSaved = false;
-    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 0, "Draft teams cannot be assigned opponents");
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 4, "Draft teams retain their slots without shifting later pairs");
 }
 
 static async Task CheckResultsFixtures(DataContext db)
@@ -422,6 +428,7 @@ static async Task CheckResultsFixtures(DataContext db)
     var complete = new LeagueType { LeagueName = prefix + "-C", EventTypeId = 2 };
     var partial = new LeagueType { LeagueName = prefix + "-P", EventTypeId = 2 };
     var fixedEvent = new LeagueType { LeagueName = prefix + "-F", EventTypeId = 2, IsActive = false };
+    var legacy = new LeagueType { LeagueName = prefix + "-L", EventTypeId = 2, IsActive = false };
     var players = new[]
     {
         new Player { FirstName = "James", LastName = prefix, Gender = "Male", IsMale = true },
@@ -432,7 +439,7 @@ static async Task CheckResultsFixtures(DataContext db)
     var day = new DateTime(2026, 12, 12);
     try
     {
-        db.Leagues.AddRange(complete, partial, fixedEvent);
+        db.Leagues.AddRange(complete, partial, fixedEvent, legacy);
         db.Players.AddRange(players);
         await db.SaveChangesAsync();
 
@@ -480,7 +487,48 @@ static async Task CheckResultsFixtures(DataContext db)
             (LeagueTeamId, OpponentsLeagueTeamId, Date, TeamScore, WonGame)
             VALUES ({north.Id}, {south.Id}, {day}, 15, 1), ({south.Id}, {north.Id}, {day}, 9, 0);");
 
+        var byePlayer = new Player { FirstName = "Morgan", LastName = prefix, Gender = "Female" };
+        db.Players.Add(byePlayer);
+        await db.SaveChangesAsync();
+        var oddTeamIds = new List<int>();
+        for (var slot = 0; slot < 5; slot++)
+        {
+            if (slot == 2)
+            {
+                // This identity belongs to a different draw and cannot shift the matchup slots.
+                db.KingQueenTeam.Add(new KingQueenTeam { LeagueID = legacy.ID, DateOfTeam = day, ScrambleNumber = 13 });
+                await db.SaveChangesAsync();
+            }
+            var team = new KingQueenTeam
+            {
+                LeagueID = legacy.ID, DateOfTeam = day, ScrambleNumber = 12, ScrambleWithScoresToBeSaved = true,
+                KingQueenPlayers = [new() { PlayerId = slot < players.Length ? players[slot].Id : byePlayer.Id }],
+                KingQueenRoundScores = slot == 0 ? [new() { RoundId = 1, RoundScore = 0 }] : []
+            };
+            db.KingQueenTeam.Add(team);
+            await db.SaveChangesAsync();
+            oddTeamIds.Add(team.Id);
+        }
+        db.ByeRounds.Add(new ByeRounds { LeagueID = legacy.ID, DateOfRound = day, ScrambleNumber = 12,
+            ByePlayers = [new ByePlayer { PlayerId = byePlayer.Id }] });
+        await db.SaveChangesAsync();
+
         var reader = new PlayerActivityController { ControllerContext = Identity(int.MaxValue, "Admin") };
+        var legacyResults = await ReadResults(reader, players[0].Id, legacy.ID);
+        var oddPairs = legacyResults.GetProperty("historicalDraws")[0].GetProperty("matchups");
+        Assert(oddPairs.GetArrayLength() == 2 &&
+            oddPairs[0].GetProperty("status").GetString() == "Partially scored" &&
+            oddPairs[0].GetProperty("first").GetProperty("scores")[0].GetProperty("points").GetInt32() == 0 &&
+            oddPairs[0].GetProperty("second").GetProperty("scores").GetArrayLength() == 0 &&
+            oddPairs[1].GetProperty("status").GetString() == "Scores not recorded",
+            "Odd-draw matchups preserve one-sided true zero scores and pairs with no scores");
+        var trailing = legacyResults.GetProperty("drawHistory")[0];
+        Assert(legacyResults.GetProperty("drawHistory").GetArrayLength() == 1 &&
+            trailing.GetProperty("team").GetProperty("id").GetInt32() == oddTeamIds[^1] &&
+            trailing.GetProperty("reason").GetString().Contains("recorded as byes"),
+            "Trailing team stays accessible and uses saved bye evidence");
+        WriteResultsFixture("tournament-odd", legacyResults);
+
         var completed = await ReadResults(reader, players[0].Id, complete.ID);
         var completedMatchup = completed.GetProperty("matchups")[0];
         Assert(completed.GetProperty("status").GetString() == "Completed" &&
@@ -516,6 +564,9 @@ static async Task CheckResultsFixtures(DataContext db)
         await db.KingQueenRoundScores.Where(row => drawTeams.Any(team => team.Id == row.KingQueenTeamId)).ExecuteDeleteAsync();
         await db.KingQueenPlayer.Where(row => drawTeams.Any(team => team.Id == row.KingQueenTeamId)).ExecuteDeleteAsync();
         await drawTeams.ExecuteDeleteAsync();
+        var byeRounds = db.ByeRounds.Where(row => eventIds.Contains(row.LeagueID));
+        await db.ByePlayer.Where(row => byeRounds.Any(round => round.Id == row.ByeRoundId)).ExecuteDeleteAsync();
+        await byeRounds.ExecuteDeleteAsync();
         await db.LeagueTeamScore.Where(row => leagueTeams.Any(team => team.Id == row.LeagueTeamId)).ExecuteDeleteAsync();
         await db.LeagueTeamPlayer.Where(row => leagueTeams.Any(team => team.Id == row.LeagueTeamId)).ExecuteDeleteAsync();
         await db.LeagueSchedule.Where(row => eventIds.Contains(row.LeagueId)).ExecuteDeleteAsync();

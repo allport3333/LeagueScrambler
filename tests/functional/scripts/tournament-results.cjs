@@ -55,8 +55,11 @@ async function screenshots(page, name) {
         await expect(selected.getByRole('cell', {name: '206', exact: true})).toBeVisible();
         await expect(page.getByText('Chris Allport · Recorded placement 5 of 12')).toBeVisible();
         await expect(page.getByRole('heading', {name: 'Matchups', exact: true})).toHaveCount(0);
-        const draw = page.locator('.historical-draw').filter({has: page.getByRole('heading', {name: 'Draw 12', exact: true})})
-            .getByRole('article').filter({hasText: 'Chris Allport'});
+        const draw12 = page.locator('.historical-draw').filter({has: page.getByRole('heading', {name: 'Draw 12', exact: true})});
+        await expect(draw12.locator('.matchup-card')).toHaveCount(2);
+        assert.deepEqual(await draw12.locator('.players li:first-child').allTextContents(),
+            ['Dan Knapchuck', 'Jeffrey Watson', 'Larry Campbell', 'Dale Halpin']);
+        const draw = draw12.getByRole('article').filter({hasText: 'Chris Allport'});
         await expect(draw.locator('tbody tr')).toHaveCount(2);
         for (const game of await draw.locator('tbody tr').all())
             await expect(game.getByRole('cell', {name: /15/})).toBeVisible();
@@ -66,7 +69,7 @@ async function screenshots(page, name) {
             document.querySelector('#tournament-standings').compareDocumentPosition(document.querySelector('#matchup-history'))
             & Node.DOCUMENT_POSITION_FOLLOWING));
         await screenshots(page, 'advanced-3s');
-        await page.locator('#matchup-history').scrollIntoViewIfNeeded();
+        await draw12.evaluate(draw => draw.scrollIntoView());
         await page.screenshot({path: path.join(out, 'advanced-3s-draws-2560.png')});
         await page.reload();
         await expect(selected).toContainText('Chris Allport');
@@ -127,11 +130,21 @@ async function screenshots(page, name) {
             first.second.scores = [{game: 2, points: 15, won: false}];
             first.status = 'Partially scored';
             sample.historicalDraws = [{...sample.historicalDraws[0], matchups: [first]}];
-            sample.drawHistory = [{scrambleNumber: 15, dateOfTeam: '2025-04-19', team: second.first}];
+            sample.drawHistory = [{scrambleNumber: 15, dateOfTeam: '2025-04-19', team: second.first,
+                reason: 'Original team ordering could not be verified for this draw.'}];
             await openFixture(99832, sample);
             await expect(page.getByRole('heading', {name: 'Incomplete Historical Records'})).toBeVisible();
+            await expect(page.getByText('Original team ordering could not be verified for this draw.')).toBeVisible();
             await expect(page.locator('.historical-draw .winning-score')).toHaveCount(0);
             await expect(page.locator('.historical-draw tbody tr').first()).toContainText('—');
+
+            await openFixture(99833, fixture('odd'));
+            await expect(page.locator('.historical-draw .matchup-card')).toHaveCount(2);
+            const partialGame = page.locator('.historical-draw tbody tr').first();
+            await expect(partialGame.getByRole('cell', {name: '0', exact: true})).toBeVisible();
+            await expect(partialGame.getByRole('cell', {name: '—', exact: true})).toBeVisible();
+            await expect(page.getByText('Scores not recorded', {exact: true}).first()).toBeVisible();
+            await expect(page.getByText('These players were recorded as byes for this draw.')).toBeVisible();
 
             const partial = fixture(240);
             await openFixture(240, partial);

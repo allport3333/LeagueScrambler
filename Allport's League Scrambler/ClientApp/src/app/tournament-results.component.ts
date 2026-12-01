@@ -43,7 +43,7 @@ export interface TournamentResults {
     partial: boolean;
     matchups: ResultMatchup[];
     historicalDraws: { scrambleNumber: number; date: string; matchups: ResultMatchup[] }[];
-    drawHistory: { scrambleNumber: number; dateOfTeam: string; team: ResultTeam }[];
+    drawHistory: { scrambleNumber: number; dateOfTeam: string; team: ResultTeam; reason: string }[];
 }
 
 interface StandingRow {
