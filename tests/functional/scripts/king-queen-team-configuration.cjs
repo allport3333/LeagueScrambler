@@ -107,7 +107,25 @@ withPickupTestHost(async origin => {
         await page.getByRole('button', {name: 'Generate Teams', exact: true}).click({timeout: 20000});
         const saveDraw = page.getByRole('button', {name: 'Save Scramble', exact: true});
         await expect(saveDraw).toBeEnabled();
+        const print = page.locator('.night-draw-print-actions').getByRole('button', {name: 'Print Matchups'});
+        await expect(print).toBeDisabled();
         await saveDraw.click();
+        await expect(print).toBeEnabled();
+        await expect(print.locator('mat-icon')).toHaveText('print');
+        await expect(print).toHaveCSS('border-top-style', 'solid');
+        const watch = page.getByRole('button', {name: 'Watch Again'});
+        assert.equal((await print.boundingBox()).height, (await watch.boundingBox()).height);
+        assert.ok((await print.boundingBox()).height >= 44);
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: 940});
+            await print.focus();
+            await page.locator('.night-draw-result-controls').screenshot({
+                path: path.join(evidence, 'print-button-' + width + '.png')
+            });
+        }
+        const printSettings = page.locator('.night-draw-print-actions').getByText('Print Settings', {exact: true});
+        await printSettings.click();
+        await expect(page.getByRole('combobox', {name: 'Matchups Per Page', exact: true})).toBeVisible();
         await expect.poll(async () => (await json('get', night + '/scrambles')).length).toBe(1);
         const snapshot = await json('get', night + '/scrambles');
         assert.equal(Number(sql('SELECT COUNT(*) FROM dbo.KingQueenTeam WHERE LeagueID=' + league.id +

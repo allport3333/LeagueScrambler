@@ -529,7 +529,7 @@ Apply Top Players (Male Standings)
             @if (isActionAllowed && !isScrambleSaved && !nightDrawContext?.completed) {
               <button mat-button type="button" (click)="openMatchups(true)" [disabled]="generationBusy || teamSaveBusy">Modify Teams</button>
             }
-            <button mat-button type="button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
+            <ng-container *ngTemplateOutlet="workspacePrintMatchups"></ng-container>
             <ng-container *ngTemplateOutlet="printSettings"></ng-container>
           </div>
           @if (teamSaveFeedback) { <p role="status">{{ teamSaveFeedback }}</p> }
@@ -577,6 +577,12 @@ Apply Top Players (Male Standings)
     </section>
   </ng-template>
 }
+<ng-template #workspacePrintMatchups>
+  <button mat-stroked-button class="workspace-print-button" type="button" (click)="printMatchups()" [disabled]="!canPrintMatchups">
+    <mat-icon aria-hidden="true">print</mat-icon>Print Matchups
+  </button>
+</ng-template>
+
 <ng-template #printSettings>
   <details class="compact-print-settings"><summary>Print Settings</summary><div class="results-print-controls"><mat-form-field appearance="outline"><mat-label>Matchups Per Page</mat-label><mat-select [(value)]="selectedMatchupsPerPage" (selectionChange)="onSelectionChange($event)"><mat-option value="2">2 Matchups</mat-option><mat-option value="4">4 Matchups</mat-option><mat-option value="6">6 Matchups</mat-option><mat-option value="landscape-large">Landscape Large (2 matchups per page)</mat-option><mat-option value="landscape-balanced">Landscape Balanced (4 matchups per page, recommended)</mat-option><mat-option value="landscape-compact">Landscape Compact (6 matchups per page)</mat-option></mat-select></mat-form-field><mat-form-field appearance="outline"><mat-label>Number of Rounds</mat-label><mat-select [(value)]="selectedRounds" [disabled]="!!nightStep && isScrambleSaved" (selectionChange)="onRoundsChange($event.value)">@for (round of [1,2,3,4,5,6,7,8,9,10]; track round) {
       <mat-option [value]="round">{{ round }} Rounds</mat-option>
@@ -2284,6 +2290,11 @@ Apply Top Players (Male Standings)
 </mat-dialog-content><mat-dialog-actions align="end" [class.unsaved-print-footer]="!showTeamSorting && !canPrintMatchups">@if (showTeamSorting) {
 <button mat-button (click)="cancelMatchupChanges()" [disabled]="teamSaveBusy">Cancel Changes</button><button class="action-success" mat-raised-button color="primary" (click)="saveKingQueenTeams()" [disabled]="!canSaveMatchupTeams">{{ teamSaveBusy ? 'Saving Teams...' : 'Save Teams' }}</button>
 }@if (!showTeamSorting) {
-<span class="modal-print-hint" role="status" [class.modal-print-confirmation]="canPrintMatchups">{{ canPrintMatchups ? 'Scramble saved' : 'Save this scramble before printing.' }}</span><button mat-raised-button class="modal-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
+<span class="modal-print-hint" role="status" [class.modal-print-confirmation]="canPrintMatchups">{{ canPrintMatchups ? 'Scramble saved' : 'Save this scramble before printing.' }}</span>
+@if (nightStep) {
+  <ng-container *ngTemplateOutlet="workspacePrintMatchups"></ng-container>
+} @else {
+  <button mat-raised-button class="modal-print-button" (click)="printMatchups()" [disabled]="!canPrintMatchups">Print Matchups</button>
+}
 }</mat-dialog-actions></div>
 </ng-template>
