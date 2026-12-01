@@ -33,6 +33,8 @@ export function renderMatchupPrint(window: Window, title: string, content: strin
             body { padding: 20px; }
             table { width: 100%; border-collapse: collapse; }
             th, td { border: 1px solid #000; padding: 5px; text-align: center; }
+            .print-roster { table-layout: fixed; }
+            .print-roster td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         }
         ${styles}
     </style>

@@ -14,7 +14,7 @@
             @if (getMatchCourt(team)) {
               <p style="text-align:center;">Court {{ getMatchCourt(team) }}</p>
               }<h4 style="text-align: center;">{{ "Team " + (i + 1) }}</h4>
-              <table class="table table-bordered" style="width: 100%;">
+              <table class="table table-bordered print-roster" style="width: 100%;">
                 <thead>
                   <tr>
                     <th>First Name</th>
@@ -33,7 +33,7 @@
             </div>
             <div style="display: table-cell; width: 48%; vertical-align: top; padding-left: 20px;" class="print-team">
               <h4 style="text-align: center;">{{ "Team " + (i + 2) }}</h4>
-              <table class="table table-bordered" style="width: 100%;">
+              <table class="table table-bordered print-roster" style="width: 100%;">
                 <thead>
                   <tr>
                     <th style="font-size: 16px; padding: 5px;">First Name</th>
@@ -96,7 +96,7 @@
     <!-- Bye Players Section -->
     <div style="margin-top: 30px; page-break-inside: avoid;">
       <h3 style="text-align: center;">Bye Players</h3>
-      <table class="table table-bordered" style="width: 50%; margin: 0 auto;">
+      <table class="table table-bordered print-roster" style="width: 50%; margin: 0 auto;">
         <thead>
           <tr>
             <th>First Name</th>

@@ -1527,7 +1527,7 @@ Apply Top Players (Male Standings)
                 <!-- Team A -->
                 <div>
                   <h4 style="text-align: center; margin: 5px 0; font-size: 10px;">{{ "Team A (Team " + (i + matchIndex + 1) + ")" }}</h4>
-                  <table class="table table-bordered" style="width: 100%; font-size: 8px;">
+                  <table class="table table-bordered print-roster" style="width: 100%; font-size: 8px;">
                     <tbody>
                       @for (player of listOfTeams[i + matchIndex]?.players; track player) {
                         <tr>
@@ -1540,7 +1540,7 @@ Apply Top Players (Male Standings)
                 <!-- Team B -->
                 <div style="margin-top: 5px;">
                   <h4 style="text-align: center; margin: 5px 0; font-size: 10px;">{{ "Team B (Team " + (i + matchIndex + 2) + ")" }}</h4>
-                  <table class="table table-bordered" style="width: 100%; font-size: 8px;">
+                  <table class="table table-bordered print-roster" style="width: 100%; font-size: 8px;">
                     <tbody>
                       @for (player of listOfTeams[i + matchIndex + 1]?.players; track player) {
                         <tr>
@@ -1593,7 +1593,7 @@ Apply Top Players (Male Standings)
   @if (byePlayers && byePlayers.length > 0) {
     <div style="margin-top: 10px; page-break-inside: avoid;">
       <h3 style="text-align: center; font-size: 10px;">Bye Players</h3>
-      <table class="table table-bordered" style="width: 50%; margin: 0 auto; font-size: 8px;">
+      <table class="table table-bordered print-roster" style="width: 50%; margin: 0 auto; font-size: 8px;">
         <thead>
           <tr>
             <th>First Name</th>
