@@ -3,7 +3,9 @@ const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium, expect } = require('@playwright/test');
+const os = require('node:os');
+const { chromium, expect: playwrightExpect } = require('@playwright/test');
+const expect = playwrightExpect.configure({timeout: 15000});
 const { withPickupTestHost } = require('../helpers/pickup-test-host.cjs');
 
 const token = randomUUID().slice(0, 8);
@@ -35,6 +37,7 @@ withPickupTestHost(async origin => {
         })).status(), 200);
         sql(`UPDATE dbo.[User] SET UserRoleId=1 WHERE Email IN (N'${loginEmail}',N'${administrator}',N'${lead}');
             UPDATE dbo.[User] SET UserRoleId=2 WHERE Email=N'${manager}';`);
+        assert.equal((await post(organizer, '/api/login/login', {email: loginEmail, password: organizerPassword})).status(), 200);
         const profile = {
             name: 'Roseville Community Sports and Recreation Facility ' + token, alternateName: 'Hub Fixture ' + token,
             address: token + ' Fixture Avenue', city: 'Roseville', region: 'MI', postalCode: '48066',
@@ -54,6 +57,10 @@ withPickupTestHost(async origin => {
             return (await response.json()).id;
         };
         const organizerPage = await organizer.newPage();
+        organizerPage.on('pageerror', error => console.error(error));
+        organizerPage.on('response', response => {
+            if (response.status() >= 500 && response.url().includes('/api/')) console.error(response.status(), new URL(response.url()).pathname);
+        });
         async function createFromForm(type) {
             const tournamentForm = type === 2;
             const label = tournamentForm ? 'Public tournament ' : 'Public league ';
@@ -61,7 +68,7 @@ withPickupTestHost(async origin => {
             await organizerPage.getByLabel(tournamentForm ? 'Tournament Name' : 'Event Name', {exact: true}).fill(label + token);
             if (tournamentForm) await organizerPage.getByLabel('Tournament Date').fill('2026-12-12');
             await organizerPage.getByLabel('Find an existing facility').fill(profile.name);
-            await organizerPage.getByRole('button', {name: 'Search Facilities'}).click();
+            await organizerPage.getByRole('button', {name: 'Search Facilities', exact: true}).click();
             const selector = organizerPage.getByLabel('Primary facility');
             await selector.selectOption({label: profile.name + ' \u00b7 Roseville, MI 48066'});
             const result = organizerPage.waitForResponse(response =>
@@ -71,8 +78,101 @@ withPickupTestHost(async origin => {
             assert.equal(response.status(), 200, await response.text());
             return (await response.json()).id;
         }
+        const screenshots = fs.mkdtempSync(path.join(os.tmpdir(), 'leaguehub-create-event-'));
+        const createPage = origin + '/league-management?view=create';
+        await organizerPage.goto(createPage);
+        const nameField = organizerPage.getByLabel('Event Name', {exact: true});
+        const submitLeague = organizerPage.getByRole('button', {name: 'Create League', exact: true});
+        try {
+            await expect(nameField).toBeVisible({timeout: 15000});
+        } catch (error) {
+            console.error('Create form unavailable:', organizerPage.url(), (await organizerPage.locator('body').innerText()).slice(0, 1200));
+            await organizerPage.screenshot({path: path.join(screenshots, 'startup-error.png')});
+            throw error;
+        }
+        await organizerPage.reload();
+        await expect(nameField).toBeVisible();
+        await expect(submitLeague).toBeDisabled();
+        await nameField.fill('   ');
+        await nameField.press('Tab');
+        await expect(organizerPage.getByText('Enter an event name.', {exact: true})).toBeVisible();
+        await expect(organizerPage.getByRole('combobox', {name: 'Event Type'})).toBeFocused();
+        await expect(submitLeague).toBeDisabled();
+        const typePicker = organizerPage.getByRole('combobox', {name: 'Event Type'});
+        await typePicker.selectOption('3');
+        await expect(organizerPage.getByRole('heading', {name: 'Create Pickup', exact: true})).toBeVisible();
+        await expect(organizerPage.getByRole('combobox', {name: 'Competition format'})).toHaveCount(0);
+        await expect(organizerPage.getByRole('heading', {name: 'Facility', exact: true})).toHaveCount(0);
+        await organizerPage.getByRole('link', {name: 'Create Recurring Pickup'}).click();
+        await expect(organizerPage).toHaveURL(origin + '/pickup/series/create');
+        await organizerPage.goBack();
+        await typePicker.selectOption('3');
+        await organizerPage.getByRole('button', {name: 'Create Pickup Game', exact: true}).click();
+        await expect(organizerPage).toHaveURL(origin + '/pickup/create');
+        await expect(organizerPage.getByRole('heading', {name: 'Create a Pickup Game', exact: true})).toBeVisible();
+
+        await organizerPage.goto(createPage);
+        await typePicker.selectOption('2');
+        await expect(organizerPage.getByRole('heading', {name: 'Create Tournament', exact: true})).toBeVisible();
+        await expect(organizerPage.getByRole('combobox', {name: 'Competition format'})).toHaveCount(0);
+        await nameField.fill('Inline tournament ' + token);
+        const submitTournament = organizerPage.getByRole('button', {name: 'Create Tournament', exact: true});
+        await expect(submitTournament).toBeDisabled();
+        const dateField = organizerPage.getByLabel('Tournament Date');
+        await dateField.focus();
+        await dateField.blur();
+        await expect(organizerPage.getByText('Enter a tournament date.', {exact: true})).toBeVisible();
+        await dateField.fill('2026-12-19');
+        await submitTournament.click();
+        await expect(organizerPage).toHaveURL(/\/tournament\/\d+$/);
+
+        await organizerPage.goto(createPage);
+        const leagueName = 'No facility league ' + token;
+        await nameField.fill(leagueName);
+        await organizerPage.getByRole('combobox', {name: 'Competition format'}).selectOption({label: 'King/Queen Only'});
+        await expect(organizerPage.getByLabel('Primary facility')).toHaveValue(/null/);
+        const card = organizerPage.locator('.management-create-league');
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await organizerPage.setViewportSize({width, height: 940});
+            await expect.poll(() => organizerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            const dimensions = await card.evaluate(element => {
+                const bounds = element.getBoundingClientRect();
+                const search = element.querySelector('input[type=search]').getBoundingClientRect();
+                const searchButton = element.querySelector('.facility-search button').getBoundingClientRect();
+                const facility = element.querySelector('.creation-facility').getBoundingClientRect();
+                const submit = element.querySelector('button[type=submit]').getBoundingClientRect();
+                return {width: bounds.width, centered: Math.abs(bounds.left + bounds.width / 2 - innerWidth / 2) <= 2,
+                    overflow: document.documentElement.scrollWidth > innerWidth,
+                    searchStacked: searchButton.top >= search.bottom, actionBelow: submit.top >= facility.bottom};
+            });
+            await organizerPage.screenshot({path: path.join(screenshots, 'create-league-' + width + '.png')});
+            assert.ok(dimensions.centered && !dimensions.overflow && dimensions.actionBelow, JSON.stringify(dimensions));
+            assert.equal(dimensions.searchStacked, width < 600);
+            if (width >= 1024) assert.ok(dimensions.width >= 750 && dimensions.width <= 850);
+        }
+        const submission = '**/api/ScrambleData/AddNewLeague/**';
+        let submits = 0;
+        let releaseSave;
+        const delaySave = new Promise(resolve => { releaseSave = resolve; });
+        await organizerPage.route(submission, async route => { submits++; await delaySave; await route.continue(); });
+        try {
+            await submitLeague.evaluate(button => { button.click(); button.click(); });
+            await expect(organizerPage.getByRole('button', {name: 'Creating...', exact: true})).toBeDisabled();
+        } finally { releaseSave(); }
+        await expect(organizerPage).toHaveURL(origin + '/league-management');
+        await expect(organizerPage.getByRole('heading', {name: 'Player and League Management', exact: true})).toBeVisible();
+        await organizerPage.unroute(submission);
+        assert.equal(submits, 1);
+        assert.equal(sql("SELECT COUNT(*) FROM dbo.LeagueType l WHERE l.LeagueName=N'" + leagueName +
+            "' AND l.Format=2 AND NOT EXISTS (SELECT 1 FROM dbo.EventFacility f WHERE f.LeagueId=l.ID);"), '1');
+        console.log('Create Event form screenshots at seven widths:', screenshots);
+
         const league = await createFromForm(1);
         const tournament = await createFromForm(2);
+        assert.equal(sql('SELECT COUNT(*) FROM dbo.EventFacility WHERE LeagueId IN (' + league + ',' + tournament +
+            ') AND VenueId=' + venueId + ';'), '2');
+        console.log('League and tournament creation, facility search, and saved facility associations passed.');
+        if (process.argv.includes('--create-only')) return;
         const choices = await (await organizer.request.get(origin + '/api/Login/getuserleagues')).json();
         assert.equal(choices.find(event => event.id === league).format, 0);
         assert.equal(choices.find(event => event.id === tournament).format, 0);

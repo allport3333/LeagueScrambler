@@ -17,10 +17,10 @@ interface Venue { id: number; name: string; city: string; region: string; postal
           <label class="facility-field">
             <span>Find an existing facility</span>
             <input class="form-control" type="search" [(ngModel)]="query" [ngModelOptions]="standalone"
-              maxlength="140" placeholder="Facility name, city, or ZIP" [disabled]="disabled"
+              maxlength="140" placeholder="Search by facility name, city, or ZIP" [disabled]="disabled"
               (keydown.enter)="$event.preventDefault(); search()">
           </label>
-          <button mat-stroked-button type="button" [disabled]="disabled || searching" (click)="search()">Search Facilities</button>
+          <button mat-stroked-button type="button" [disabled]="disabled || searching" (click)="search()">{{ searching ? 'Searching...' : 'Search Facilities' }}</button>
         </div>
         @if (error) { <p role="alert">{{ error }}</p> }
         @else if (searched && !searching && noMatches) { <p role="status">No matching facilities. Try a different name, city, or ZIP.</p> }
@@ -45,9 +45,9 @@ interface Venue { id: number; name: string; city: string; region: string; postal
       .facility-search button { flex: none; min-height: 2.65rem; }
       .facility-picker p { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
       .selected-facility { color: var(--hub-muted, #52677c); }
-      @media (max-width: 420px) {
-        .facility-search { flex-wrap: wrap; }
-        .facility-search .facility-field { flex-basis: 100%; }
+      @media (max-width: 600px) {
+        .facility-search { display: grid; justify-items: start; }
+        .facility-search .facility-field { width: 100%; }
       }
     `
 })

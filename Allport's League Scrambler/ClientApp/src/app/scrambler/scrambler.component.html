@@ -1177,7 +1177,7 @@ Apply Top Players (Male Standings)
 </div>
 <ng-template #formatPicker let-creating="creating">
   <label>Competition format
-    <select class="form-control" aria-label="Competition format" [ngModel]="creating ? creationFormat : (formatDraft ?? selectedFormat)"
+    <select class="form-control" aria-label="Competition format" [attr.aria-describedby]="creating ? 'creation-format-description' : null" [ngModel]="creating ? creationFormat : (formatDraft ?? selectedFormat)"
       (ngModelChange)="creating ? (creationFormat = $event) : (formatDraft = $event)"
       [ngModelOptions]="{standalone: true}" [disabled]="savingFormat || leagueCreationPending">
       @for (option of leagueFormatOptions; track option.value) {
@@ -1185,45 +1185,75 @@ Apply Top Players (Male Standings)
       }
     </select>
   </label>
-  <p>{{ leagueFormatOptions[creating ? creationFormat : (formatDraft ?? selectedFormat)]?.description }}</p>
+  <p [attr.id]="creating ? 'creation-format-description' : null">{{ leagueFormatOptions[creating ? creationFormat : (formatDraft ?? selectedFormat)]?.description }}</p>
 </ng-template>
 @if (workspaceSection === 'league-management') {
 <section #managementWorkspace class="league-management-page consolidated-management" [class.ladder-management-layout]="isLadderFormat">
-@if (managementAccessLoading || leagueCreationPending) {
-  <app-page-loading [label]="leagueCreationPending ? 'Creating and selecting league' : 'Loading league management'"></app-page-loading>
+@if (managementAccessLoading) {
+  <app-page-loading label="Loading league management"></app-page-loading>
 }
-@if (canCreateLeague) {<mat-card [hidden]="managementAccessLoading || leagueCreationPending" appearance="outlined" class="management-workspace">@if (creatingLeague) {
-<h1>Create League</h1>
-  <div class="management-create-league">
-    <mat-card appearance="outlined" class="setup-card">
-    <h3>Create an Event</h3>
-    <form class="setup-form" [formGroup]="LeagueForm" (ngSubmit)="addLeague(+eventType.value, eventDate.value)">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Event Name</mat-label>
-        <input matInput type="text" formControlName="newLeagueName" maxlength="50" required />
-      </mat-form-field>
-      <label>Event Type
-        <select #eventType class="form-control" (change)="creationError = ''">
-          <option value="1">League</option>
-          <option value="2">Tournament</option>
-          <option value="3">Pickup</option>
-        </select>
-      </label>
-      <label [hidden]="eventType.value !== '2'">Tournament Date
-        <input #eventDate type="date" class="form-control" [required]="eventType.value === '2'" (input)="creationError = ''" />
-      </label>
-      @if (eventType.value === '1') {
-        <ng-container *ngTemplateOutlet="formatPicker; context: {creating: true}"></ng-container>
+@if (canCreateLeague) {<mat-card [hidden]="managementAccessLoading" appearance="outlined" class="management-workspace">@if (creatingLeague) {
+  <mat-card appearance="outlined" class="management-create-league">
+    <h1>{{ eventType.value === '2' ? 'Create Tournament' : eventType.value === '3' ? 'Create Pickup' : 'Create League' }}</h1>
+    <form class="create-event-form" [formGroup]="LeagueForm" [attr.aria-busy]="leagueCreationPending"
+      (ngSubmit)="addLeague(+eventType.value, eventDate.value)">
+      @if (eventType.value !== '3') {
+        <div class="creation-field">
+          <label for="create-event-name">Event Name</label>
+          <input id="create-event-name" class="form-control" type="text" formControlName="newLeagueName"
+            maxlength="50" required [readonly]="leagueCreationPending"
+            [attr.aria-invalid]="showCreationNameError ? 'true' : null"
+            [attr.aria-describedby]="showCreationNameError ? 'create-event-name-error' : null"
+            (input)="creationNameError = ''; creationError = ''" />
+          @if (showCreationNameError) {
+            <p class="creation-error" id="create-event-name-error" role="alert">{{ creationNameError || 'Enter an event name.' }}</p>
+          }
+        </div>
       }
-      <app-facility-picker [(venueId)]="creationVenueId"></app-facility-picker>
-      <button mat-raised-button color="primary" [disabled]="LeagueForm.invalid || leagueCreationPending || (eventType.value === '2' && !eventDate.value)">
-        {{ eventType.value === '2' ? 'Create Tournament' : eventType.value === '3' ? 'Create Pickup Event' : 'Create League' }}
-      </button>
+      <div class="creation-options">
+        <label class="creation-field">Event Type
+          <select #eventType class="form-control" [disabled]="leagueCreationPending"
+            (change)="creationError = ''; creationNameError = ''; creationDateTouched = false">
+            <option value="1">League</option>
+            <option value="2">Tournament</option>
+            <option value="3">Pickup</option>
+          </select>
+        </label>
+        <div class="creation-field" [hidden]="eventType.value !== '2'">
+          <label for="create-tournament-date">Tournament Date</label>
+          <input #eventDate id="create-tournament-date" type="date" class="form-control" [required]="eventType.value === '2'"
+            [disabled]="leagueCreationPending || eventType.value !== '2'" (input)="creationError = ''"
+            (blur)="creationDateTouched = true"
+            [attr.aria-invalid]="creationDateTouched && !eventDate.value ? 'true' : null"
+            [attr.aria-describedby]="creationDateTouched && !eventDate.value ? 'creation-date-error' : null" />
+          @if (creationDateTouched && !eventDate.value) {
+            <p class="creation-error" id="creation-date-error" role="alert">Enter a tournament date.</p>
+          }
+        </div>
+        @if (eventType.value === '1') {
+          <div class="creation-format creation-field">
+            <ng-container *ngTemplateOutlet="formatPicker; context: {creating: true}"></ng-container>
+          </div>
+        }
+      </div>
+      @if (eventType.value !== '3') {
+        <section class="creation-facility" aria-labelledby="creation-facility-heading">
+          <h2 id="creation-facility-heading">Facility</h2>
+          <app-facility-picker [(venueId)]="creationVenueId" [disabled]="leagueCreationPending"></app-facility-picker>
+        </section>
+      }
+      @if (creationError) { <p class="creation-error" role="alert">{{ creationError }}</p> }
+      <div class="creation-action">
+        <button mat-raised-button color="primary" type="submit"
+          [disabled]="leagueCreationPending || (eventType.value !== '3' &&
+            (LeagueForm.invalid || !creationName || (eventType.value === '2' && !eventDate.value)))">
+          {{ leagueCreationPending ? 'Creating...' : eventType.value === '2' ? 'Create Tournament' :
+            eventType.value === '3' ? 'Create Pickup Game' : 'Create League' }}
+        </button>
+        @if (eventType.value === '3') { <a mat-stroked-button routerLink="/pickup/series/create">Create Recurring Pickup</a> }
+      </div>
     </form>
-    @if (creationError) { <p role="alert">{{ creationError }}</p> }
   </mat-card>
-
-  </div>
 } @else {
 <h1>Player and League Management</h1><mat-tab-group class="management-tabs compact-tabs" [(selectedIndex)]="managementTabIndex" (selectedTabChange)="revealManagementTab(managementWorkspace)" mat-align-tabs="center" [mat-stretch-tabs]="false" [disablePagination]="!isLadderFormat">@if (isActionAllowed) {<mat-tab label="Edit / Remove Players"><div class="management-players-section">
   <mat-card appearance="outlined" class="management-form-card management-roster-card">

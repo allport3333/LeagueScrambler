@@ -13,7 +13,7 @@ import { HttpClient } from '@angular/common/http';
 import { MatAutocompleteSelectedEvent } from '@angular/material/autocomplete';
 import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { Location } from '@angular/common';
-import { Router } from '@angular/router';
+import { NavigationEnd, Router } from '@angular/router';
 import { HistoricalScramblePreviewComponent, HistoricalScramblePreviewData } from './historical-scramble-preview.component';
 import { MatSelectionListChange } from '@angular/material/list';
 import { MatTabGroup, MatTabChangeEvent } from '@angular/material/tabs';
@@ -1425,8 +1425,11 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     get creatingLeague(): boolean {
-        return this.router.parseUrl(this.router.url).queryParams['view'] === 'create';
+        const url = this.router.currentNavigation()?.finalUrl ?? this.router.parseUrl(this.router.url);
+        return url.root.children['primary']?.segments[0]?.path === 'league-management' && url.queryParams['view'] === 'create';
     }
+
+    private deferredLeagueLoad = false;
 
     revealManagementTab(workspace: HTMLElement): void {
         requestAnimationFrame(() => {
@@ -1484,6 +1487,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     managementTabIndex = 0;
     managementAccessLoading = true;
     creationError = '';
+    creationNameError = '';
+    creationDateTouched = false;
     private createdLeagueId: number | null = null;
     showNewPlayerForm: boolean = false;
     isSmallScreen = false;
@@ -2311,6 +2316,12 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
         this.playerLoading = false;
 
+        this.managementAccess.add(this.router.events.subscribe(event => {
+            if (event instanceof NavigationEnd && !this.creatingLeague && this.deferredLeagueLoad) {
+                this.deferredLeagueLoad = false;
+                this.onLeagueChanged();
+            }
+        }));
         this.leagueService.selectedLeague$.subscribe(async (selectedLeague) => {
             if (selectedLeague.leagueId !== this.leagueId) this.settingsDirty = false;
             if(this.scoreDestroyed||this.scoreRestoreLeague)return;
@@ -2340,10 +2351,14 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                     id: selectedLeague.leagueId,
                     leagueName: selectedLeague.leagueName
                 };
+                if (this.creatingLeague && !this.leagueCreationPending) {
+                    this.deferredLeagueLoad = true;
+                    return;
+                }
+                this.deferredLeagueLoad = false;
                 this.loadDivisionsForSelectedLeague();
-
                 this.onLeagueChanged();
-            } else {
+            } else if (!this.creatingLeague) {
                 this.playerService.GetAllMalePlayers().subscribe(
                     (result) => {
                         this.malePlayers1 = result;
@@ -2393,8 +2408,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.userRole = access.role;
             this.isActionAllowed = access.canManage;
             this.managementAccessLoading = false;
-            if (access.canManage && !this.initialRosterLoading) void this.loadManagementNightCalendar();
-            if (access.canManage && this.workspaceSection === 'league-management') this.openRequestedManagementTab();
+            if (access.canManage && !this.initialRosterLoading && !this.creatingLeague) void this.loadManagementNightCalendar();
+            if (access.canManage && this.workspaceSection === 'league-management' && !this.creatingLeague) this.openRequestedManagementTab();
             if (this.createdLeagueId !== null && this.createdLeagueId === this.leagueId) {
                 this.createdLeagueId = null;
                 this.leagueCreationPending = false;
@@ -3357,17 +3372,32 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         return leagueFormatLabels[this.selectedLeagueDto?.format ?? LeagueFormat.TeamPlayAndKingQueen];
     }
 
+    get creationName(): string {
+        return this.LeagueForm.controls['newLeagueName'].value?.trim() ?? '';
+    }
+
+    get showCreationNameError(): boolean {
+        return !!this.creationNameError || (this.LeagueForm.controls['newLeagueName'].touched && !this.creationName);
+    }
+
     addLeague(eventTypeId = 1, eventDate?: string): void {
-        const name = this.LeagueForm.controls['newLeagueName'].value?.trim();
-        if (!this.canCreateLeague || !name || this.leagueCreationPending) return;
+        if (!this.canCreateLeague || this.leagueCreationPending) return;
+        if (eventTypeId === 3) {
+            void this.router.navigate(['/pickup/create']);
+            return;
+        }
+        const name = this.creationName;
+        if (!name || this.LeagueForm.invalid || (eventTypeId === 2 && !eventDate)) return;
         if (this.leaguesAvailable?.some(league => league.leagueName.toLowerCase() === name.toLowerCase())) {
-            this.showSnackBar('League name already exists.', true);
+            this.creationNameError = 'An event with this name already exists.';
             return;
         }
 
+        this.creationNameError = '';
+
         this.creationError = '';
         this.leagueCreationPending = true;
-        this.playerService.AddNewLeague(name, eventTypeId, eventDate, eventTypeId === 3 ? null : this.creationVenueId,
+        this.playerService.AddNewLeague(name, eventTypeId, eventDate, this.creationVenueId,
             eventTypeId === 1 ? this.creationFormat : LeagueFormat.TeamPlayAndKingQueen).subscribe({
             next: created => {
                 this.showSnackBar('League created.');
@@ -3394,7 +3424,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             },
             error: error => {
                 this.leagueCreationPending = false;
-                this.creationError = error.status === 409 ? 'League name already exists.' : 'Could not create the league. Try again.';
+                if (error.status === 409) this.creationNameError = 'An event with this name already exists.';
+                else this.creationError = 'Could not create the event. Try again.';
             }
         });
     }
