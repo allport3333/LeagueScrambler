@@ -49,6 +49,10 @@ node tests/functional/scripts/tournament-results.cjs
 
 Start the app with the production browser bundle serving on `https://localhost:5001` before the Chrome check. The fixture check removes its synthetic players, events, teams and scores after it runs.
 
+The legacy Scrambler submitted teams in screen order and inserted each team separately to obtain its identity. The save path then finalized those rows in ascending ID order. See commit `793577a` for the original client and server paths. Saved scores reference the team ID and game number. Score edits update those values on the existing team, and byes use separate player records.
+
+The results adapter uses the same order for legacy rotating-team draws with consistent saved identities. An empty saved team still occupies its original slot, so its pair stays in the incomplete records and the next pair keeps its number. An odd count or a gap makes the missing slot uncertain, so the adapter keeps the entire draw as separate teams. Guided rounds and fixed-team fixtures retain their current sources.
+
 The search compares complete schedules within a budget and can report inconclusive results. It makes no guarantee of a globally minimum repeat count.
 
 New tournaments record the creating user as owner. Administrators can manage any tournament. Owners with the Manager role can manage their own tournaments. The migration leaves legacy ownership unset for administrator review. Ordinary league management continues to use UserLeague assignments.

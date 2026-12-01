@@ -29,6 +29,7 @@ await using var db = new DataContext();
 Assert(await db.Database.SqlQueryRaw<string>("SELECT DB_NAME() AS [Value]").SingleAsync() == "LeagueScramblerDev", "Development database");
 if (args.SequenceEqual(new[] { "--historical-results" }))
 {
+    CheckHistoricalOrder();
     var publicResults = new PlayerActivityController { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
     var adminResults = new PlayerActivityController { ControllerContext = Identity(int.MaxValue, "Admin") };
     var ids = new[] { 30, 31, 32, 240, 399 };
@@ -44,13 +45,42 @@ if (args.SequenceEqual(new[] { "--historical-results" }))
         var matchups = result.GetProperty("matchups");
         if (id <= 32)
         {
-            Assert(savedDraws.GetArrayLength() > 0 && matchups.GetArrayLength() == 0, "Historical tournaments have draw history only");
-            Assert(savedDraws.GetArrayLength() == await db.KingQueenTeam.CountAsync(team =>
-                team.LeagueID == id && team.ScrambleWithScoresToBeSaved), "Every saved historical team is displayed");
-            Assert(savedDraws.EnumerateArray().Sum(draw => draw.GetProperty("team").GetProperty("scores").GetArrayLength()) ==
-                await db.KingQueenRoundScores.CountAsync(score => db.KingQueenTeam.Any(team =>
-                    team.LeagueID == id && team.Id == score.KingQueenTeamId && team.ScrambleWithScoresToBeSaved)),
-                "Every saved historical team score is displayed");
+            var history = result.GetProperty("historicalDraws").EnumerateArray().ToArray();
+            Assert(history.Length > 0 && matchups.GetArrayLength() == 0, "Legacy teams are grouped by draw");
+            var storedTeams = await db.KingQueenTeam.AsNoTracking().Where(team => team.LeagueID == id &&
+                team.ScrambleWithScoresToBeSaved).Include(team => team.KingQueenRoundScores)
+                .Include(team => team.KingQueenPlayers).OrderBy(team => team.Id).ToListAsync();
+            var displayed = savedDraws.EnumerateArray().Select(draw => draw.GetProperty("team"))
+                .Concat(history.SelectMany(draw => draw.GetProperty("matchups").EnumerateArray()
+                    .SelectMany(pair => new[] { pair.GetProperty("first"), pair.GetProperty("second") }))).ToArray();
+            Assert(displayed.Select(team => team.GetProperty("id").GetInt32()).Order().SequenceEqual(storedTeams.Select(team => team.Id)),
+                "Each saved historical team appears exactly once");
+            foreach (var shown in displayed)
+            {
+                var original = storedTeams.Single(team => team.Id == shown.GetProperty("id").GetInt32());
+                Assert(shown.GetProperty("scores").EnumerateArray().Select(score =>
+                    (score.GetProperty("game").GetInt32(), score.GetProperty("points").GetInt32()))
+                    .SequenceEqual(original.KingQueenRoundScores.OrderBy(score => score.RoundId).Select(score => (score.RoundId, score.RoundScore))),
+                    "Saved score values and game numbers are unchanged");
+                Assert(shown.GetProperty("players").EnumerateArray().Select(player => player.GetProperty("id").GetInt32())
+                    .SequenceEqual(original.KingQueenPlayers.OrderBy(player => player.Id).Select(player => player.PlayerId)),
+                    "Player identities and order are unchanged");
+            }
+            foreach (var draw in history)
+            {
+                var number = draw.GetProperty("scrambleNumber").GetInt32();
+                var pairs = draw.GetProperty("matchups").EnumerateArray().ToArray();
+                Assert(pairs.SelectMany(pair => new[] { pair.GetProperty("first").GetProperty("id").GetInt32(),
+                    pair.GetProperty("second").GetProperty("id").GetInt32() })
+                    .SequenceEqual(storedTeams.Where(team => team.ScrambleNumber == number).Chunk(2)
+                        .Where(pair => pair.All(team => team.KingQueenPlayers.Count > 0)).SelectMany(pair => pair.Select(team => team.Id))),
+                    "Opponents use the original order within the same draw");
+                if (id == 32 && number is 15 or 19)
+                    Assert(pairs.Length == 2 && pairs.All(pair => pair.GetProperty("status").GetString() ==
+                        (number == 15 ? "Scores not recorded" : "Recorded scores")), "419 Draw 15 and Draw 19 keep original score availability");
+            }
+            Console.WriteLine($"Tournament {id}: {history.Length} reconstructed draws.");
+
         }
         else
         {
@@ -356,6 +386,34 @@ finally
     await db.Players.Where(row => row.LastName == prefix && (row.FirstName == "WizardOne" || row.FirstName == "WizardTwo" || row.FirstName == "WizardRace")).ExecuteDeleteAsync();
     await db.Leagues.Where(row => fixtureIds.Contains(row.ID) && row.LeagueName.StartsWith(prefix)).ExecuteDeleteAsync();
     await transaction.CommitAsync();
+}
+
+static void CheckHistoricalOrder()
+{
+    var date = new DateTime(2025, 4, 19, 14, 0, 0);
+    KingQueenTeam[] Draw(int count) => Enumerable.Range(0, count).Select(index => new KingQueenTeam
+    {
+        Id = 100 + index, LeagueID = 32, ScrambleNumber = 19, DateOfTeam = date.AddMilliseconds(index),
+        ScrambleWithScoresToBeSaved = true,
+        KingQueenPlayers = Enumerable.Range(0, 3 + index % 2)
+            .Select(player => new KingQueenPlayer { PlayerId = 100 + index * 4 + player }).ToList(),
+        KingQueenRoundScores = index == 0 ? [] : [new() { RoundId = 1, RoundScore = 21 }]
+    }).ToArray();
+    foreach (var count in new[] { 2, 4, 6, 8 })
+        Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(count).Reverse()).Select(team => team.Id)
+            .SequenceEqual(Enumerable.Range(100, count)), "Complete draws sort by saved ID independent of scores and team size");
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(5)).Length == 0, "An odd count does not establish the missing slot");
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(Draw(6).Where(team => team.Id != 101 && team.Id != 102)).Length == 0,
+        "Gapped IDs cannot establish the original matchup slots even with an even team count");
+    var invalid = Draw(4);
+    invalid[1].ScrambleNumber++;
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 0, "Teams cannot cross draw numbers");
+    invalid = Draw(4);
+    invalid[1].DateOfTeam = default;
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 0, "Missing date evidence falls back to independent teams");
+    invalid = Draw(4);
+    invalid[1].ScrambleWithScoresToBeSaved = false;
+    Assert(HistoricalTournamentDrawOrder.VerifiedSequence(invalid).Length == 0, "Draft teams cannot be assigned opponents");
 }
 
 static async Task CheckResultsFixtures(DataContext db)

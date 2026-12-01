@@ -65,6 +65,40 @@ public sealed partial class PlayerActivityController
             }
         }
         var guidedNumbers = rounds.Where(round => round.VoidedAtUtc == null).Select(round => round.ScrambleNumber).ToArray();
+        var legacyScoreCount = drawHistory.Values.Sum(team => team.KingQueenRoundScores.Count);
+        var historicalDraws = new List<object>();
+        if (!details.HasFixedTeams && activity.Format is LeagueFormat.KingQueenOnly or LeagueFormat.TeamPlayAndKingQueen)
+        {
+            var legacyGroups = teamsByScramble.Where(group => !guidedNumbers.Contains(group.Key))
+                .OrderByDescending(group => group.Max(team => team.DateOfTeam.Date))
+                .ThenByDescending(group => group.Key).ToArray();
+            var legacyNumbers = legacyGroups.Select(group => group.Key).ToArray();
+            var draftNumbers = legacyNumbers.Length == 0 ? new HashSet<int>() :
+                (await db.KingQueenTeam.AsNoTracking().Where(team => team.LeagueID == eventId &&
+                    !team.ScrambleWithScoresToBeSaved && legacyNumbers.Contains(team.ScrambleNumber))
+                    .Select(team => team.ScrambleNumber).Distinct().ToListAsync()).ToHashSet();
+            foreach (var group in legacyGroups.Where(group => !draftNumbers.Contains(group.Key)))
+            {
+                var sequence = HistoricalTournamentDrawOrder.VerifiedSequence(group);
+                if (sequence.Length == 0) continue;
+                var date = DateOnly.FromDateTime(sequence[0].DateOfTeam);
+                var pairs = TournamentMatchupResults.Pairs(sequence).Where(pair =>
+                    pair.First.KingQueenPlayers.Count > 0 && pair.Second.KingQueenPlayers.Count > 0).Select(pair =>
+                {
+                    var first = DrawTeam(pair.First, name: "Team " + (pair.Number * 2 - 1));
+                    var second = DrawTeam(pair.Second, name: "Team " + (pair.Number * 2));
+                    return new ResultMatchup(group.Key, pair.Number, date, first, second, null,
+                        HistoricalScoreStatus(first, second), false);
+                }).ToArray();
+                if (pairs.Length == 0) continue;
+                historicalDraws.Add(new { ScrambleNumber = group.Key, Date = date, Matchups = pairs });
+                foreach (var pair in pairs)
+                {
+                    drawHistory.Remove(pair.First.Id);
+                    drawHistory.Remove(pair.Second.Id);
+                }
+            }
+        }
         if (guidedNumbers.Length > 0)
         {
             var byePlayers = await db.ByeRounds.AsNoTracking()
@@ -109,15 +143,27 @@ public sealed partial class PlayerActivityController
             activity.Name, activity.ActivityType, activity.Format, status,
             Date = details.DateConflict ? null : dates.Length == 1 ? dates[0] : dates.Length == 0 ? details.Date : null,
             dates, details.DateConflict, details.StandingsSettings, details.HasFixedTeams, details.TeamIds,
-            standings, teamStandings, teamScoresByPlayer, matchups, drawHistory = historyTeams,
+            standings, teamStandings, teamScoresByPlayer, matchups, historicalDraws, drawHistory = historyTeams,
             Participants = participants.Count, RecordedRounds = drawCount + fixedRounds,
             RecordedGames = matchups.Where(matchup => matchup.Guided).Sum(matchup =>
                 matchup.First.Scores.Select(score => score.Game).Union(matchup.Second.Scores.Select(score => score.Game)).Count()),
-            LegacyScoreCount = drawHistory.Values.Sum(team => team.KingQueenRoundScores.Count),
+            LegacyScoreCount = legacyScoreCount,
             FixedScoreCount = fixedScoreCount,
             Partial = orphanedGuidedRound || teams.Any(team => team.KingQueenRoundScores.Count == 0) ||
                 matchups.Any(matchup => matchup.Status is "Partially scored" or "Unplayed" or "No scores linked")
         });
+    }
+
+    private static string HistoricalScoreStatus(ResultTeam first, ResultTeam second)
+    {
+        var scores = first.Scores.Concat(second.Scores).ToArray();
+        if (scores.Length == 0) return "Scores not recorded";
+        var lastGame = scores.Max(score => score.Game) ?? 0;
+        return lastGame > 0 && first.Scores.Length == lastGame && second.Scores.Length == lastGame &&
+            first.Scores.Select(score => score.Game).SequenceEqual(second.Scores.Select(score => score.Game)) &&
+            first.Scores.Select(score => score.Game).Distinct().Count() == lastGame &&
+            first.Scores.All(score => score.Game > 0)
+            ? "Recorded scores" : "Partially scored";
     }
 
     private static ResultTeam DrawTeam(KingQueenTeam team, HashSet<int> top = null, string name = null) =>

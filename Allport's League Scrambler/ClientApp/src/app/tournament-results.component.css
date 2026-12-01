@@ -36,7 +36,19 @@
 .team-scores { padding-top: .4rem; border-top: 1px solid var(--hub-border, #ccd8e4); font-size: .9rem; }
 .matchup-scores th, .matchup-scores td { padding: .2rem .35rem; min-width: 0; }
 .matchup-scores tbody th { text-align: center; font-weight: normal; }
+.matchup-scores { table-layout: fixed; }
+.matchup-scores .winning-score { background: var(--hub-section, #e7eef6); font-weight: 700; }
+.historical-draw { width: min(100%, 67rem); margin: .75rem auto; }
+.historical-draw summary { padding: .2rem .4rem; }
+.historical-draw[open] summary { margin-bottom: .65rem; }
+.draw-title { font-size: 1.2rem; font-weight: 700; }
+.draw-meta { display: block; font-size: .9rem; }
+.historical-draw .matchup-card { flex: 0 1 calc((100% - .8rem) / 2); }
+@media (max-width: 800px) {
+    .historical-draw .matchup-card { flex-basis: 100%; }
+}
 .draw-card { flex: 1 1 14rem; max-width: 19rem; min-width: 0; text-align: start; padding: .65rem .8rem; }
+.draw-grid { max-width: 55rem; margin-inline: auto; }
 .draw-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .5rem; margin-bottom: .35rem; }
 .draw-heading time { font-size: .85rem; }
 .selected-player { font-weight: 700; }

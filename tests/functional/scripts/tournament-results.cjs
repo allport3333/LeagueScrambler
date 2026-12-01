@@ -4,7 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {chromium, expect} = require('@playwright/test');
 
-const origin = 'https://localhost:5001';
+const origin = process.env.LEAGUE_TOURNAMENT_RESULTS_ORIGIN || 'https://localhost:5001';
+assert.match(origin, /^https:\/\/localhost:\d+$/);
 const fixtures = process.env.LEAGUE_TOURNAMENT_RESULTS_FIXTURES;
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tournament-results-chrome-'));
 const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
@@ -54,18 +55,18 @@ async function screenshots(page, name) {
         await expect(selected.getByRole('cell', {name: '206', exact: true})).toBeVisible();
         await expect(page.getByText('Chris Allport · Recorded placement 5 of 12')).toBeVisible();
         await expect(page.getByRole('heading', {name: 'Matchups', exact: true})).toHaveCount(0);
-        await expect(page.getByText('Opponent pairings were not recorded for this historical tournament.')).toHaveCount(1);
-        const draw = page.getByRole('article').filter({has: page.getByRole('heading', {name: 'Draw 12', exact: true})})
-            .filter({hasText: 'Chris Allport'});
-        await expect(draw).toContainText('Game 1 · 15 points');
-        await expect(draw).toContainText('Game 2 · 15 points');
+        const draw = page.locator('.historical-draw').filter({has: page.getByRole('heading', {name: 'Draw 12', exact: true})})
+            .getByRole('article').filter({hasText: 'Chris Allport'});
+        await expect(draw.locator('tbody tr')).toHaveCount(2);
+        for (const game of await draw.locator('tbody tr').all())
+            await expect(game.getByRole('cell', {name: /15/})).toBeVisible();
         await expect(page.getByText('Tournament Champion')).toHaveCount(0);
         await expect(page.getByRole('button', {name: 'Share Standings'})).toHaveCount(0);
         assert.ok(await page.evaluate(() =>
-            document.querySelector('#tournament-standings').compareDocumentPosition(document.querySelector('#draw-history'))
+            document.querySelector('#tournament-standings').compareDocumentPosition(document.querySelector('#matchup-history'))
             & Node.DOCUMENT_POSITION_FOLLOWING));
         await screenshots(page, 'advanced-3s');
-        await page.locator('#draw-history').scrollIntoViewIfNeeded();
+        await page.locator('#matchup-history').scrollIntoViewIfNeeded();
         await page.screenshot({path: path.join(out, 'advanced-3s-draws-2560.png')});
         await page.reload();
         await expect(selected).toContainText('Chris Allport');
@@ -89,15 +90,53 @@ async function screenshots(page, name) {
             for (const id of [31, 32]) {
                 const data = fixture(id);
                 await openFixture(id, data);
-                await expect(page.getByRole('heading', {name: 'Draw History'})).toBeVisible();
+                await expect(page.getByRole('heading', {name: 'Matchup History'})).toBeVisible();
                 await expect(page.getByRole('heading', {name: 'Matchups', exact: true})).toHaveCount(0);
                 await expect(page.getByText(id === 31 ? 'Recorded Standings' : 'Partial Recorded Results', {exact: true})).toBeVisible();
             }
 
+            const draw19 = page.locator('.historical-draw').filter({has: page.getByRole('heading', {name: 'Draw 19', exact: true})});
+            await expect(page.locator('.historical-draw').first()).toHaveText(/Draw 19/);
+            const cards = draw19.locator('.matchup-card');
+            await expect(cards).toHaveCount(2);
+            const teams = await cards.locator('.players li:first-child').allTextContents();
+            assert.deepEqual(teams, ['Mike Thornton', 'Terry Schneff', 'Todd Wolfe', 'Robbie Durie']);
+            const numbers = await cards.locator('tbody').evaluateAll(bodies =>
+                bodies.map(body => [...body.rows].map(row => [...row.cells].map(cell => cell.innerText.replace(/Winning score ?/, '').trim()))));
+            assert.deepEqual(numbers, [['1,19,21', '2,21,16'], ['1,21,16', '2,21,18']].map(rows => rows.map(row => row.split(','))));
+            await expect(draw19.locator('.winning-score')).toHaveCount(4);
+            const draw15 = page.locator('.historical-draw').filter({has: page.getByRole('heading', {name: 'Draw 15', exact: true})});
+            await expect(draw15.getByText('Scores not recorded')).toHaveCount(2);
+            await expect(draw15.locator('.winning-score')).toHaveCount(0);
+            await draw19.locator('summary').click();
+            await expect(cards.first()).toBeHidden();
+            await draw19.locator('summary').click();
+            await expect(cards.first()).toBeVisible();
+            for (const width of widths) {
+                await page.setViewportSize({width, height: 950});
+                await draw19.evaluate(draw => draw.scrollIntoView());
+                const boxes = await cards.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
+                assert.equal(boxes[0] === boxes[1], width > 800, 'Historical cards wrap at ' + width);
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+                await page.screenshot({path: path.join(out, '419-matchups-' + width + '.png')});
+            }
+
+            const sample = fixture(32);
+            const [first, second] = sample.historicalDraws[0].matchups;
+            first.first.scores = [{game: 1, points: 21, won: true}, {game: 2, points: 15, won: true}];
+            first.second.scores = [{game: 2, points: 15, won: false}];
+            first.status = 'Partially scored';
+            sample.historicalDraws = [{...sample.historicalDraws[0], matchups: [first]}];
+            sample.drawHistory = [{scrambleNumber: 15, dateOfTeam: '2025-04-19', team: second.first}];
+            await openFixture(99832, sample);
+            await expect(page.getByRole('heading', {name: 'Incomplete Historical Records'})).toBeVisible();
+            await expect(page.locator('.historical-draw .winning-score')).toHaveCount(0);
+            await expect(page.locator('.historical-draw tbody tr').first()).toContainText('—');
+
             const partial = fixture(240);
             await openFixture(240, partial);
             await expect(page.getByRole('heading', {name: 'Matchups', exact: true})).toBeVisible();
-            await expect(page.getByRole('heading', {name: 'Draw History'})).toHaveCount(0);
+            await expect(page.getByRole('heading', {name: 'Incomplete Historical Records'})).toHaveCount(0);
             await expect(page.getByText('Tournament Champion')).toHaveCount(0);
             await expect(page.getByText('Unplayed', {exact: true}).first()).toBeVisible();
             await expect(page.locator('.matchup-card').first()).toContainText(/Completed.*won/);

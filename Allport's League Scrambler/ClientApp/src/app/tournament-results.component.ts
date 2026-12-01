@@ -16,6 +16,11 @@ interface ResultTeam {
     scores: { game: number | null; points: number; won: boolean | null }[];
 }
 
+interface ResultMatchup {
+    round?: number; number?: number; date?: string; first: ResultTeam; second: ResultTeam;
+    winnerId?: number; status: string; guided: boolean;
+}
+
 export interface TournamentResults {
     activityType: 2;
     name: string;
@@ -36,10 +41,8 @@ export interface TournamentResults {
     legacyScoreCount: number;
     fixedScoreCount: number;
     partial: boolean;
-    matchups: {
-        round?: number; number?: number; date?: string; first: ResultTeam; second: ResultTeam;
-        winnerId?: number; status: string; guided: boolean;
-    }[];
+    matchups: ResultMatchup[];
+    historicalDraws: { scrambleNumber: number; date: string; matchups: ResultMatchup[] }[];
     drawHistory: { scrambleNumber: number; dateOfTeam: string; team: ResultTeam }[];
 }
 
@@ -109,10 +112,18 @@ export class TournamentResultsComponent {
 
     gameScores(first: ResultTeam, second: ResultTeam) {
         const games = new Set([...first.scores, ...second.scores].map(score => score.game));
-        return Array.from(games).sort((a, b) => a - b).map(game => ({
-            game, first: first.scores.filter(score => score.game === game).map(score => score.points).join(', '),
-            second: second.scores.filter(score => score.game === game).map(score => score.points).join(', ')
-        }));
+        return Array.from(games).sort((a, b) => a - b).map(game => {
+            const left = first.scores.filter(score => score.game === game);
+            const right = second.scores.filter(score => score.game === game);
+            // A saved win must agree with both scores and the other team's saved result.
+            let winner = 0;
+            if (left.length === 1 && right.length === 1) {
+                if (left[0].won === true && right[0].won === false && left[0].points > right[0].points) winner = 1;
+                if (right[0].won === true && left[0].won === false && right[0].points > left[0].points) winner = 2;
+            }
+            return { game, winner, first: left.map(score => score.points).join(', '),
+                second: right.map(score => score.points).join(', ') };
+        });
     }
 
     share() {

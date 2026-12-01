@@ -79,52 +79,36 @@
     <h2 id="tournament-matchups">Matchups</h2>
     <div class="matchup-grid">
       @for (matchup of data().matchups; track $index) {
-        <article class="archive-card matchup-card">
-          <h3>
-            @if (matchup.round) { Round {{ matchup.round }} &middot; Matchup {{ matchup.number }} }
-            @else { {{ matchup.date | date:'mediumDate' }} }
-          </h3>
-          <p class="matchup-status">
-            {{ matchup.status }}
-            @if (matchup.winnerId) {
-              &middot; {{ matchup.winnerId === matchup.first.id ? matchup.first.name : matchup.second.name }} won
-            } @else if (matchup.guided && matchup.status === 'Completed') { &middot; Tied }
-          </p>
-          <div class="versus">
-            <div>
-              <h4>{{ matchup.first.name }}</h4>
-              <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.first }"></ng-container>
-              @if (!matchup.guided) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.first }"></ng-container> }
-            </div>
-            <span class="vs">VS</span>
-            <div>
-              <h4>{{ matchup.second.name }}</h4>
-              <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.second }"></ng-container>
-              @if (!matchup.guided) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.second }"></ng-container> }
-            </div>
-          </div>
-          @if (matchup.guided && (matchup.first.scores.length || matchup.second.scores.length)) {
-            <table class="matchup-scores" aria-label="Matchup game scores">
-              <thead><tr><th scope="col">{{ matchup.first.name }}</th><th scope="col">Game</th><th scope="col">{{ matchup.second.name }}</th></tr></thead>
-              <tbody>
-                @for (game of gameScores(matchup.first, matchup.second); track game.game) {
-                  <tr><td>{{ game.first || '—' }}</td><th scope="row">{{ game.game }}</th><td>{{ game.second || '—' }}</td></tr>
-                }
-              </tbody>
-            </table>
-          }
-        </article>
+        <ng-container *ngTemplateOutlet="matchupCard; context: { $implicit: matchup }"></ng-container>
       }
     </div>
   </section>
 }
 
+@if (data().historicalDraws?.length) {
+  <section class="result-section" aria-labelledby="matchup-history">
+    <h2 id="matchup-history">Matchup History</h2>
+    @for (draw of data().historicalDraws; track draw.scrambleNumber) {
+      <details open class="historical-draw archive-card">
+        <summary>
+          <span class="draw-title" role="heading" aria-level="3">Draw {{ draw.scrambleNumber }}</span>
+          <span class="draw-meta"><time [attr.datetime]="draw.date">{{ draw.date | date:'mediumDate' }}</time>
+            &middot; {{ draw.matchups.length }} {{ draw.matchups.length === 1 ? 'matchup' : 'matchups' }}</span>
+        </summary>
+        <div class="matchup-grid">
+          @for (matchup of draw.matchups; track matchup.number) {
+            <ng-container *ngTemplateOutlet="matchupCard; context: { $implicit: matchup, historical: true }"></ng-container>
+          }
+        </div>
+      </details>
+    }
+  </section>
+}
+
 @if (data().drawHistory.length) {
   <section class="result-section" aria-labelledby="draw-history">
-    <h2 id="draw-history">Draw History</h2>
-    <p>{{ data().matchups.length
-        ? 'Opponent pairings are unavailable for the teams below.'
-        : 'Opponent pairings were not recorded for this historical tournament.' }}</p>
+    <h2 id="draw-history">Incomplete Historical Records</h2>
+    <p>Missing team assignments or an uncertain saved sequence prevent pairing these records.</p>
     <div class="draw-grid">
       @for (draw of data().drawHistory; track draw.team.id) {
         <article class="archive-card draw-card">
@@ -140,13 +124,52 @@
   </section>
 }
 
+<ng-template #matchupCard let-matchup let-historical="historical">
+  <article class="archive-card matchup-card">
+    <h3>
+      @if (historical) { Matchup {{ matchup.number }} }
+      @else if (matchup.round) { Round {{ matchup.round }} &middot; Matchup {{ matchup.number }} }
+      @else { {{ matchup.date | date:'mediumDate' }} }
+    </h3>
+    <p class="matchup-status">
+      {{ matchup.status }}
+      @if (matchup.winnerId) {
+        &middot; {{ matchup.winnerId === matchup.first.id ? matchup.first.name : matchup.second.name }} won
+      } @else if (matchup.guided && matchup.status === 'Completed') { &middot; Tied }
+    </p>
+    <div class="versus">
+      <div>
+        <h4>{{ matchup.first.name }}</h4>
+        <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.first }"></ng-container>
+        @if (!matchup.guided && !historical) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.first }"></ng-container> }
+      </div>
+      <span class="vs">VS</span>
+      <div>
+        <h4>{{ matchup.second.name }}</h4>
+        <ng-container *ngTemplateOutlet="players; context: { $implicit: matchup.second }"></ng-container>
+        @if (!matchup.guided && !historical) { <ng-container *ngTemplateOutlet="scores; context: { $implicit: matchup.second }"></ng-container> }
+      </div>
+    </div>
+    @if ((matchup.guided || historical) && (matchup.first.scores.length || matchup.second.scores.length)) {
+      <table class="matchup-scores" aria-label="Matchup game scores">
+        <thead><tr><th scope="col">Game</th><th scope="col">{{ matchup.first.name }}</th><th scope="col">{{ matchup.second.name }}</th></tr></thead>
+        <tbody>
+          @for (game of gameScores(matchup.first, matchup.second); track game.game) {
+            <tr><th scope="row">{{ game.game }}</th><td [class.winning-score]="historical && game.winner === 1">@if (historical && game.winner === 1) { <span class="cdk-visually-hidden">Winning score </span> }{{ game.first || '—' }}</td><td [class.winning-score]="historical && game.winner === 2">@if (historical && game.winner === 2) { <span class="cdk-visually-hidden">Winning score </span> }{{ game.second || '—' }}</td></tr>
+          }
+        </tbody>
+      </table>
+    }
+  </article>
+</ng-template>
+
 <ng-template #players let-team>
   <ul class="players">
     @for (player of team.players; track player.id) {
       <li [class.selected-player]="player.id === playerId()">{{ player.name }}@if (player.top) {
         <span class="top-player" role="img" aria-label="Top player" title="Top player"> ★</span>
       }</li>
-    }
+    } @empty { <li>Player assignments not recorded</li> }
   </ul>
 </ng-template>
 
