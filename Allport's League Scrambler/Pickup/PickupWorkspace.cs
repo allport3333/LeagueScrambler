@@ -61,15 +61,28 @@ public sealed partial class PickupController
         await using var db = new DataContext();
         var session = await db.PickupSessions.FindAsync(id);
         if (session == null || !IsOwner(session)) return NotFound();
+        var roster = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == id)
+            .Select(row => new { row.PlayerId, row.AccountId, row.State, row.Playing, row.SeriesRsvp }).ToListAsync();
+        var unavailable = roster.Where(row => row.PlayerId.HasValue && (row.State != RegistrationState.Confirmed ||
+            (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)))).Select(row => row.PlayerId.Value).ToHashSet();
+        var registeredAccounts = roster.Where(row => row.AccountId.HasValue).ToLookup(row => row.AccountId.Value);
+        var accountIds = registeredAccounts.Select(group => group.Key).ToArray();
+        var links = await db.UsersPlayer.Where(link => accountIds.Contains(link.UserId))
+            .Select(link => new { link.UserId, link.PlayerId }).ToListAsync();
+        foreach (var link in links)
+        {
+            if (registeredAccounts[link.UserId].Any(row => row.PlayerId != link.PlayerId))
+                unavailable.Add(link.PlayerId);
+        }
+        var seriesRoster = session.SeriesId.HasValue
+            ? (await db.PickupSeriesPlayers.Where(row => row.SeriesId == session.SeriesId).Select(row => row.PlayerId).ToListAsync()).ToHashSet()
+            : new HashSet<int>();
         var players = await db.Players.AsNoTracking().OrderBy(p => p.LastName).ThenBy(p => p.FirstName).ThenBy(p => p.Id)
-            .Select(p => new {
-                p.Id, p.FirstName, p.LastName, p.Gender,
-                alreadyAdded = db.PickupRegistrations.Any(r => r.SessionId == id &&
-                    (r.PlayerId == p.Id || db.UsersPlayer.Any(u => u.PlayerId == p.Id && u.UserId == r.AccountId)))
-            }).ToListAsync();
-        return Ok(new { players = players.Select(p => new { p.Id, p.FirstName, p.LastName, p.alreadyAdded,
-            isMale = string.Equals(p.Gender, "Male", StringComparison.OrdinalIgnoreCase) ? (bool?)true
-                : string.Equals(p.Gender, "Female", StringComparison.OrdinalIgnoreCase) ? false : null }) });
+            .Select(p => new { p.Id, p.FirstName, p.LastName, p.Gender }).ToListAsync();
+        return Ok(new { players = players.OrderByDescending(p => seriesRoster.Contains(p.Id)).Select(p =>
+            new { p.Id, p.FirstName, p.LastName, alreadyAdded = unavailable.Contains(p.Id),
+                isMale = string.Equals(p.Gender, "Male", StringComparison.OrdinalIgnoreCase) ? (bool?)true
+                    : string.Equals(p.Gender, "Female", StringComparison.OrdinalIgnoreCase) ? false : null }) });
     }
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/reopen")]
@@ -107,9 +120,44 @@ public sealed partial class PickupController
     private bool CanReopen(PickupSession session) => session?.SeriesId == null && session?.State == SessionState.Cancelled &&
         (IsOwner(session) || User.IsInRole("Admin"));
 
+    [Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("sessions/{id:guid}/sign-in")]
+    public async Task<IActionResult> SignInMode(Guid id)
+    {
+        if (!PickupEnvironment.Enabled) return NotFound();
+        await using var db = new DataContext();
+        var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
+        if (!IsOwner(session)) return NotFound();
+        var roster = await Roster(db, id);
+        return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.AttendanceVersion, session.CheckedInOnly,
+            Locked = session.State is not (SessionState.Published or SessionState.InProgress),
+            Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
+                new { row.Id, row.Name, row.Gender, Present = Eligible(session, row) }) });
+    }
+
+    public sealed record SignInChange(int Version, Guid? PlayerId, bool Present, bool? CheckedInOnly);
+
+    [Authorize, SameOrigin, HttpPut("sessions/{id:guid}/sign-in")]
+    public Task<IActionResult> ChangeSignIn(Guid id, SignInChange input) => Operate(id, async (db, session) =>
+    {
+        if (session.AttendanceVersion != input.Version) return ConflictMessage("Attendance changed. Review the current list and try again.");
+        if (input.CheckedInOnly.HasValue)
+        {
+            if (input.PlayerId.HasValue || session.SeriesId.HasValue) return BadRequest();
+            session.CheckedInOnly = input.CheckedInOnly.Value;
+            return NoContent();
+        }
+        var player = await db.PickupRegistrations.SingleOrDefaultAsync(row => row.Id == input.PlayerId &&
+            row.SessionId == id && row.State == RegistrationState.Confirmed);
+        if (player == null) return NotFound();
+        player.Playing = input.Present;
+        return NoContent();
+    });
+
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/players")]
     public Task<IActionResult> AddPlayers(Guid id, PlayerInput input) => Operate(id, async (db, session) =>
     {
+        if (input.AttendanceVersion.HasValue && input.AttendanceVersion != session.AttendanceVersion)
+            return ConflictMessage("Attendance changed. Review the current list before adding a player.");
         var ids = input.PlayerIds ?? [];
         var guestName = input.GuestName?.Trim();
         if (ids.Length > 80 || ids.Distinct().Count() != ids.Length || (ids.Length == 0 && string.IsNullOrEmpty(guestName)))
@@ -123,15 +171,28 @@ public sealed partial class PickupController
         foreach (var player in known)
         {
             var linked = accounts.Where(a => a.PlayerId == player.Id).ToArray();
-            if (linked.Any(a => existing.Any(r => r.AccountId == a.UserId)) || existing.Any(r => r.PlayerId == player.Id))
+            var matches = existing.Where(r => r.PlayerId == player.Id || linked.Any(a => r.AccountId == a.UserId)).ToArray();
+            if (matches.Length == 1 && matches[0].PlayerId == player.Id && matches[0].State == RegistrationState.Confirmed)
+            {
+                matches[0].Playing = true;
+                continue;
+            }
+            if (matches.Length != 0)
                 return ConflictMessage("A selected player already has a registration. Refresh the player list.");
             var account = linked.Length == 1 ? linked[0] : null;
             var key = string.IsNullOrWhiteSpace(account?.Email) ? Hash(Guid.NewGuid().ToString()) : EmailKey(account.Email);
             if (existing.Any(r => r.EmailKey == key) || additions.Any(r => r.EmailKey == key || account != null && r.AccountId == account.UserId))
                 return ConflictMessage("A selected player's account already has a registration.");
-            additions.Add(NewPlayer(id, (player.FirstName + " " + player.LastName).Trim(), key, player.Id, account?.UserId));
+            var addition = NewPlayer(id, (player.FirstName + " " + player.LastName).Trim(), key, player.Id, account?.UserId);
+            addition.Playing = true;
+            additions.Add(addition);
         }
-        if (!string.IsNullOrEmpty(guestName)) additions.Add(NewPlayer(id, guestName, Hash(Guid.NewGuid().ToString()), null, null));
+        if (!string.IsNullOrEmpty(guestName))
+        {
+            var guest = NewPlayer(id, guestName, Hash(Guid.NewGuid().ToString()), null, null);
+            guest.Playing = true;
+            additions.Add(guest);
+        }
         if (session.Capacity is { } limit && existing.Count(r => r.State == RegistrationState.Confirmed) + additions.Count > limit)
             return ConflictMessage("There are not enough available spots.");
         db.PickupRegistrations.AddRange(additions);
@@ -181,7 +242,7 @@ public sealed partial class PickupController
         return Ok(new { found = previous.HasValue, players = await db.PickupRegistrations.Where(current =>
             current.SessionId == id && current.State == RegistrationState.Confirmed && current.PlayerId.HasValue &&
             db.PickupRegistrations.Any(last => last.SessionId == previous && last.PlayerId == current.PlayerId &&
-                last.Playing == true && last.State == RegistrationState.Confirmed)).Select(row => row.Id).ToListAsync() });
+                (last.Playing ?? last.SeriesRsvp) && last.State == RegistrationState.Confirmed)).Select(row => row.Id).ToListAsync() });
     }
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/lifecycle")]
@@ -290,10 +351,10 @@ public sealed partial class PickupController
     private static Task<List<RosterPlayer>> Roster(DataContext db, Guid id) =>
         db.PickupRegistrations.AsNoTracking().Where(r => r.SessionId == id).OrderBy(r => r.Name).ThenBy(r => r.Id)
             .Select(r => new RosterPlayer(r.Id, r.PlayerId, r.Name, r.State, r.Playing,
-                db.Players.Where(p => p.Id == r.PlayerId).Select(p => p.Gender).FirstOrDefault())).ToListAsync();
+                db.Players.Where(p => p.Id == r.PlayerId).Select(p => p.Gender).FirstOrDefault(), r.SeriesRsvp)).ToListAsync();
 
     private static bool Eligible(PickupSession session, RosterPlayer row) =>
-        row.State == RegistrationState.Confirmed && (row.Playing ?? !session.CheckedInOnly);
+        row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly));
 
     private bool CanRead(PickupSession session, PickupRegistration mine) =>
         CanRead(session) || (session?.State != SessionState.Draft && mine?.State == RegistrationState.Confirmed);
@@ -313,7 +374,7 @@ public sealed partial class PickupController
     private static GameBoard Board(PickupGameSet set) => JsonSerializer.Deserialize<GameBoard>(set.BoardJson);
     private static GameScore[] Scores(PickupGameSet set) => JsonSerializer.Deserialize<GameScore[]>(set.ScoresJson);
 
-    public sealed record PlayerInput(int[] PlayerIds, [StringLength(100)] string GuestName);
+    public sealed record PlayerInput(int[] PlayerIds, [StringLength(100)] string GuestName, int? AttendanceVersion);
     public sealed record AttendanceInput(Guid? PlayerId, bool All, bool Playing, bool? CheckedInOnly);
     public sealed record LifecycleInput(bool Complete);
     public sealed record ReopenInput(bool StartNow, string Start);
@@ -323,6 +384,6 @@ public sealed partial class PickupController
     public sealed record ScoreInput(int Version, GameScore[] Scores);
     public sealed record GameScore(int Matchup, int Game, int First, int Second);
     public sealed record Participant(Guid Id, int? PlayerId, string Name, string Gender);
-    public sealed record RosterPlayer(Guid Id, int? PlayerId, string Name, RegistrationState State, bool? Playing, string Gender);
+    public sealed record RosterPlayer(Guid Id, int? PlayerId, string Name, RegistrationState State, bool? Playing, string Gender, bool SeriesRsvp);
     public sealed record GameBoard(Participant[][] Teams, Participant[] Byes, int GamesPerMatchup, GameOptions Options);
 }

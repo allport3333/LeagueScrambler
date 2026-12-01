@@ -193,6 +193,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             hasLinkedPlayer = LeagueAccess.TryGetAccountId(User, out var accountId)
                 ? (bool?)await db.UsersPlayer.AnyAsync(link => link.UserId == accountId) : null,
             registration = mine?.State,
+            weeklyRegistered = mine?.SeriesRsvp == true,
             registrations
         });
     }
@@ -242,6 +243,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/join")]
     public Task<IActionResult> Join(Guid id, bool waitlist = false) => WithSession(id, async (db, session) =>
     {
+        if (session.SeriesId.HasValue) return await ChangeSeriesRsvp(db, session, true);
         if (!CanRead(session)) return NotFound();
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
         var user = await db.Users.SingleOrDefaultAsync(u => u.UserId == account);
@@ -274,6 +276,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             db.PickupRegistrations.Add(row);
         }
         row.State = await JoiningState(db, session);
+        if (row.State == RegistrationState.Confirmed) row.Playing = true;
         return Ok(new { registration = row.State });
     });
 
@@ -287,7 +290,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         string token = null;
         var result = await WithSession(id, async (db, session) =>
         {
-            if (!CanRead(session)) return NotFound();
+            if (session.SeriesId.HasValue || !CanRead(session)) return NotFound();
             var key = EmailKey(address.Address);
             var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key);
             if (row?.AccountId != null) return Accepted();
@@ -339,6 +342,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             {
                 if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
                 row.State = await JoiningState(db, session);
+                if (row.State == RegistrationState.Confirmed) row.Playing = true;
             }
             row.VerifiedUtc ??= now;
             row.VerificationHash = null;
@@ -359,6 +363,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     [SameOrigin, HttpPost("sessions/{id:guid}/leave")]
     public Task<IActionResult> Leave(Guid id) => WithSession(id, async (db, session) =>
     {
+        if (session.SeriesId.HasValue) return await ChangeSeriesRsvp(db, session, false);
         var row = await FindRegistration(db, id);
         if (!CanRead(session, row)) return NotFound();
         if (row == null) return NotFound();
@@ -379,6 +384,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (row?.State != RegistrationState.PendingApproval) return NotFound();
         if (input.Approve && await CannotJoin(db, session) is { } blocked) return blocked;
         row.State = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
+        if (input.Approve && !session.SeriesId.HasValue) row.Playing = true;
         if (!input.Approve) await PromoteWaitlist(db, session, await Confirmed(db, id));
         return NoContent();
     });
@@ -394,7 +400,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session == null) return NotFound();
         var result = await work(db, session);
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
-        if (session.SeriesId.HasValue && db.Entry(session).State != EntityState.Deleted) session.AttendanceVersion++;
+        if (db.Entry(session).State != EntityState.Deleted) session.AttendanceVersion++;
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return result;
@@ -515,7 +521,11 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (vacancies == 0) return;
         var waiting = await db.PickupRegistrations.Where(row => row.SessionId == session.Id && row.State == RegistrationState.Waitlisted)
             .OrderBy(row => row.CreatedUtc).ThenBy(row => row.Id).Take(vacancies).ToListAsync();
-        foreach (var row in waiting) row.State = ActiveRegistration(session);
+        foreach (var row in waiting)
+        {
+            row.State = ActiveRegistration(session);
+            if (row.State == RegistrationState.Confirmed) row.Playing = true;
+        }
     }
     private static string CookieName(Guid id) => "pickup-guest-" + id.ToString("N");
     private static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

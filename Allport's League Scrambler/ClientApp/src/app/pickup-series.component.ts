@@ -14,10 +14,13 @@ interface Facility {id: number; name: string; city: string; region: string;}
 interface SeriesSettings {
     name: string; sport: string; description: string; venueId: number | null; timeZone: string;
     weekday: number; startTime: string | null; endDate: string | null; durationMinutes: number; status: string;
+    registrationEnabled: boolean;
     defaults: {configurationMode: 'size' | 'count'; teamCount: number; maxTeamSize: number; balanced: boolean; history: string; games: number;};
 }
 interface SeriesDetails extends SeriesSettings {
     id: string; nextDate?: string; manage: boolean; version: number; editManagers: boolean; managerEmails?: string[];
+    joined: boolean; hasLinkedPlayer: boolean; registrationOpen: boolean; facility?: string;
+    weekly?: {id: string; localDate: string; registered: boolean; open: boolean};
     sessions: {id: string; localDate: string; state: number; gameSets: number}[];
     roster?: Player[]; legacyDates?: {date: string; draws: number}[];
 }
@@ -63,7 +66,7 @@ export class PickupSeriesComponent {
     legacy?: LegacyDay;
     form: SeriesSettings = { name: '', sport: 'Wallyball', description: '', venueId: null,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 6, startTime: null, endDate: null,
-        durationMinutes: 120, status: 'Active',
+        durationMinutes: 120, status: 'Active', registrationEnabled: true,
         defaults: {configurationMode: 'size', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1} };
 
     constructor() {
@@ -133,6 +136,25 @@ export class PickupSeriesComponent {
             await this.load();
             this.selectedDate = this.nextDate ?? '';
             this.notice = 'Series settings saved.';
+        });
+    }
+
+    setMembership(joined: boolean): void {
+        if (!joined && !window.confirm('Leave ' + this.details.name + '? Existing weekly signups and attendance will stay saved.')) return;
+        void this.action(async () => {
+            await firstValueFrom(this.http.put(this.endpoint + '/membership', {joined}));
+            if (!this.destroy.destroyed) this.details.joined = joined;
+        });
+    }
+
+    setWeeklyRegistration(registered: boolean): void {
+        const weekly = this.details.weekly;
+        if (!weekly) return;
+        void this.action(async () => {
+            await firstValueFrom(this.http.post('/api/pickup/sessions/' + weekly.id + (registered ? '/join' : '/leave'), {}));
+            if (this.destroy.destroyed) return;
+            weekly.registered = registered;
+            await this.load();
         });
     }
 

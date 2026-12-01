@@ -2,25 +2,28 @@
   <main class="player-mode">
     <header class="player-mode-header">
       <div>
-        <h1>{{ selectedLeague?.leagueName || 'Player Sign In' }}</h1>
+        <h1>{{ pickupAttendance?.name || selectedLeague?.leagueName || 'Player Sign In' }}</h1>
         @if (hasCurrentAttendance && !attendanceError) {
           <p aria-live="polite">
-            {{ availability.attendanceDate | date:'fullDate' }}
+            {{ (pickupAttendance?.localDate || availability?.attendanceDate) | date:'fullDate' }}
             <strong class="availability-badge" [class.locked]="isSignInLocked">
               {{ isSignInLocked ? 'Sign In Locked' : 'Sign In Open' }}
             </strong>
           </p>
-          <ng-container [ngTemplateOutlet]="attendanceStatus"></ng-container>
+          @if (pickupId) {
+            <p>{{ pickupAttendance.players.length }} players · {{ signedInPlayers.length }} signed in</p>
+            @if (!pickupAttendance.checkedInOnly) { <p>Confirmed registrations are included automatically.</p> }
+          } @else { <ng-container [ngTemplateOutlet]="attendanceStatus"></ng-container> }
         }
       </div>
       <div class="sign-in-toolbar">
         @if (fullscreenAvailable) {
           <button mat-stroked-button type="button" (click)="enterFullscreen()">Fullscreen</button>
         }
-        <button mat-flat-button color="primary" type="button" (click)="exitPlayerMode()">Exit Sign In Mode</button>
+        <button mat-flat-button color="primary" type="button" [disabled]="!!pickupId && signingIn" (click)="exitPlayerMode()">Exit Sign In Mode</button>
       </div>
     </header>
-    @if (!selectedLeague) {
+    @if (!selectedLeague && !pickupId) {
       <label for="player-mode-league">Select League</label>
       <select id="player-mode-league" class="form-control" [ngModel]="selectedLeague" (ngModelChange)="onLeagueSelect($event)">
         <option [ngValue]="null" disabled>Choose a league</option>
@@ -34,11 +37,35 @@
       <p role="alert">{{ attendanceError }} <button mat-button (click)="loadAttendance()">Retry</button></p>
     }
     @if (hasCurrentAttendance) {
-      @if (availability.reason && !attendanceError) { <p class="sign-in-reason">{{ availability.reason }}</p> }
+      @if (availability?.reason && !attendanceError) { <p class="sign-in-reason">{{ availability.reason }}</p> }
+      @if (pickupId) {
+        <div class="sign-in-toolbar pickup-sign-in-actions">
+          <label>Gender <select class="form-control" aria-label="Gender" [ngModel]="pickupGender" (ngModelChange)="setPickupGender($event)">
+            <option value="">All players</option><option value="male">Male</option>
+            <option value="female">Female</option><option value="other">Other or unspecified</option>
+          </select></label>
+          <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing" (click)="loadAttendance()">Refresh Attendance</button>
+          @if (!isSignInLocked) {
+            <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing || !!attendanceError"
+              (click)="pickupGuestOpen = !pickupGuestOpen" [attr.aria-expanded]="pickupGuestOpen">Add Walk-In Guest</button>
+            @if (!pickupAttendance.seriesId && !pickupAttendance.checkedInOnly) {
+              <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing || !!attendanceError"
+                (click)="changePickupAttendance({checkedInOnly: true})">Use Checked-In Players Only</button>
+            }
+          }
+        </div>
+        @if (pickupGuestOpen && !isSignInLocked) {
+          <form class="sign-in-toolbar pickup-sign-in-actions" (ngSubmit)="changePickupAttendance({}, pickupGuest.trim())">
+            <label>Guest name<input name="guestName" class="form-control" maxlength="100" [(ngModel)]="pickupGuest" required></label>
+            <button mat-flat-button color="primary" type="submit" [disabled]="signingIn || pickupRefreshing || !pickupGuest.trim()">Add and Sign In</button>
+          </form>
+        }
+        @if (pickupFeedback || signingIn) { <p class="text-center" role="status">{{ signingIn ? 'Saving attendance…' : pickupFeedback }}</p> }
+      }
       <div class="player-mode-body">
-        <section class="roster-panel" aria-label="Player roster">
+        <section class="roster-panel" [attr.aria-label]="pickupId ? 'Available players' : 'Player roster'">
           <div class="roster-search">
-            <label for="roster-search">Find your name</label>
+            <label for="roster-search">{{ pickupId ? 'Search available players' : 'Find your name' }}</label>
             <div>
               <input id="roster-search" #rosterSearch type="search" class="form-control" [value]="search"
                 (input)="searchRoster($any($event.target).value)" autocomplete="off">
@@ -258,7 +285,7 @@
         </span>
         @if (canRemoveFromTilePanel(player)) {
           <button mat-icon-button type="button" [attr.aria-label]="'Remove ' + player.firstName + ' ' + player.lastName + ' from sign-in'"
-            [disabled]="isSignInLocked || signingIn || bulkBusy" (click)="unselectPlayer(player)">
+            [disabled]="isSignInLocked || signingIn || bulkBusy || (!!pickupId && (pickupRefreshing || !!attendanceError))" (click)="unselectPlayer(player)">
             <mat-icon aria-hidden="true">close</mat-icon>
           </button>
         }

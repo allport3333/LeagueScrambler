@@ -18,6 +18,7 @@ public sealed class PickupSeries
     public DateOnly? EndDate { get; set; }
     public int DurationMinutes { get; set; }
     public string Status { get; set; }
+    public bool RegistrationEnabled { get; set; } = true;
     public string DefaultsJson { get; set; }
     [ConcurrencyCheck] public int Version { get; set; }
 }

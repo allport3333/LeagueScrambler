@@ -2,7 +2,7 @@ import { Location } from '@angular/common';
 import { Component, inject, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { backgroundPageRequest, PageReadiness } from '../page-readiness';
-import { BehaviorSubject, combineLatest, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
+import { BehaviorSubject, combineLatest, firstValueFrom, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
 import { AttendanceLive } from './attendance-live.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialogRef, MatDialog } from '@angular/material/dialog';
@@ -19,6 +19,16 @@ import { Player } from '../data-models/player.model';
 import { LoginService } from '../services/login.service';
 import { LeagueService } from '../services/league.service';
 import { AuthService } from '../auth.service';
+
+interface PickupAttendance {
+    name: string;
+    localDate: string;
+    seriesId?: string;
+    attendanceVersion: number;
+    checkedInOnly: boolean;
+    locked: boolean;
+    players: {id: string; name: string; gender: string | null; present: boolean}[];
+}
 
 interface BulkAttendancePreview {
     leagueName: string;
@@ -60,6 +70,16 @@ export class SignInComponent implements OnInit {
     }
 
     readonly playerMode = this.route.snapshot.data['playerMode'] === true;
+    readonly pickupId = this.route.snapshot.data['pickupSignIn'] ? this.route.snapshot.paramMap.get('sessionId') : null;
+    pickupAttendance?: PickupAttendance;
+    pickupGender = '';
+    pickupGuestOpen = false;
+    pickupGuest = '';
+    pickupFeedback = '';
+    pickupRefreshing = false;
+    // Only the occurrence's registration UUID is sent to Pickup. Tile numbers are display keys.
+    private pickupRegistrationIds = new Map<number, string>();
+
     private readonly routeDate = this.route.snapshot.queryParamMap.get('date');
     calendar?: {today: string; dates: string[]};
     selectedDate = '';
@@ -138,6 +158,10 @@ export class SignInComponent implements OnInit {
     }
 
     ngOnInit() {
+        if (this.pickupId) {
+            void this.loadPickupAttendance();
+            return;
+        }
         this.loadLeagues();
         combineLatest([this.authService.isLoggedIn$, this.attendanceLeague]).pipe(
             switchMap(([loggedIn, leagueId]) => {
@@ -259,6 +283,11 @@ export class SignInComponent implements OnInit {
     }
 
     selectPlayer(player: any): void {
+        if (this.pickupId) {
+            const playerId = this.pickupRegistrationIds.get(player.id);
+            if (playerId) void this.changePickupAttendance({playerId, present: true});
+            return;
+        }
         if (this.isSignInLocked) {
             this.snackBar.open('Sign-in is currently locked.', 'Close', {
                 duration: 3000,
@@ -285,6 +314,12 @@ export class SignInComponent implements OnInit {
     }
 
     unselectPlayer(player: any, isFromButton: boolean = false): void {
+        if (this.pickupId) {
+            const playerId = this.pickupRegistrationIds.get(player.playerId);
+            if (playerId) this.openConfirmationDialog(`Remove ${player.firstName.trim()} from sign-in?`,
+                () => void this.changePickupAttendance({playerId, present: false}));
+            return;
+        }
         if (this.isSignInLocked) {
             this.openDialog('Sign-in is currently locked.');
             return;
@@ -326,6 +361,7 @@ export class SignInComponent implements OnInit {
     }
 
     canRemoveFromTilePanel(player: PlayerSignInResult): boolean {
+        if (this.pickupId) return !!this.pickupAttendance && !this.pickupAttendance.locked;
         return this.playerIdentityReady && (this.canManageAttendance ||
             (this.isLoggedIn && player.playerId === this.currentPlayerId));
     }
@@ -378,6 +414,13 @@ export class SignInComponent implements OnInit {
     }
 
     loadAttendance(background = false): void {
+        if (this.pickupId) {
+            if (!this.signingIn && !this.pickupRefreshing) {
+                this.pickupFeedback = '';
+                void this.loadPickupAttendance();
+            }
+            return;
+        }
         const context = background ? backgroundPageRequest() : undefined;
         const league = this.selectedLeague;
         this.attendanceRequest?.unsubscribe();
@@ -415,7 +458,89 @@ export class SignInComponent implements OnInit {
         });
     }
 
-    get hasCurrentAttendance(): boolean { return this.selectedLeague?.id === this.loadedLeague && this.availability?.attendanceDate === (this.selectedDate || this.availability?.attendanceDate); }
+    private async loadPickupAttendance(): Promise<boolean> {
+        if (this.pickupRefreshing) return false;
+        this.pickupRefreshing = true;
+        this.attendanceLoading = !this.pickupAttendance;
+        this.attendanceError = '';
+        try {
+            const result = await firstValueFrom(this.http.get<PickupAttendance>(this.pickupSignInEndpoint)
+                .pipe(takeUntilDestroyed(this.destroyRef)));
+            if (this.destroyRef.destroyed) return false;
+            this.pickupAttendance = result;
+            this.isSignInLocked = result.locked;
+            this.pickupRegistrationIds.clear();
+            const players = result.players.map((player, index) => {
+                const id = index + 1;
+                this.pickupRegistrationIds.set(id, player.id);
+                return {id, firstName: player.name, lastName: '', gender: player.gender, present: player.present};
+            });
+            this.players = players.filter(player => !player.present);
+            this.signedInPlayers = players.filter(player => player.present).map(player => ({
+                ...player, leagueId: 0, playerId: player.id, playerSignInId: player.id, dateTime: result.localDate
+            }));
+            this.maleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'male').length;
+            this.femaleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'female').length;
+            this.searchRoster(this.search);
+            return true;
+        } catch (error) {
+            if (!this.destroyRef.destroyed) {
+                this.attendanceError = error.status === 401 || error.status === 404
+                    ? 'This Pickup Sign In Mode is available to authorized organizers and managers.'
+                    : 'Could not load Pickup attendance. Try again.';
+            }
+            return false;
+        } finally {
+            this.pickupRefreshing = false;
+            this.attendanceLoading = false;
+        }
+    }
+
+    private get pickupSignInEndpoint(): string { return '/api/pickup/sessions/' + this.pickupId + '/sign-in'; }
+
+    async changePickupAttendance(change: {playerId?: string; present?: boolean; checkedInOnly?: boolean}, guestName?: string): Promise<void> {
+        const state = this.pickupAttendance;
+        if (!state || state.locked || this.signingIn || this.pickupRefreshing || this.attendanceError) return;
+        this.signingIn = true;
+        this.pickupFeedback = '';
+        try {
+            const request = guestName
+                ? this.http.post('/api/pickup/sessions/' + this.pickupId + '/players',
+                    {guestName, attendanceVersion: state.attendanceVersion})
+                : this.http.put(this.pickupSignInEndpoint, {...change, version: state.attendanceVersion});
+            await firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)));
+            if (guestName) {
+                this.pickupGuest = '';
+                this.pickupGuestOpen = false;
+            }
+            if (await this.loadPickupAttendance())
+                this.pickupFeedback = guestName ? 'Walk-in signed in.' : 'Attendance saved.';
+        } catch (error) {
+            if (this.destroyRef.destroyed) return;
+            if (error.status === 409 || error.status === 404) await this.loadPickupAttendance();
+            this.pickupFeedback = error.error?.message || 'Could not save Pickup attendance. Try again.';
+        } finally {
+            this.signingIn = false;
+        }
+    }
+
+    setPickupGender(gender: string): void {
+        this.pickupGender = gender;
+        this.rosterPage = 1;
+        this.searchRoster(this.search);
+    }
+
+    private matchesPickupGender(gender: string | null): boolean {
+        const value = gender?.toLowerCase();
+        return !this.pickupId || !this.pickupGender || value === this.pickupGender ||
+            (this.pickupGender === 'other' && value !== 'male' && value !== 'female');
+    }
+
+    get hasCurrentAttendance(): boolean {
+        if (this.pickupId) return !!this.pickupAttendance;
+        return this.selectedLeague?.id === this.loadedLeague &&
+            this.availability?.attendanceDate === (this.selectedDate || this.availability?.attendanceDate);
+    }
 
     private updateAttendance(records: PlayerSignInResult[]): void {
         const signedIn = new Map<number, PlayerSignInResult>();
@@ -515,10 +640,10 @@ export class SignInComponent implements OnInit {
 
     get filteredSignedIn(): PlayerSignInResult[] {
         const terms = this.signedInSearch.trim().toLocaleLowerCase().split(/\s+/);
-        return this.signedInSearch ? this.signedInPlayers.filter(player => {
+        return this.signedInPlayers.filter(player => {
             const name = `${player.firstName} ${player.lastName}`.toLocaleLowerCase();
-            return terms.every(term => name.includes(term));
-        }) : this.signedInPlayers;
+            return this.matchesPickupGender(player.gender) && terms.every(term => name.includes(term));
+        });
     }
 
     reviewBulk(operation: 'sign-in' | 'remove'): void {
@@ -573,7 +698,7 @@ export class SignInComponent implements OnInit {
         const terms = value.trim().toLocaleLowerCase().split(/\s+/);
         this.visibleRoster = this.players.filter(player => {
             const name = `${player.firstName} ${player.lastName}`.toLocaleLowerCase();
-            return terms.every(term => name.includes(term));
+            return this.matchesPickupGender(player.gender) && terms.every(term => name.includes(term));
         });
         this.fitRoster();
     }
@@ -651,6 +776,7 @@ export class SignInComponent implements OnInit {
     }
 
     canSignInFromTile(player: Player): boolean {
+        if (this.pickupId) return !!this.pickupAttendance && !this.isSignInLocked && !this.attendanceError && !this.signingIn && !this.pickupRefreshing;
         return this.playerIdentityReady && !this.isSignInLocked && !this.attendanceError && !this.signingIn
             && (this.userRole !== 'Player' || player.id === this.playerId);
     }
@@ -662,6 +788,10 @@ export class SignInComponent implements OnInit {
 
     async exitPlayerMode(): Promise<void> {
         if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+        if (this.pickupId) {
+            await this.router.navigate(['/pickup', this.pickupId], {queryParams: {tab: 'Players'}, replaceUrl: true});
+            return;
+        }
         const leagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
         const date = this.route.snapshot.queryParamMap.get('wizardDate');
         if (Number.isSafeInteger(leagueId) && leagueId > 0 && leagueId === this.selectedLeague?.id &&

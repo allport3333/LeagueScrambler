@@ -6,6 +6,7 @@
     <header>
       <h1>{{ item.name }}</h1>
       <p>Recurring every {{ weekdays[item.weekday] }} · {{ item.sport }} · {{ item.status }}</p>
+      @if (item.facility) { <p>{{ item.facility }}</p> }
       @if (item.description) { <p>{{ item.description }}</p> }
       @if (nextDate; as next) {
         <p>Next eligible session <strong>{{ next + 'T12:00:00' | date:'fullDate' }}</strong>
@@ -34,6 +35,46 @@
         }
       }
     </header>
+    @if (!item.manage) {
+      <section class="panel" aria-label="Pickup registration" [attr.aria-busy]="busy">
+        <h2>Registration</h2>
+        @if ((signedIn | async) === true) {
+          @if (item.hasLinkedPlayer) {
+            <p role="status"><strong>{{ item.joined ? 'Joined' : item.registrationOpen ? 'Not Joined' : 'Registration Closed' }}</strong></p>
+            <div class="series-actions">
+              @if (item.joined) {
+                <button type="button" [disabled]="busy" (click)="setMembership(false)">Leave {{ item.name }}</button>
+              } @else if (item.registrationOpen) {
+                <button type="button" class="primary" [disabled]="busy" (click)="setMembership(true)">Join {{ item.name }}</button>
+              }
+            </div>
+            @if (item.weekly; as weekly) {
+              <h3>{{ weekly.localDate + 'T12:00:00' | date:'fullDate' }}</h3>
+              @if (weekly.registered) {
+                <p role="status">Signed up to play.</p>
+                <div class="series-actions">
+                  @if (weekly.open) {
+                    <button type="button" [disabled]="busy" (click)="setWeeklyRegistration(false)">Cancel Weekly Signup</button>
+                  }
+                  <a [routerLink]="['/pickup', weekly.id]">View Session Details</a>
+                </div>
+              } @else if (weekly.open && item.registrationOpen && item.joined) {
+                <button type="button" class="primary" [disabled]="busy" (click)="setWeeklyRegistration(true)">Sign Up for This {{ weekdays[item.weekday] }}</button>
+              } @else if (!weekly.open || !item.registrationOpen) {
+                <p>Weekly registration is closed.</p>
+              }
+            } @else if (item.registrationOpen && item.joined) {
+              <p>Weekly signup opens when the organizer starts the dated session.</p>
+            }
+          } @else {
+            <p>Link your player profile from <a routerLink="/">Home</a> to register.</p>
+          }
+        } @else {
+          <a routerLink="/" [queryParams]="{toggleLoginForm: true, returnTo: '/pickup/series/' + item.id}">Sign in to register</a>
+        }
+        @if (busy) { <p role="status">Saving registration…</p> }
+      </section>
+    }
     @if (section === 'history' || !item.manage && item.sessions.length) {
       <section class="panel">
         <h2>Session History</h2>
@@ -114,6 +155,7 @@
         <label>Start time <input name="time" type="time" [(ngModel)]="form.startTime"></label>
         <label>End date <input name="endDate" type="date" [(ngModel)]="form.endDate"></label>
         <label>Duration in minutes <input name="duration" type="number" min="30" max="720" [(ngModel)]="form.durationMinutes" required></label>
+        <label><input type="checkbox" name="registrationEnabled" [(ngModel)]="form.registrationEnabled"> Allow player self-registration</label>
         <label>Series status <select name="status" [(ngModel)]="form.status"><option>Active</option><option>Paused</option><option>Archived</option></select></label>
         <label class="wide">Description <textarea name="description" maxlength="1200" [(ngModel)]="form.description"></textarea></label>
         <div class="wide">

@@ -1,17 +1,59 @@
 @if (error) { <p class="feedback" role="alert">{{ error }}</p> }
+<ng-template #tvTemplate>
+  <section class="pickup-tv" #stage>
+    <header>
+      <h2>{{ session.name }}</h2>
+      <p>{{ sessionDate }} &middot; {{ tvSet ? 'Game Set ' + tvSet.number : 'Proposed Teams' }}</p>
+      <div class="tv-controls">
+        @if (data?.sets?.length) {
+          <label>Game Set <select [ngModel]="tvSet?.id ?? ''" (ngModelChange)="selectTvSet($event)">
+            @if (preview) { <option value="">Proposed Teams</option> }
+            @for (set of data.sets; track set.id) { <option [value]="set.id">Game Set {{ set.number }}</option> }
+          </select></label>
+        }
+        <button type="button" (click)="watchTvDraw()">Watch the Draw</button>
+        <button type="button" (click)="toggleTvFullscreen(stage)">{{ tvFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen' }}</button>
+        <button type="button" (click)="closeTv()">Close View</button>
+      </div>
+      @if (tvError) { <p role="status">{{ tvError }}</p> }
+    </header>
+    @if (tvBoard; as board) {
+      <div class="tv-matchups" [class.tv-dense]="board.teams.length > 8">
+        @for (pair of matchups(board.teams); track $index; let i = $index) {
+          <article>
+            <h3>Matchup {{ i + 1 }}</h3>
+            <div class="tv-opponents">
+              @for (roster of [pair.first, pair.second]; track $index) {
+                <section><h4>Team {{ i * 2 + $index + 1 }}</h4>
+                  <ul>@for (player of roster; track player.id) { <li>{{ player.name }}</li> }</ul>
+                </section>
+              }
+            </div>
+          </article>
+        }
+      </div>
+      @if (board.byes.length) {
+        <p class="tv-byes"><strong>Sitting out</strong> &middot;
+          @for (player of board.byes; track player.id) { {{ player.name }}{{ $last ? '' : ', ' }} }
+        </p>
+      }
+    }
+  </section>
+</ng-template>
 @if (data; as workspace) {
   @if (session.owner || session.canReopen || session.canDelete || workspace.sets) {
     <section class="workspace">
       @if (session.owner || workspace.sets) { <div class="session-counts" aria-label="Session summary">
-        <span><strong>{{ session.confirmed }}</strong> Registered Players</span>
-        <span><strong>{{ workspace.playing }}</strong> Playing Today</span>
-        <span><strong>{{ workspace.gameSets }}</strong> Game Sets</span>
+        @if (tab !== 'Players') {
+          <span><strong>{{ workspace.playing }}</strong> Players</span>
+          <span><strong>{{ workspace.gameSets }}</strong> Game Sets</span>
+        }
       @if (active && tab !== 'Session Settings') {
         <div class="session-lifecycle">
           @if (session.state === 1) {
             <button type="button" class="primary" [disabled]="busy" (click)="startPlaying()">Start Playing</button>
           } @else if (session.state === 2) {
-            <button type="button" [disabled]="busy || attendanceDirty" (click)="completeSession()">Complete Session</button>
+            <button type="button" [disabled]="busy" (click)="completeSession()">Complete Session</button>
           }
         </div>
       }
@@ -28,73 +70,55 @@
       <div class="active-panel" id="pickup-active-panel" [attr.role]="tabs.length ? 'tabpanel' : null"
         [attr.aria-labelledby]="tabs.length ? tabId(tab) : null">
       @if (tab === 'Players' && session.owner) {
-        <h2 class="players-heading">Players</h2>
-        <div class="player-totals">
-          <span>{{ session.confirmed }} registered</span>
-          <span>{{ workspace.playing }} playing</span>
-          <span>{{ session.confirmed - workspace.playing }} not playing</span>
-          <span>{{ verifying.length }} pending verification</span>
-        </div>
+        <h2 class="players-heading">{{ workspace.playing }} {{ workspace.playing === 1 ? 'Player' : 'Players' }}</h2>
         @if (active) {
           <div class="player-toolbar">
-            <button type="button" (click)="browse()" [disabled]="busy">Add Players</button>
-            @if (session.seriesId) {
-              <button type="button" [disabled]="busy || !session.confirmed" (click)="draftAll(true)">Select All</button>
-              <button type="button" [disabled]="busy" (click)="draftAll(false)">Clear Selection</button>
-              <button type="button" [disabled]="busy" (click)="copyAttendance()">Copy Last Session's Attendance</button>
-            } @else {
-              <button type="button" (click)="setAttendance({all: true, playing: true})"
-                [disabled]="busy || !session.confirmed">Mark All Playing</button>
-            }
-            <button type="button" [attr.aria-expanded]="guestOpen" (click)="guestOpen = !guestOpen">Add Walk In Guest</button>
+            <button type="button" class="primary" [disabled]="busy" (click)="browse()">Add Players</button>
+            <a class="primary" [routerLink]="busy ? null : ['/pickup', session.id, 'sign-in']" [attr.aria-disabled]="busy ? 'true' : null">Open Sign In Mode</a>
+            <button type="button" class="primary" [disabled]="busy || workspace.playing < 2" (click)="selectTab('Scramble Teams')">Scramble Teams</button>
           </div>
-          @if (session.seriesId) {
+          <details class="player-tools">
+            <summary>More Player Actions</summary>
             <div class="player-toolbar">
-              <label>Search players <input [(ngModel)]="attendanceSearch"></label>
-              <label>Attendance <select [(ngModel)]="attendanceFilter"><option value="all">All</option><option value="present">Present</option><option value="absent">Absent</option></select></label>
-              <span>{{ attendance.size }} present{{ attendanceDirty ? ' · Unsaved' : '' }}</span>
-              <button type="button" class="primary" [disabled]="busy || !attendanceDirty" (click)="saveAttendance()">Save Attendance</button>
-              @if (attendanceDirty) { <button type="button" [disabled]="busy" (click)="attendanceDirty = false; mutateAttendanceReload()">Discard Draft</button> }
+              <button type="button" [disabled]="busy" (click)="refreshOnFocus()">Refresh Players</button>
+              @if (session.seriesId) {
+                <button type="button" [disabled]="busy" (click)="copyAttendance()">Copy Last Session&#39;s Attendance</button>
+                <a [routerLink]="['/pickup/series', session.seriesId]">Manage Recurring Roster</a>
+              }
+              <button type="button" [attr.aria-expanded]="guestOpen" (click)="guestOpen = !guestOpen">Add Walk In Guest</button>
+              @if (tabs.includes('Invite Players')) {
+                <button type="button" (click)="selectTab('Invite Players')">Invite Players</button>
+              }
             </div>
-          } @else {
-          <label class="choice eligibility-choice"><input type="checkbox" [checked]="workspace.checkedInOnly" [disabled]="busy"
-              (change)="setAttendance({checkedInOnly: $any($event.target).checked})">
-              <span><strong>Use Checked In Players Only</strong><small>Only checked in players will be included in the next scramble.</small></span>
-          </label>
-          }
-          @if (guestOpen) {
-            <div class="picker"><label>Walk-in guest name<input maxlength="100" [(ngModel)]="guestName"></label>
-              <button type="button" [disabled]="busy || !guestName.trim()" (click)="mutate('/players', {guestName}, 'POST', clearGuest)">Add Guest</button>
-            </div>
-          }
+            @if (guestOpen) {
+              <div class="picker"><label>Walk-in guest name<input maxlength="100" [(ngModel)]="guestName"></label>
+                <button type="button" [disabled]="busy || !guestName.trim()" (click)="mutate('/players', {guestName}, 'POST', clearGuest)">Add Guest</button>
+              </div>
+            }
+            @for (player of participants; track player.id) {
+              @if (player.state === 1) {
+                <p>{{ player.name }}
+                  <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: true})">Approve</button>
+                  <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: false})">Decline</button>
+                </p>
+              }
+            }
+            @if (verifying.length) {
+              <h3>Pending Verification</h3>
+              <ul>@for (guest of verifying; track guest.id) { <li>{{ guest.name }}</li> }</ul>
+            }
+          </details>
         }
         <div class="pickup-roster">
-        @for (player of (session.seriesId ? visibleParticipants : participants); track player.id) {
-          <article class="player-line" [ngClass]="genderClass(player)">
-            <strong class="player-name">{{ player.name }}</strong>
-            <span class="player-status">{{ player.state === 2 ? (playing(player) ? 'Playing' : 'Not Playing') : statuses[player.state] }}</span>
-            @if (active && player.state === 2 && session.seriesId) {
-              <label class="dated-player-choice"><input type="checkbox" [attr.aria-label]="'Present: ' + player.name" [checked]="attendance.has(player.id)"
-                [disabled]="busy" (change)="markDraft(player.id, $any($event.target).checked)"> Present</label>
-            } @else if (active && player.state === 2) {
-              <button type="button" [disabled]="busy" [attr.aria-label]="'Mark ' + player.name + (playing(player) ? ' not playing' : ' playing')"
-                (click)="setAttendance({playerId: player.id, playing: !playing(player)})">{{ playing(player) ? 'Mark Not Playing' : 'Mark Playing' }}</button>
-            }
-            @if (active && player.state === 1) {
-              <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: true})">Approve</button>
-              <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: false})">Decline</button>
-            }
-          </article>
-        } @empty { <p class="roster-empty">No players have joined yet.</p> }
+          @for (player of presentPlayers; track player.id) {
+            <article class="player-line" [ngClass]="genderClass(player)">
+              <strong class="player-name">{{ player.name }}</strong>
+              @if (active) {
+                <button type="button" [disabled]="busy" [attr.aria-label]="'Remove ' + player.name" (click)="removePlayer(player)">Remove</button>
+              }
+            </article>
+          } @empty { <p class="roster-empty">No players have joined this session yet.</p> }
         </div>
-      }
-
-      @if (tab === 'Players' && session.owner && verifying.length) {
-        <section class="verification-list" aria-labelledby="pickup-verification">
-          <h3 id="pickup-verification">Pending Verification</h3>
-          <p>These guests will be eligible after verifying their email and receiving confirmation.</p>
-          <ul>@for (guest of verifying; track guest.id) { <li>{{ guest.name }}</li> }</ul>
-        </section>
       }
 
       @if (tab === 'Scramble Teams' && active) {
@@ -174,6 +198,7 @@
           }
           <div class="workspace-actions">
             <button type="button" class="primary" [disabled]="busy || previewStale || previewConfigurationChanged" (click)="saveTeams()">Save Teams to Pickup Session</button>
+            <button type="button" (click)="openTv()">View Scramble</button>
             <button type="button" (click)="confirmDiscardPreview()">Discard Preview</button>
           </div>
         }
@@ -197,6 +222,7 @@
                 @if (onTeam(set.board.byes, mine)) { <p><strong>Your assignment: Sitting out</strong></p> }
               }
               <div class="workspace-actions">
+                <button type="button" class="primary" (click)="openTv(set)">View Scramble</button>
                 <button type="button" (click)="print(set)">Print Teams</button>
                 @if (active) {
                   <button type="button" (click)="startScores(set)">{{ set.scores.length ? 'Edit Scores' : 'Enter Scores' }}</button>

@@ -193,7 +193,10 @@
       @if (game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }
       @if (game.state === 4) { <p class="registration-note">Session cancelled. Previous registrations are preserved.</p> }
       <ng-template #registrationActions>
-      @if (game.state !== 4) {
+      @if (game.seriesId) {
+        @if (game.weeklyRegistered) { <p role="status">Signed up to play.</p> }
+        <a [routerLink]="['/pickup/series', game.seriesId]">Manage Registration on the Recurring Series</a>
+      } @else if (game.state !== 4) {
       @if (game.capacity != null) { <p>{{ game.capacity - game.confirmed }} spots open</p> }
       @if (verificationPending) { <p role="status">Check your email for a verification link. If you already have a League Hub account, sign in to join.</p> }
       @if (game.registration != null) { <p role="status">Your registration: <strong>{{ statuses[game.registration] }}</strong></p> }

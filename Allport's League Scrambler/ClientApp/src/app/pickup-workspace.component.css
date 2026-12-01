@@ -75,3 +75,49 @@
 .workspace .danger-action { color: var(--hub-loss-text, #861d2c); border-color: currentColor; }
 .dated-player-choice { display: inline-flex; align-items: center; justify-content: flex-start; gap: .45rem; min-height: 2.5rem; margin: 0; }
 .dated-player-choice input[type="checkbox"] { width: 1.1rem; height: 1.1rem; min-height: 0; flex: none; }
+.pickup-sign-in-launch { justify-content: center; }
+.pickup-sign-in-launch a { display: inline-flex; align-items: center; min-height: 44px; padding: .55rem .9rem; border-radius: .35rem; }
+.pickup-sign-in-launch a:not([href]) { opacity: .65; pointer-events: none; }
+.player-tools { margin: .75rem auto 1rem; text-align: center; }
+.player-tools summary { cursor: pointer; }
+.player-toolbar a.primary { display: inline-flex; align-items: center; padding: .55rem .85rem; border-radius: .4rem; text-decoration: none; }
+.pickup-tv {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: clamp(.75rem, 2vw, 2rem);
+  background: #101720;
+  color: #f5f8fc;
+  text-align: center;
+  color-scheme: dark;
+}
+.pickup-tv h2 { margin: 0; font-size: clamp(1.75rem, 4vw, 4rem); overflow-wrap: anywhere; }
+.pickup-tv header p { margin: .25rem 0 .65rem; font-size: clamp(1rem, 1.7vw, 1.75rem); }
+.tv-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem; margin: 0 auto 1rem; }
+.pickup-tv .tv-controls button, .pickup-tv .tv-controls select {
+  min-height: 2.5rem;
+  padding: .25rem .6rem;
+  background: #29445e;
+  border: 1px solid #7294b3;
+  color: #fff;
+}
+.pickup-tv .tv-controls :is(button, select):focus-visible { outline: 2px solid #a8d8ff; outline-offset: 2px; }
+.tv-matchups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  gap: clamp(.5rem, 1vw, 1rem);
+  max-width: 110rem;
+  margin-inline: auto;
+}
+.tv-matchups.tv-dense { grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); }
+.tv-matchups:has(> article:only-child) { max-width: 70rem; }
+.tv-matchups article { background: #1e2b3b; border: 1px solid #59718b; border-radius: .55rem; padding: .65rem; }
+.tv-matchups h3 { margin: 0 0 .4rem; font-size: clamp(1.15rem, 2.4vw, 2rem); }
+.tv-opponents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.tv-opponents section { background: #111e2c; border-radius: .35rem; padding: .35rem; }
+.tv-opponents h4 { margin: 0 0 .25rem; color: #a8d8ff; font-size: clamp(1rem, 1.6vw, 1.5rem); }
+.tv-opponents ul { padding: 0; margin: 0; list-style: none; }
+.tv-opponents li { overflow-wrap: anywhere; font-size: clamp(1.05rem, 2.2vw, 2.35rem); line-height: 1.18; }
+.tv-dense .tv-opponents li { font-size: clamp(1rem, 1.55vw, 1.7rem); }
+.tv-byes { font-size: clamp(1.05rem, 1.6vw, 1.65rem); overflow-wrap: anywhere; }

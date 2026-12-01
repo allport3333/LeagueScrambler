@@ -197,6 +197,8 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                 loadComponent: () => import('./pickup-series.component').then(m => m.PickupSeriesComponent) },
             { path: 'pickup/series/:seriesId', canDeactivate: [(component: {canLeave(): boolean}) => component.canLeave()],
                 loadComponent: () => import('./pickup-series.component').then(m => m.PickupSeriesComponent) },
+            { path: 'pickup/:sessionId/sign-in', component: SignInComponent, data: {playerMode: true, pickupSignIn: true},
+                canDeactivate: [(component: SignInComponent) => !component.signingIn] },
             { path: 'pickup/:sessionId', canDeactivate: [(component: {canLeave(): boolean}) => component.canLeave()], loadComponent: () => import('./pickup.component').then(m => m.PickupComponent) },
             { path: 'tournament', canActivate: [requireSignedInTournament], loadComponent: () => import('./tournament-landing.component').then(m => m.TournamentLandingComponent) },
             { path: 'tournament/:leagueId', data: { tournamentContext: true }, canDeactivate: [(component: { canLeave(): Promise<boolean> }) => component.canLeave()], canActivate: [requireSignedInTournament], loadComponent: () => import('./tournament-center.component').then(m => m.TournamentCenterComponent) },

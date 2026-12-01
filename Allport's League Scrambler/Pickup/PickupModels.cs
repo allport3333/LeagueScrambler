@@ -65,6 +65,7 @@ public sealed class PickupRegistration
     [Required, MaxLength(64)] public string EmailKey { get; set; }
     [Required, MaxLength(100)] public string Name { get; set; }
     public bool? Playing { get; set; }
+    public bool SeriesRsvp { get; set; }
     public RegistrationState State { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     public DateTimeOffset? VerifiedUtc { get; set; }

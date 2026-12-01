@@ -156,3 +156,6 @@
 .attendance-date-controls label { flex: 0 1 16rem; min-width: 0; max-width: 100%; margin: 0; }
 .attendance-date-controls p { flex-basis: 100%; text-align: center; }
 .sign-in-toolbar a { max-width: 100%; }
+.pickup-sign-in-actions { align-items: end; }
+.pickup-sign-in-actions label { min-width: 0; max-width: 100%; margin: 0; }
+.pickup-sign-in-actions label select { min-width: 9rem; }

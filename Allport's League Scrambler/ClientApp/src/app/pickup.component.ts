@@ -30,7 +30,7 @@ interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZ
     seriesId?: string; hasStartTime?: boolean; localDate?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
-    registrationOpen: boolean; hasLinkedPlayer?: boolean; registrations?: {id: string; name: string; state: number}[];
+    registrationOpen: boolean; weeklyRegistered?: boolean; hasLinkedPlayer?: boolean; registrations?: {id: string; name: string; state: number}[];
 }
 const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const durations = [60, 90, 120, 180];

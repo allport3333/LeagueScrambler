@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject, Input, Output, EventEmitter, OnChanges, OnDestroy, HostListener } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ChangeDetectionStrategy, Component, inject, Input, Output, EventEmitter, OnChanges, OnDestroy, TemplateRef, ViewChild, HostListener } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { NgClass } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -14,7 +14,7 @@ import { injectConfirmation } from './confirmation-dialog';
 import { TournamentNotifications } from './tournament-notifications.service';
 
 interface Participant { id: string; playerId: number | null; name: string; gender: string | null; }
-interface Registration extends Participant { state: number; playing: boolean | null; }
+interface Registration extends Participant { state: number; playing: boolean | null; seriesRsvp?: boolean; }
 interface Options { configurationMode?: 'size' | 'count'; teamCount: number | null; maxTeamSize: number | null; balanced: boolean; history: string; top: string[]; low: string[]; allowMinimumRepeats: boolean; }
 interface Board { teams: Participant[][]; byes: Participant[]; gamesPerMatchup: number; options: Options; }
 interface Score { matchup: number; game: number; first: number; second: number; }
@@ -29,7 +29,7 @@ interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean
 @Component({
     selector: 'app-pickup-workspace',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, NgClass],
+    imports: [FormsModule, NgClass, RouterLink],
     templateUrl: './pickup-workspace.component.html',
     styleUrls: ['./pickup.component.css', './pickup-workspace.component.css']
 })
@@ -64,61 +64,91 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     priority: Record<string, string> = {};
     options = { configurationMode: 'size' as 'size' | 'count', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1, watch: false };
     drawExclusions = new Set<string>();
-    attendance = new Set<string>();
-    attendanceDirty = false;
-    attendanceSearch = '';
-    attendanceFilter = 'all';
-    private attendanceVersion = 0;
     private previewRequest?: string;
     preview?: Board;
+    @ViewChild('tvTemplate') private tvTemplate?: TemplateRef<unknown>;
+    private tvDialog?: MatDialogRef<unknown>;
+    tvSet?: GameSet;
+    tvFullscreen = false;
+    tvError = '';
 
-    canLeave(): boolean {
-        return !this.attendanceDirty || window.confirm('Discard unsaved attendance?');
-    }
-
-    @HostListener('window:beforeunload', ['$event'])
-    warnAttendance(event: BeforeUnloadEvent): void {
-        if (this.attendanceDirty) event.preventDefault();
-    }
-
-    get visibleParticipants(): Registration[] {
-        const term = this.attendanceSearch.trim().toLowerCase();
-        return this.participants.filter(player => player.name.toLowerCase().includes(term) &&
-            (this.attendanceFilter === 'all' || this.attendance.has(player.id) === (this.attendanceFilter === 'present')));
-    }
-
-    markDraft(id: string, present: boolean): void {
-        if (present) this.attendance.add(id); else this.attendance.delete(id);
-        this.attendanceDirty = true;
-    }
-
-    draftAll(present: boolean): void {
-        this.attendance = new Set(present ? this.participants.filter(player => player.state === 2).map(player => player.id) : []);
-        this.attendanceDirty = true;
-    }
+    canLeave(): boolean { return !this.busy; }
 
     async copyAttendance(): Promise<void> {
-        if (this.busy) return;
+        const id = this.currentId;
+        if (this.busy || !await this.ask({title: 'Copy Previous Attendance?',
+            message: 'Add players from the last completed session to the current playing roster.',
+            action: 'Copy Attendance', dismiss: 'Cancel'}) || id !== this.currentId || this.busy) return;
         this.busy = true;
-        const current = this.currentId;
         try {
             const last = await firstValueFrom(this.http.get<{found: boolean; players: string[]}>(this.endpoint + '/previous-attendance'));
-            if (current !== this.currentId) return;
+            if (id !== this.currentId) return;
             if (!last.found) { this.error = 'No earlier completed series session has attendance to copy.'; return; }
-            this.attendance = new Set(last.players);
-            this.attendanceDirty = true;
-            this.error = '';
-        } catch (error) { if (current === this.currentId) this.error = this.message(error); }
-        finally { if (current === this.currentId) this.busy = false; }
+            const present = [...new Set([...this.presentPlayers.map(player => player.id), ...last.players])];
+            this.busy = false;
+            await this.mutate('/dated-attendance', {version: this.data?.attendanceVersion, present}, 'PUT',
+                () => this.notifications.success('Previous players added.'));
+        } catch (error) {
+            if (id === this.currentId) this.error = this.message(error);
+        } finally {
+            if (id === this.currentId) this.busy = false;
+        }
     }
 
-    mutateAttendanceReload(): void { this.error = ''; void this.load(); }
+    removePlayer(player: Registration): void {
+        void this.mutate('/sign-in', {version: this.data?.attendanceVersion, playerId: player.id, present: false}, 'PUT');
+    }
 
-    saveAttendance(): void {
-        void this.mutate('/dated-attendance', {version: this.attendanceVersion, present: [...this.attendance]}, 'PUT', () => {
-            this.attendanceDirty = false;
-            this.notifications.success('Session attendance saved.');
+    @HostListener('window:focus')
+    refreshOnFocus(): void {
+        if (this.active && this.tab === 'Players' && !this.busy && !this.tvDialog) void this.load();
+    }
+
+    openTv(set?: GameSet): void {
+        if (!this.tvTemplate || this.tvDialog) return;
+        this.tvSet = set;
+        this.tvError = '';
+        this.tvDialog = this.dialogs.open(this.tvTemplate, {width: '100vw', maxWidth: '100vw',
+            height: '100dvh', maxHeight: '100dvh', ariaLabel: 'View Scramble'});
+        this.tvDialog.afterClosed().subscribe(() => {
+            this.tvDialog = undefined;
+            this.tvSet = undefined;
         });
+    }
+
+    get tvBoard(): Board | undefined { return this.tvSet?.board ?? this.preview; }
+
+    selectTvSet(id: string): void { this.tvSet = this.data?.sets?.find(set => set.id === id); }
+
+    @HostListener('document:fullscreenchange')
+    syncTvFullscreen(): void {
+        this.tvFullscreen = document.fullscreenElement?.classList.contains('pickup-tv') ?? false;
+    }
+
+    async toggleTvFullscreen(stage: HTMLElement): Promise<void> {
+        try {
+            if (document.fullscreenElement === stage) await document.exitFullscreen();
+            else await stage.requestFullscreen();
+        } catch {
+            this.tvError = 'Fullscreen is unavailable in this browser.';
+        }
+    }
+
+    closeTv(): void {
+        if (this.tvFullscreen) void document.exitFullscreen().catch(() => {});
+        this.tvDialog?.close();
+    }
+
+    async watchTvDraw(): Promise<void> {
+        const board = this.tvBoard;
+        if (!board) return;
+        if (this.tvFullscreen) await document.exitFullscreen();
+        const players = [...board.teams.flat(), ...board.byes];
+        const ids = new Map(players.map((player, index) => [player.id, index + 1]));
+        const draft = buildScrambleDraft(board.teams.map((team, i) => ({id: i + 1, playerIds: team.map(player => ids.get(player.id))})),
+            board.byes.map(player => ids.get(player.id)), players.map(player => ({id: ids.get(player.id), name: player.name, gender: player.gender ?? undefined})),
+            board.options.top.map(id => ids.get(id)), board.options.low.map(id => ids.get(id)));
+        this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions, data: {draft, pickup: this.session.name}});
     }
     previewStale = false;
     warnings: string[] = [];
@@ -138,10 +168,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.currentId = this.session.id;
             this.data = undefined;
             this.drawExclusions = new Set<string>();
-            this.attendance = new Set<string>();
-            this.attendanceDirty = false;
-            this.attendanceSearch = '';
-            this.attendanceFilter = 'all';
+            this.closeTv();
             this.tab = this.session.owner || this.session.canReopen || this.session.canDelete ? this.savedTab() : 'Teams & Scores';
             if (this.route.snapshot.queryParamMap.has('tab') && this.tabs.includes(this.tab)) this.selectTab(this.tab);
             this.busy = false;
@@ -164,6 +191,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         ++this.request;
         this.playerBrowser?.close();
         this.dialog?.close();
+        this.closeTv();
     }
 
     get tabs(): string[] {
@@ -186,10 +214,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     selectTab(tab: string): void {
-        if (tab !== 'Players' && this.attendanceDirty) {
-            this.error = 'Save or discard attendance before opening another tab.';
-            return;
-        }
         this.tab = tab;
         try { sessionStorage.setItem('pickup-tab-' + this.session.id, tab); } catch { /* Optional resume. */ }
     }
@@ -217,7 +241,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     get verifying(): Registration[] { return (this.data?.players ?? []).filter(player => player.state === 0); }
 
     playing(player: Registration): boolean {
-        return player.state === 2 && (player.playing ?? !this.data?.checkedInOnly);
+        return player.state === 2 && (player.playing ?? (player.seriesRsvp || !this.data?.checkedInOnly));
     }
 
     private async load(): Promise<void> {
@@ -227,10 +251,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             if (request === this.request) {
                 if (!this.data && result.defaults) this.options = {...result.defaults, watch: false};
                 this.data = result;
-                if (!this.attendanceDirty) {
-                    this.attendanceVersion = result.attendanceVersion ?? 0;
-                    this.attendance = new Set(this.presentPlayers.map(player => player.id));
-                }
                 if (this.showLatestOnLoad) {
                     const latest = result.sets?.at(-1);
                     if (latest) this.open.add(latest.id);
@@ -293,6 +313,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     readonly clearGuest = () => { this.guestName = ''; this.notifications.success('Player added.'); };
 
     onTeam(roster: Participant[], id: string): boolean { return roster.some(player => player.id === id); }
+
+    get sessionDate(): string {
+        return new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeZone: this.session.venue.timeZone}).format(new Date(this.session.startsUtc));
+    }
 
     get rescheduleRequired(): boolean {
         return Date.parse(this.session.endsUtc) <= Date.now() ||
@@ -366,7 +390,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         });
     }
 
-    setAttendance(body: object): void { void this.mutate('/attendance', body, 'PUT', () => this.notifications.success('Player attendance updated.')); }
 
     get plannedTeams(): number | null {
         const count = this.eligible.length;

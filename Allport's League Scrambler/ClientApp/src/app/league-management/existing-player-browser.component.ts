@@ -5,7 +5,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { PageLoadingComponent } from '../page-loading.component';
-import { Component, ElementRef, Inject, Input, Optional, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, Inject, Input, Optional, OnDestroy, OnInit, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { Observable, Subscription } from 'rxjs';
 import { timeout } from 'rxjs/operators';
@@ -40,6 +40,7 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
     notice = '';
     blocked = false;
     pending = new Set<number>();
+    private readonly changeDetector = inject(ChangeDetectorRef);
     private reader: Subscription;
     private contextReader: Subscription;
     private closed = false;
@@ -70,7 +71,11 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
                 this.players = response.players;
                 this.loading = false;
                 this.filter();
-            }, () => this.loadFailed());
+                this.changeDetector.markForCheck();
+            }, () => {
+                this.loadFailed();
+                this.changeDetector.markForCheck();
+            });
             return;
         }
         this.reader = this.service.availableLeaguePlayers(this.data.leagueId).pipe(timeout(20000)).subscribe(response => {
@@ -84,10 +89,11 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
     private loadFailed(): void { this.loading = false; this.error = 'Unable to load available players. Please try again.'; }
     filter(): void {
         const words = this.search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-        this.filteredPlayers = this.players.filter(p => {
+        const matches = this.players.filter(p => {
             const name = ((p.firstName || '') + ' ' + (p.lastName || '')).toLocaleLowerCase();
             return (this.gender === 'all' || (this.gender === 'men' ? p.isMale === true : p.isMale === false)) && words.every(word => name.indexOf(word) >= 0);
         });
+        this.filteredPlayers = this.data.pickup ? matches.slice(0, 150) : matches;
     }
     get availableCount(): number { return this.players.filter(player => !player.alreadyAdded).length; }
     setGender(gender: string): void { this.gender = gender; this.filter(); }
@@ -103,10 +109,14 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
         const pickup: PickupPlayerBrowser | undefined = this.data.pickup;
         if (pickup) {
             pickup.add(player.id).subscribe({
-                next: () => this.confirm({player}),
+                next: () => {
+                    this.confirm({player});
+                    this.changeDetector.markForCheck();
+                },
                 error: response => {
                     this.failed(player);
                     if (response.status < 500) this.error = response.error?.message || this.error;
+                    this.changeDetector.markForCheck();
                 }
             });
             return;

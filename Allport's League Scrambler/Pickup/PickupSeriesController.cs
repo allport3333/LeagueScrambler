@@ -19,7 +19,7 @@ public sealed partial class PickupController
     public sealed record SeriesDefaults(string ConfigurationMode, int TeamCount, int MaxTeamSize, bool Balanced, string History, int Games);
     public sealed record SeriesInput([Required, StringLength(100)] string Name, [Required, StringLength(40)] string Sport,
         [StringLength(1200)] string Description, int? VenueId, [Required, StringLength(80)] string TimeZone, int Weekday, TimeOnly? StartTime,
-        DateOnly? EndDate, int DurationMinutes, string Status, SeriesDefaults Defaults, int? Version);
+        DateOnly? EndDate, int DurationMinutes, string Status, SeriesDefaults Defaults, int? Version, bool? RegistrationEnabled);
     public sealed record SeriesDate(DateOnly Date);
     private sealed record OccurrenceDefaults(SeriesDefaults Defaults, string TimeZone, bool HasStartTime);
     private static OccurrenceDefaults Snapshot(PickupSession session) => session.SeriesDefaultsJson == null
@@ -61,6 +61,9 @@ public sealed partial class PickupController
         var manage = CanManageSeries(db, series);
         if (series.Status != "Active" && !manage) return NotFound();
         LeagueAccess.TryGetAccountId(User, out var viewer);
+        var viewerPlayer = await RegistrationPlayer(db, viewer);
+        var joined = viewerPlayer != null && await db.PickupSeriesPlayers.AnyAsync(row => row.SeriesId == id && row.PlayerId == viewerPlayer.Id);
+        var venue = series.VenueId.HasValue ? await db.PickupVenues.FindAsync(series.VenueId.Value) : null;
         var schedule = db.PickupSessions.AsNoTracking().Where(row => row.SeriesId == id);
         var sessions = await schedule.Where(row => manage || row.Visibility == SessionVisibility.Public ||
             db.PickupRegistrations.Any(registration => registration.SessionId == row.Id &&
@@ -80,8 +83,15 @@ public sealed partial class PickupController
         var managerEmails = owner ? await (from member in db.PickupSeriesManagers
                                               join user in db.Users on member.AccountId equals user.UserId
                                               where member.SeriesId == id orderby user.Email select user.Email).ToListAsync() : null;
+        var nextDate = NextDate(series, closedDates);
+        var next = nextDate.HasValue ? await schedule.FirstOrDefaultAsync(row => row.LocalDate == nextDate) : null;
+        var registered = next != null && viewerPlayer != null && await db.PickupRegistrations.AnyAsync(row =>
+            row.SessionId == next.Id && row.PlayerId == viewerPlayer.Id && row.AccountId == viewer && row.SeriesRsvp);
         return Ok(new { series.Id, series.Name, series.Sport, series.Description, series.VenueId, series.TimeZone, series.Weekday,
-            series.StartTime, series.EndDate, series.DurationMinutes, series.Status, NextDate = NextDate(series, closedDates),
+            series.StartTime, series.EndDate, series.DurationMinutes, series.Status, NextDate = nextDate, series.RegistrationEnabled, Facility = venue?.Name,
+            Joined = joined, HasLinkedPlayer = viewerPlayer != null, RegistrationOpen = nextDate.HasValue && series.RegistrationEnabled,
+            Weekly = next == null ? null : new { next.Id, next.LocalDate, Registered = registered,
+                Open = SeriesRsvpOpen(next) },
             Version = manage ? (int?)series.Version : null, Defaults = JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson),
             Manage = manage, EditManagers = owner, ManagerEmails = managerEmails, Sessions = sessions, Roster = roster, LegacyDates = legacyDates });
     }
@@ -300,6 +310,7 @@ public sealed partial class PickupController
         series.EndDate = input.EndDate;
         series.DurationMinutes = input.DurationMinutes;
         series.Status = input.Status;
+        if (input.RegistrationEnabled.HasValue) series.RegistrationEnabled = input.RegistrationEnabled.Value;
         series.DefaultsJson = JsonSerializer.Serialize(options);
         return true;
     }

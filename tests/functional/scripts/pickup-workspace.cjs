@@ -99,25 +99,19 @@ withPickupTestHost(async origin => {
             assert(structure.slice(0, 3).every(width => width >= 1));
             if (count >= 12) assert(structure[3] >= (width >= 1366 ? 3 : 2), JSON.stringify({width, structure}));
 
-            const layout = await organizer.locator('.eligibility-choice').evaluate(label => {
-                const title = label.querySelector('strong');
-                const input = label.querySelector('input');
-                const range = document.createRange();
-                range.selectNodeContents(title);
-                const titleRects = Array.from(range.getClientRects());
-                const button = label.previousElementSibling.querySelector('button');
-                const computed = [title, title.parentElement, input, label, label.parentElement, label.parentElement.parentElement].map(node => {
-                    const style = getComputedStyle(node);
-                    return [node.tagName, node.className, node.getBoundingClientRect().width, style.display, style.width, style.minWidth, style.maxWidth, style.flex, style.wordBreak];
-                });
-                return {computed, height: label.getBoundingClientRect().height, titleLines: titleRects.length,
-                    checkboxOffset: titleRects[0].left - input.getBoundingClientRect().right,
-                    buttonOffset: label.getBoundingClientRect().top - button.getBoundingClientRect().bottom,
-                    overflows: document.documentElement.scrollWidth > innerWidth,
-                    outside: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1 && el.getBoundingClientRect().height).slice(0, 12).map(el => [el.tagName, el.className, el.getBoundingClientRect().right])};
-            });
-            assert(layout.height < 100 && layout.titleLines <= 2 && layout.checkboxOffset >= 2 &&
-                layout.buttonOffset < 65 && !layout.overflows, JSON.stringify({width, theme, count, layout}));
+            const toolbar = organizer.locator('.active-panel .player-toolbar').first();
+            await expect(toolbar.getByRole('button', {name: 'Add Players', exact: true})).toBeVisible();
+            await expect(toolbar.getByRole('link', {name: 'Open Sign In Mode'})).toBeVisible();
+            await expect(toolbar.getByRole('button', {name: 'Scramble Teams', exact: true})).toBeVisible();
+            await expect(organizer.locator('.pickup-roster input[type=checkbox]')).toHaveCount(0);
+            const layout = await toolbar.evaluate(element => ({
+                toolbarWidth: element.getBoundingClientRect().width,
+                viewport: innerWidth,
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                outside: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1 && el.getBoundingClientRect().height)
+                    .slice(0, 12).map(el => [el.tagName, el.className, el.getBoundingClientRect().right])
+            }));
+            assert(layout.toolbarWidth <= width && !layout.overflow, JSON.stringify({width, theme, count, layout}));
             await organizer.screenshot({path: path.join(screenshots, [count, width, theme].join('-') + '.png')});
         }
 
@@ -185,7 +179,7 @@ withPickupTestHost(async origin => {
         await openPickupMenu();
         await menu.getByRole('link', {name: 'My Sessions', exact: true}).click();
         await organizer.getByRole('link', {name: 'Workspace ' + token, exact: true}).click();
-        await expect(organizer.getByText('No players have joined yet.')).toBeVisible();
+        await expect(organizer.getByText('No players have joined this session yet.')).toBeVisible();
         assert.equal(await savedLeague(), '900001');
         await checkLayout(0, 1920, 'classic');
         await checkLayout(0, 1366, 'classic');
@@ -203,18 +197,18 @@ withPickupTestHost(async origin => {
         await expect(selectedCard).toBeDisabled();
         await expect(selectedCard).toContainText('Already Added');
         await browserDialog.getByRole('button', {name: 'Close player browser'}).click();
-        await expect(organizer.locator('.player-line').filter({hasText: 'SelectedPlayer ' + token}).getByText('Playing', {exact: true})).toBeVisible();
+        await expect(organizer.locator('.player-line').filter({hasText: 'SelectedPlayer ' + token})).toBeVisible();
         for (let i = 1; i <= 7; i++) {
             assert.equal((await api(organizer, session.api + '/players', 'POST', {guestName: 'Walk-in ' + i})).status, 204);
         }
         await organizer.reload();
         await organizer.getByRole('button', {name: 'Start Playing'}).click();
         await expect(organizer.getByText('In Progress', {exact: true})).toBeVisible();
-        await organizer.getByRole('button', {name: 'Mark Walk-in 7 not playing'}).click();
-        await checkPopup('Player attendance updated.');
-        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in 7'}).getByText('Not Playing', {exact: true})).toBeVisible();
-        await organizer.getByRole('button', {name: 'Mark Walk-in 7 playing'}).click();
-        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in 7'}).getByText('Playing', {exact: true})).toBeVisible();
+        await organizer.getByRole('button', {name: 'Remove Walk-in 7'}).click();
+        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in 7'})).toHaveCount(0);
+        assert.equal((await api(organizer, session.api + '/players', 'POST', {guestName: 'Walk-in replacement'})).status, 204);
+        await organizer.reload();
+        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in replacement'})).toBeVisible();
 
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
         await organizer.getByLabel('Games per matchup').fill('3');
@@ -276,8 +270,8 @@ withPickupTestHost(async origin => {
 
         await organizer.setViewportSize({width: 390, height: 850});
         await organizer.getByRole('tab', {name: 'Players', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Mark Walk-in 7 not playing'}).click();
-        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in 7'}).getByText('Not Playing', {exact: true})).toBeVisible();
+        await organizer.getByRole('button', {name: 'Remove Walk-in replacement'}).click();
+        await expect(organizer.locator('.player-line').filter({hasText: 'Walk-in replacement'})).toHaveCount(0);
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
         await organizer.getByLabel('Watch the Scramble').uncheck();
         await organizer.getByLabel('Previous pickup teammates').selectOption('minimize');
@@ -496,7 +490,7 @@ withPickupTestHost(async origin => {
             await expect(organizer.getByText(scenario.players + ' players will be distributed across ' + scenario.sizes.length + ' teams.')).toBeVisible();
             if (scenario.players === 12 && scenario.mode === 'size') {
                 await organizer.getByRole('tab', {name: 'Players', exact: true}).click();
-                await checkLayout(21, 1366, 'classic');
+                await checkLayout(scenario.players, 1366, 'classic');
                 await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
                 await expect(organizer.getByLabel('Maximum Team Size', {exact: true})).toHaveValue('4');
                 await organizer.getByText('Top and Low Player priorities', {exact: true}).click();
@@ -557,7 +551,7 @@ withPickupTestHost(async origin => {
         await organizer.getByRole('button', {name: 'Generate Next Teams'}).click();
         await expect(organizer.locator('.pickup-matchup')).toHaveCount(10);
         await organizer.getByRole('tab', {name: 'Players', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Mark Limit player 79 not playing'}).click();
+        await organizer.getByRole('button', {name: 'Remove Limit player 79'}).click();
         await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
         await expect(organizer.getByText(/The playing roster changed/)).toBeVisible();
         await expect(organizer.getByRole('button', {name: 'Save Teams to Pickup Session'})).toBeDisabled();

@@ -104,8 +104,64 @@ withPickupTestHost(async origin => {
         page.on('response', response => { if (response.status() >= 400 && response.url().includes('/api/')) console.error(response.status(), response.url()); });
         const output = mkdtempSync(path.join(tmpdir(), 'leaguehub-pickup-series-'));
         console.log('Pickup series screenshots', output);
+        const registrationSettings = {...settings, name: 'Saturday Signup ' + token};
+        const signupId = (await ok('post', 'series', registrationSettings)).id;
+        const signup = 'series/' + signupId;
+        assert.equal((await request('put', signup + '/membership', {joined: true}, outsider)).status(), 400);
+        const claim = await outsider.context.request.post(origin + '/api/scrambledata/CreateAndClaimPlayer',
+            {data: {firstName: 'PickupSignup', lastName: token, gender: 'Male'}});
+        assert.ok(claim.ok(), await claim.text());
+        const playerPage = await outsider.context.newPage();
+        await playerPage.goto(origin + '/pickup/series/' + signupId);
+        const join = playerPage.getByRole('button', {name: 'Join ' + registrationSettings.name});
+        await expect(join).toBeVisible({timeout: 15000});
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await playerPage.setViewportSize({width, height: 940});
+            await expect(join).toBeVisible();
+            await expect.poll(() => playerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            await playerPage.screenshot({path: path.join(output, 'pickup-registration-' + width + '.png'), animations: 'disabled'});
+        }
+        await join.click();
+        const leave = playerPage.getByRole('button', {name: 'Leave ' + registrationSettings.name});
+        await expect(leave).toBeVisible();
+        await Promise.all([ok('put', signup + '/membership', {joined: true}, outsider),
+            ok('put', signup + '/membership', {joined: true}, outsider)]);
+        const signupDetails = await ok('get', signup);
+        assert.equal(signupDetails.roster.length, 1);
+        assert.equal(signupDetails.sessions.length, 0);
+        assert.equal((await request('put', signup + '/players', {version: signupDetails.version, playerIds: []}, outsider)).status(), 404);
+        const registeredSession = 'sessions/' + (await ok('post', signup + '/occurrences', {date: signupDetails.nextDate})).id;
+        const preSignup = await ok('get', registeredSession + '/workspace');
+        assert.equal(preSignup.playing, 0);
+        await playerPage.reload();
+        await expect(leave).toBeVisible();
+        await playerPage.getByRole('button', {name: 'Sign Up for This Saturday'}).click();
+        await expect(playerPage.getByText('Signed up to play.', {exact: true})).toBeVisible();
+        let signupBoard = await ok('get', registeredSession + '/workspace');
+        assert.equal(signupBoard.playing, 1);
+        assert.equal(signupBoard.players.length, 1);
+        assert.equal(signupBoard.players[0].seriesRsvp, true);
+        await playerPage.getByRole('button', {name: 'Cancel Weekly Signup'}).click();
+        await expect(playerPage.getByRole('button', {name: 'Sign Up for This Saturday'})).toBeVisible();
+        assert.equal((await ok('get', registeredSession + '/workspace')).playing, 0);
+        await ok('put', signup, {...registrationSettings, version: (await ok('get', signup)).version, registrationEnabled: false});
+        assert.equal((await request('post', registeredSession + '/join', {}, outsider)).status(), 409);
+        await playerPage.reload();
+        playerPage.once('dialog', dialog => dialog.accept());
+        await leave.click();
+        await expect(playerPage.getByText('Registration Closed', {exact: true})).toBeVisible();
+        assert.equal((await ok('get', signup)).roster.length, 0);
+        assert.equal((await request('put', signup + '/membership', {joined: true}, outsider)).status(), 409);
+        await playerPage.close();
+
         await page.goto(origin + '/pickup/series/' + created.id);
-        await expect(page.getByRole('heading', {name: settings.name})).toBeVisible();
+        try {
+            await expect(page.getByRole('heading', {name: settings.name})).toBeVisible({timeout: 15000});
+        } catch (error) {
+            console.error('Series render', page.url(), (await page.locator('body').innerText()).slice(0, 1200));
+            await page.screenshot({path: path.join(output, 'series-load-error.png')});
+            throw error;
+        }
         await expect(page.getByRole('link', {name: 'Resume Current Session'})).toBeVisible();
         await page.getByRole('button', {name: 'View Session History'}).click();
         await page.getByRole('button', {name: /Archived.*1 draws/}).click();
@@ -117,17 +173,20 @@ withPickupTestHost(async origin => {
             await page.screenshot({path: path.join(output, 'series-' + width + '.png')});
         }
         await page.getByRole('link', {name: 'Resume Current Session'}).click();
-        await expect(page.getByText('0 present', {exact: true})).toBeVisible();
-        await page.getByRole('button', {name: 'Select All', exact: true}).click();
-        await expect(page.getByText('4 present · Unsaved', {exact: true})).toBeVisible();
-        await page.getByRole('button', {name: 'Save Attendance', exact: true}).click();
-        await expect(page.getByText('4 present', {exact: true})).toBeVisible();
+        await expect(page.getByRole('heading', {name: '0 Players'})).toBeVisible();
+        assert.equal((await ok('get', session + '/player-options')).players[0].alreadyAdded, false);
+        await ok('post', session + '/players', {playerIds});
+        await page.reload();
+        await expect(page.getByRole('heading', {name: '4 Players'})).toBeVisible();
         await page.setViewportSize({width: 390, height: 900});
-        const checkbox = page.getByRole('checkbox', {name: 'Present: Alex T.'});
-        assert.ok((await checkbox.boundingBox()).width <= 24);
+        await expect(page.getByRole('button', {name: 'Remove Alex T.'})).toBeVisible();
         const dismiss = page.getByRole('button', {name: 'OK', exact: true});
         if (await dismiss.isVisible()) await dismiss.click();
-        await page.screenshot({path: path.join(output, 'dated-attendance-mobile.png'), fullPage: true, animations: 'disabled'});
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: 940});
+            await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            await page.screenshot({path: path.join(output, 'pickup-players-' + width + '.png'), animations: 'disabled'});
+        }
         assert.equal((await request('put', session + '/dated-attendance', {version: workspace.attendanceVersion, present: []})).status(), 409);
         const attendance = await ok('get', session + '/workspace');
 
@@ -141,12 +200,38 @@ withPickupTestHost(async origin => {
         assert.equal(reopened.gameSets, 1);
         const second = await ok('post', session + '/sets', {...draw, requestId: randomUUID(), attendanceVersion: reopened.attendanceVersion});
         assert.equal(second.number, 2);
+        await page.reload();
+        await page.getByRole('tab', {name: 'Teams & Scores'}).click();
+        await page.getByRole('button', {name: /^Game Set 1/}).click();
+        await page.getByRole('button', {name: 'View Scramble', exact: true}).click();
+        const tv = page.getByRole('dialog', {name: 'View Scramble'});
+        await expect(tv.getByRole('heading', {name: 'Matchup 1'})).toBeVisible();
+        for (const player of attendance.players) await expect(tv.getByText(player.name, {exact: true})).toBeVisible();
+        await tv.getByLabel('Game Set').selectOption(second.id);
+        await expect(tv.getByText(/Game Set 2/).first()).toBeVisible();
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: width === 1920 ? 1080 : 940});
+            await expect.poll(() => tv.locator('.pickup-tv').evaluate(stage => stage.scrollWidth <= stage.clientWidth)).toBe(true);
+            await page.screenshot({path: path.join(output, 'pickup-tv-' + width + '.png'), animations: 'disabled'});
+        }
+        await tv.getByRole('button', {name: 'Enter Fullscreen'}).click();
+        await expect(tv.getByRole('button', {name: 'Exit Fullscreen'})).toBeVisible();
+        await tv.getByRole('button', {name: 'Exit Fullscreen'}).click();
+        await tv.getByRole('button', {name: 'Watch the Draw'}).click();
+        await page.getByRole('button', {name: 'Skip Animation'}).click();
+        await page.getByRole('button', {name: 'Review Proposed Teams'}).click();
+        await tv.getByRole('button', {name: 'Close View'}).click();
+        assert.deepEqual((await ok('get', session + '/workspace')).sets[0], reopened.sets[0]);
         const scoring = session + '/sets/' + firstSet.id + '/scores';
         await ok('put', scoring, {version: 1, scores: [{matchup: 1, game: 1, first: 0, second: 11}]});
         await ok('put', scoring, {version: 2, scores: [{matchup: 1, game: 1, first: 1, second: 11}]});
         await ok('post', session + '/lifecycle', {complete: true});
         assert.equal((await request('put', scoring, {version: 3, scores: []})).status(), 409);
         const historical = await ok('get', session + '/workspace');
+        const lockedMode = await ok('get', session + '/sign-in');
+        assert.equal(lockedMode.locked, true);
+        assert.equal((await request('put', session + '/sign-in', {version: lockedMode.attendanceVersion,
+            playerId: lockedMode.players[0].id, present: false})).status(), 409);
         assert.equal(historical.sets[0].scores.length, 1);
         assert.equal(historical.sets[1].scores.length, 0);
         const profile = await ok('get', 'players/' + playerIds[0] + '/history');
@@ -176,6 +261,166 @@ withPickupTestHost(async origin => {
             '-Q', "SET NOCOUNT ON; IF DB_NAME()<>'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1;" +
             " SELECT COUNT(*) FROM dbo.PickupScoreRevision WHERE GameSetId='" + firstSet.id + "';"], {encoding: 'utf8'}).trim();
         assert.equal(audit, '1');
-        console.log('Recurring series, authorization, dated attendance, scores, and accountless participation verified.');
+        const modeSeries = (await ok('post', 'series', {...settings, name: 'Saturday Pickup Sign In ' + token})).id;
+        const modeRoot = 'series/' + modeSeries;
+        const seeded = execFileSync('sqlcmd.exe', ['-S', 'lpc:localhost', '-d', 'LeagueScramblerPickupTest', '-E', '-C', '-b', '-h', '-1',
+            '-Q', `SET NOCOUNT ON; IF DB_NAME()<>'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1;
+            DECLARE @new table (id int);
+            ;WITH numbered AS (SELECT TOP(94) ROW_NUMBER() OVER (ORDER BY a.object_id,b.object_id) n
+                FROM sys.objects a CROSS JOIN sys.objects b)
+            INSERT dbo.Player(FirstName,LastName,IsMale,Gender) OUTPUT inserted.Id INTO @new
+            SELECT CONCAT('Roster ',RIGHT(CONCAT('0',n),2)),'${token}',n%2,
+                CASE WHEN n%2=1 THEN 'Male' ELSE 'Female' END FROM numbered;
+            SELECT id FROM @new ORDER BY id;`], {encoding: 'utf8'}).trim().split(/\s+/).map(Number);
+        assert.equal(seeded.length, 94);
+        await ok('put', modeRoot + '/players', {version: 1, playerIds: [...playerIds, ...seeded]});
+        const modeVersion = (await ok('get', modeRoot)).version;
+        await ok('put', modeRoot + '/managers', {email: manager.email, assigned: true, version: modeVersion});
+        const occurrence = (await ok('post', modeRoot + '/occurrences', {date: dates[0]})).id;
+        const occurrenceApi = 'sessions/' + occurrence;
+        const modeApi = occurrenceApi + '/sign-in';
+        const pickupUrl = origin + '/pickup/' + occurrence;
+        const modeUrl = pickupUrl + '/sign-in';
+        assert.equal((await request('get', modeApi, undefined, outsider)).status(), 404);
+        assert.equal((await request('put', modeApi, {version: 0, present: true}, outsider)).status(), 404);
+
+        await page.goto(pickupUrl);
+        await expect(page.getByRole('heading', {name: '0 Players'})).toBeVisible();
+        await expect(page.locator('.pickup-roster input[type=checkbox]')).toHaveCount(0);
+        await expect(page.getByRole('button', {name: 'Save Attendance'})).toHaveCount(0);
+        let releaseMode;
+        let startedMode;
+        const pauseMode = new Promise(resolve => { releaseMode = resolve; });
+        const modeRequest = new Promise(resolve => { startedMode = resolve; });
+        await page.route('**/api/pickup/' + modeApi, async route => {
+            startedMode();
+            await pauseMode;
+            await route.continue();
+        }, {times: 1});
+        try {
+            await page.getByRole('link', {name: 'Open Sign In Mode'}).click();
+            await modeRequest;
+            await expect(page.locator('app-page-loading.route-loading')).toBeVisible();
+            await expect(page.getByRole('heading', {name: 'Signed-In Players'})).toBeHidden();
+        } finally { releaseMode(); }
+        await expect(page).toHaveURL(modeUrl);
+        await expect(page.getByText('98 players · 0 signed in', {exact: true})).toBeVisible();
+        await expect(page.locator('.roster-tile').first()).toBeVisible();
+        const available = page.getByRole('searchbox', {name: 'Search available players'});
+        const findPlayer = async name => {
+            await available.fill(name);
+            return page.getByRole('button', {name, exact: true});
+        };
+        await page.getByLabel('Gender', {exact: true}).selectOption('female');
+        await available.fill('Roster 02');
+        await expect(page.getByRole('button', {name: 'Roster 02 ' + token})).toBeVisible();
+        await page.getByLabel('Gender', {exact: true}).selectOption('');
+        await available.fill('');
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: 940});
+            await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            await page.screenshot({path: path.join(output, 'pickup-sign-in-' + width + '.png'), animations: 'disabled'});
+        }
+        await page.setViewportSize({width: 390, height: 940});
+        await (await findPlayer('Alex ' + token)).click();
+        await expect(page.getByText('98 players · 1 signed in', {exact: true})).toBeVisible();
+        await (await findPlayer('Jordan ' + token)).click();
+        await expect(page.getByText('98 players · 2 signed in', {exact: true})).toBeVisible();
+
+        const concurrent = await ok('get', modeApi, undefined, manager);
+        await ok('put', modeApi, {version: concurrent.attendanceVersion, present: true,
+            playerId: concurrent.players.find(person => person.name === 'Sam ' + token).id}, manager);
+        await (await findPlayer('Terry ' + token)).click();
+        await expect(page.getByText('Attendance changed. Review the current list and try again.')).toBeVisible();
+        await expect(page.getByText('98 players · 3 signed in', {exact: true})).toBeVisible();
+        await page.getByRole('button', {name: 'Add Walk-In Guest'}).click();
+        await page.getByLabel('Guest name').fill('Saturday Walk-In');
+        await page.getByRole('button', {name: 'Add and Sign In'}).click();
+        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        await page.reload();
+        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        const leaveMode = async () => {
+            await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
+            await expect(page).toHaveURL(pickupUrl + '?tab=Players');
+        };
+        await leaveMode();
+        await expect(page.getByRole('heading', {name: '4 Players'})).toBeVisible();
+        await expect(page.getByRole('button', {name: 'Remove Alex ' + token})).toBeVisible();
+        await page.getByRole('link', {name: 'Open Sign In Mode'}).click();
+        await page.getByRole('button', {name: 'Remove Jordan ' + token + ' from sign-in'}).click();
+        await page.getByRole('button', {name: 'Confirm', exact: true}).click();
+        await expect(page.getByText('99 players · 3 signed in', {exact: true})).toBeVisible();
+        await leaveMode();
+        await expect(page.getByRole('button', {name: 'Remove Jordan ' + token})).toHaveCount(0);
+        await page.getByRole('button', {name: 'Add Players'}).click();
+        const picker = page.getByRole('dialog').filter({hasText: 'Add Existing Players'});
+        try {
+            await expect(picker.locator('.available-player').first()).toBeVisible({timeout: 15000});
+        } catch (error) {
+            console.error('Picker state:', (await page.locator('body').innerText()).slice(0, 1600));
+            await page.screenshot({path: path.join(output, 'picker-failed.png')});
+            throw error;
+        }
+        await picker.getByRole('textbox', {name: 'Search players'}).fill('Terry ' + token);
+        await picker.locator('.available-player').filter({hasText: 'Terry ' + token}).click();
+        await picker.getByRole('button', {name: 'Close player browser'}).click();
+        await expect(page.getByRole('heading', {name: '4 Players'})).toBeVisible();
+        await page.getByRole('link', {name: 'Open Sign In Mode'}).click();
+        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        await leaveMode();
+        await page.getByRole('tab', {name: 'Scramble Teams'}).click();
+        await page.getByRole('button', {name: 'Generate Teams', exact: true}).click();
+        await page.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
+        await expect.poll(async () => (await ok('get', occurrenceApi + '/workspace')).gameSets).toBe(1);
+        const board = (await ok('get', occurrenceApi + '/workspace')).sets[0];
+        assert.deepEqual(new Set(board.board.teams.flat().map(player => player.name)),
+            new Set(['Alex ' + token, 'Sam ' + token, 'Terry ' + token, 'Saturday Walk-In']));
+        const following = (await ok('post', modeRoot + '/occurrences', {date: dates[1]})).id;
+        const followingMode = await ok('get', 'sessions/' + following + '/sign-in');
+        assert.equal(followingMode.localDate, dates[1]);
+        assert.equal(followingMode.players.length, 98);
+        assert.equal(followingMode.players.filter(player => player.present).length, 0);
+        assert.deepEqual((await ok('get', occurrenceApi + '/workspace')).sets[0], board);
+        assert.deepEqual((await ok('get', session + '/workspace')).sets, historical.sets);
+
+        const viewing = 'sessions/' + following;
+        const longName = 'Alexandria Extraordinary-Hyphenated-Longlastname';
+        await ok('post', viewing + '/players', {guestName: longName});
+        const candidates = (await ok('get', viewing + '/workspace')).players.filter(player => player.playerId != null).slice(0, 23);
+        await ok('post', viewing + '/players', {playerIds: candidates.map(player => player.playerId)});
+        for (const matchupCount of [2, 4, 8]) {
+            const before = await ok('get', viewing + '/workspace');
+            const roster = before.players.filter(player => player.playing).map(player => player.id);
+            const teamCount = matchupCount * 2;
+            const teams = Array.from({length: teamCount}, (_, i) => roster.filter((_, index) => index % teamCount === i));
+            await ok('post', viewing + '/sets', {teams, byes: [], gamesPerMatchup: 1, requestId: randomUUID(),
+                attendanceVersion: before.attendanceVersion, options: {configurationMode: 'count', teamCount, maxTeamSize: null,
+                    balanced: false, history: 'none', top: [], low: []}});
+        }
+        await page.goto(origin + '/pickup/' + following + '?tab=Teams%20%26%20Scores&set=latest');
+        await page.getByRole('button', {name: 'View Scramble', exact: true}).click();
+        const tvSets = (await ok('get', viewing + '/workspace')).sets;
+        for (const [i, matchupCount] of [2, 4, 8].entries()) {
+            await tv.getByLabel('Game Set').selectOption(tvSets[i].id);
+            await expect(tv.locator('.tv-matchups article')).toHaveCount(matchupCount);
+            await expect(tv.getByText(longName, {exact: true})).toBeVisible();
+            await page.setViewportSize({width: 1920, height: 1080});
+            await expect.poll(() => tv.locator('.pickup-tv').evaluate(stage => stage.scrollWidth <= stage.clientWidth)).toBe(true);
+            await page.screenshot({path: path.join(output, 'pickup-tv-' + matchupCount + '-matchups-1080p.png')});
+        }
+        await tv.getByRole('button', {name: 'Close View'}).click();
+        assert.deepEqual((await ok('get', viewing + '/workspace')).sets, tvSets);
+
+        const single = (await ok('post', 'sessions', {name: 'One Time Pickup ' + token, sport: 'Wallyball',
+            venue: 'Sign In Fixture ' + token, city: 'Fixtureville', timeZone: 'America/Detroit', startNow: true, visibility: 0})).id;
+        await ok('post', 'sessions/' + single + '/players', {playerIds: playerIds.slice(0, 2)});
+        await page.goto(origin + '/pickup/' + single + '/sign-in');
+        await expect(page.getByText('2 players · 2 signed in', {exact: true})).toBeVisible();
+        await page.getByRole('button', {name: 'Remove Alex ' + token + ' from sign-in'}).click();
+        await page.getByRole('button', {name: 'Confirm', exact: true}).click();
+        await expect(page.getByText('2 players · 1 signed in', {exact: true})).toBeVisible();
+        await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
+        await expect(page).toHaveURL(origin + '/pickup/' + single + '?tab=Players');
+        console.log('Recurring and one-time Pickup Sign In Mode, authorization, concurrency, attendance and history verified.');
     } finally { await browser.close(); }
 }).catch(error => { console.error(error); process.exitCode = 1; });
