@@ -199,15 +199,15 @@ export class PlayerService {
         );
     }
 
-    public getStandingsByLeague(leagueName: string): Observable<PlayerScoresResponse> {
+    public getStandingsByLeague(leagueName: string, summary = false): Observable<PlayerScoresResponse> {
         return this.httpClient.get<PlayerScoresResponse>(
-            `${this.baseUrl}api/ScrambleData/GetByLeague/${leagueName}`
+            `${this.baseUrl}api/ScrambleData/GetByLeague/${leagueName}`, {params: summary ? {summary: true} : {}}
         );
     }
 
-    public getStandingsByLeagueMatchup(leagueName: string): Observable<PlayerScoresResponse> {
+    public getStandingsByLeagueMatchup(leagueName: string, summary = false): Observable<PlayerScoresResponse> {
         return this.httpClient.get<PlayerScoresResponse>(
-            `${this.baseUrl}api/ScrambleData/GetByLeagueMatchup/${leagueName}`
+            `${this.baseUrl}api/ScrambleData/GetByLeagueMatchup/${leagueName}`, {params: summary ? {summary: true} : {}}
         );
     }
 

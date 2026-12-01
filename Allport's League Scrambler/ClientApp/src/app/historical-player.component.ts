@@ -1,9 +1,10 @@
+import { AuthService } from './auth.service';
 import { HttpClient } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { catchError, combineLatest, of, switchMap } from 'rxjs';
+import { catchError, combineLatest, EMPTY, of, switchMap } from 'rxjs';
 
 interface HistoricalPlayerSeason {
     slug: string;
@@ -57,10 +58,11 @@ export class HistoricalPlayerComponent {
     constructor() {
         const route = inject(ActivatedRoute);
         const http = inject(HttpClient);
-        combineLatest([route.paramMap, route.queryParamMap]).pipe(switchMap(([params]) => {
+        combineLatest([route.paramMap, route.queryParamMap, inject(AuthService).authenticationState$]).pipe(switchMap(([params, , signedIn]) => {
             this.playerId = Number(params.get('playerId'));
             this.error.set(false);
             this.results.set(null);
+            if (signedIn === null) return EMPTY;
             return Number.isSafeInteger(this.playerId) && this.playerId > 0
                 ? http.get<HistoricalPlayerSeason[]>('/api/historical-seasons/players/' + this.playerId + '/results')
                     .pipe(catchError(() => { this.error.set(true); return of([]); }))

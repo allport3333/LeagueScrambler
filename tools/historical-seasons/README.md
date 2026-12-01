@@ -57,3 +57,5 @@ node tests/functional/scripts/historical-seasons.cjs
 
 The browser script defaults to `https://localhost:5001`. Set
 `LEAGUE_ARCHIVE_TEST_ORIGIN` for a temporary localhost verification instance.
+
+Personal Past Leagues uses the signed-in account's linked player IDs and saved participation. Public archive discovery remains at /historical-seasons. Historical payloads without a visibility field keep their legacy public behavior. An explicit visibility of private restricts season and player-result access to linked participants, admins, and managers of the sourceLeagueId. Organizers use Historical Season Administration for managed archives. A private archive without a sourceLeagueId has no manager scope beyond global administration.

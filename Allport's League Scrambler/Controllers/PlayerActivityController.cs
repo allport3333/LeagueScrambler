@@ -17,11 +17,18 @@ namespace Allport_s_League_Scrambler.Controllers;
 [ApiController, Route("api/player-activity")]
 public sealed class PlayerActivityController : ControllerBase
 {
-    [HttpGet("{playerId:int}")]
-    public async Task<IActionResult> History(int playerId)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("{playerId:int}")]
+    public async Task<IActionResult> History(int playerId, int? category = null)
     {
         await using var db = new DataContext();
-        var events = await Events(db, playerId);
+        if (category.HasValue && category is < 1 or > 3) return BadRequest();
+        var events = (await Events(db, playerId)).Where(row => !category.HasValue || row.ActivityType == category).ToArray();
+        var standingsKeys = new[] { "numberOfSubsAllowed", "dropLowest", "subScorePercent", "standingsType" };
+        var rankedEventIds = events.Where(row => row.ActivityType is 1 or 2).Select(row => row.Id).ToArray();
+        var savedSettings = await db.LeagueSettings.AsNoTracking().Where(row =>
+            rankedEventIds.Contains(row.LeagueId) && standingsKeys.Contains(row.SettingName))
+            .Select(row => new { row.LeagueId, row.SettingName, row.SettingValue }).ToListAsync();
+        var settingsByEvent = savedSettings.ToLookup(row => row.LeagueId);
         var playerTeams = await (from member in db.LeagueTeamPlayer
                                  join team in db.LeagueTeam on member.LeagueTeamId equals team.Id
                                  where member.PlayerId == playerId
@@ -112,6 +119,8 @@ public sealed class PlayerActivityController : ControllerBase
                 Legacy = row.OriginalType == 1 && row.ActivityType != 1,
                 Participated = teams.Any() || checkedIn || (row.ActivityType == 1 && recordedLeagueEvents.Contains(row.Id)),
                 Assigned = teams.Any(), CheckedIn = checkedIn,
+                StandingsSettings = standingsKeys.ToDictionary(key => key, key => settingsByEvent[row.Id]
+                    .FirstOrDefault(setting => setting.SettingName == key)?.SettingValue ?? LoginController.GetDefaultSettingValue(key)),
                 LeagueStatus = leagueStatus, KingQueenFinal = !scheduled && closure?.KingQueenFinal == true,
                 TournamentStatus = tournamentStatus, HasFixedTeams = fixedTournamentIds.Contains(row.Id),
                 TeamIds = teamIdsByLeague[row.Id].ToArray(),
@@ -127,6 +136,25 @@ public sealed class PlayerActivityController : ControllerBase
             .Concat(attendance.Where(row => pickupIds.Contains(row.LeagueId)).Select(row => (row.LeagueId, row.DateTime.Date)))
             .Distinct().Count();
         return Ok(new { activities = items, legacyPickupDates });
+    }
+
+    [Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("mine/past-leagues")]
+    public async Task<IActionResult> MyPastLeagues()
+    {
+        if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
+        await using var db = new DataContext();
+        var playerIds = await db.UsersPlayer.Where(link => link.UserId == account).Select(link => link.PlayerId).Distinct().ToListAsync();
+        var today = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "America/New_York").Date;
+        var past = new Dictionary<int, Activity>();
+        foreach (var playerId in playerIds)
+            foreach (var entry in await Events(db, playerId))
+                if (entry.ActivityType == 1 && !entry.IsActive) past.TryAdd(entry.Id, entry);
+        var ids = past.Keys.ToArray();
+        var scheduled = (await db.LeagueSchedule.Where(row => ids.Contains(row.LeagueId) && row.Date.Date >= today)
+            .Select(row => row.LeagueId).Union(db.LeagueScheduleEvent.Where(row => ids.Contains(row.LeagueId) && row.Date.Date >= today)
+                .Select(row => row.LeagueId)).ToListAsync()).ToHashSet();
+        return Ok(past.Values.Where(entry => !scheduled.Contains(entry.Id)).OrderBy(entry => entry.Name)
+            .Select(entry => new { entry.Id, LeagueName = entry.Name, EventTypeId = 1, entry.Format, entry.IsActive }));
     }
 
     [HttpGet("{playerId:int}/events/{eventId:int}")]

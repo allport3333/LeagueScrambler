@@ -159,6 +159,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             if (this.userRole === 'Admin' || this.userRole === 'Manager') {
                 children.push({ label: 'Review Legacy Event Types', icon: 'history', route: '/legacy-event-classification' });
                 children.push({ label: 'Historical Event Review', icon: 'event_available', route: '/historical-event-review' });
+                children.push({ label: 'Historical Season Administration', icon: 'history', route: '/historical-season-administration' });
             }
             children.push({ label: 'Change Email', icon: 'alternate_email', route: '/change-email' });
             children.push({ label: 'Logout', icon: 'exit_to_app', action: 'logout' });

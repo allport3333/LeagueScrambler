@@ -105,6 +105,8 @@ internal static class GoogleSignIn
         }
         if (!linking && status == "existing-account")
             destination = destination == "/" ? "/" : QueryHelpers.AddQueryString("/", "returnTo", destination);
+        if (!linking && status == null && destination == "/")
+            destination = QueryHelpers.AddQueryString(destination, "signedIn", "google");
         context.Response.Redirect(status == null ? destination : QueryHelpers.AddQueryString(destination, "google", status));
     }
 

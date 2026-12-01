@@ -4,7 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, map, of, switchMap } from 'rxjs';
+import { catchError, EMPTY, map, of, switchMap } from 'rxjs';
+import { AuthService } from './auth.service';
 import { StandingsImageData } from './league-standings/standings-image';
 import { StandingsShareDialogComponent } from './league-standings/standings-share-dialog.component';
 
@@ -36,6 +37,7 @@ export class HistoricalSeasonsComponent {
     private readonly router = inject(Router);
     private readonly http = inject(HttpClient);
     private readonly dialog = inject(MatDialog);
+    readonly managed = this.route.snapshot.data['managed'] === true;
     readonly seasons = signal<ArchiveIndex[]>([]);
     readonly season = signal<ArchiveSeason | null>(null);
     readonly error = signal('');
@@ -49,7 +51,13 @@ export class HistoricalSeasonsComponent {
             const requested = params.get('view');
             this.view.set(views.some(view => requested === view.key) ? requested : 'king');
         });
-        this.http.get<ArchiveIndex[]>('/api/historical-seasons').pipe(
+        inject(AuthService).authenticationState$.pipe(switchMap(signedIn => {
+            this.season.set(null);
+            this.seasons.set([]);
+            this.loaded.set(false);
+            this.error.set('');
+            if (signedIn === null) return EMPTY;
+            return this.http.get<ArchiveIndex[]>(this.managed ? '/api/historical-seasons/managed' : '/api/historical-seasons').pipe(
             switchMap(seasons => {
                 this.seasons.set(seasons);
                 return this.route.paramMap.pipe(
@@ -65,8 +73,8 @@ export class HistoricalSeasonsComponent {
                             : of(null);
                     }));
             }),
-            catchError(() => { this.error.set('Historical seasons could not be loaded.'); return of(null); }),
-            takeUntilDestroyed()
+            catchError(() => { this.error.set('Historical seasons could not be loaded.'); return of(null); }));
+        }), takeUntilDestroyed()
         ).subscribe(season => { this.season.set(season); this.loaded.set(true); });
     }
 

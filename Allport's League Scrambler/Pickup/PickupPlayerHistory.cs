@@ -10,7 +10,7 @@ namespace Allport_s_League_Scrambler.Pickup;
 
 public sealed partial class PickupController
 {
-    [HttpGet("players/{playerId:int}/history")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("players/{playerId:int}/history")]
     public async Task<IActionResult> PlayerHistory(int playerId)
     {
         if (!PickupEnvironment.Enabled || !LeagueAccess.TryGetAccountId(User, out var account))

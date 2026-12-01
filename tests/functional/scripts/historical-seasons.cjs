@@ -50,13 +50,9 @@ const archivePath = '/historical-seasons/' + expected.slug;
             };
         });
         await page.goto(origin + '/past-leagues');
-        await expect(page.getByRole('heading', {name: 'Imported Seasons'})).toBeVisible();
-        await expect(page.getByText('Historical archive · King & Queen and team standings')).toBeVisible();
-        const search = page.getByRole('searchbox', {name: 'Search past leagues'});
-        await search.fill('no matching season');
+        await expect(page.getByRole('link', {name: 'Browse public historical standings'})).toBeVisible();
         await expect(page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'})).toHaveCount(0);
-        await search.fill('Wall Warriors');
-        await page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'}).click();
+        await page.goto(origin + archivePath);
         await expect(page).toHaveURL(origin + archivePath);
         await page.screenshot({path: path.join(output, 'archive-entry-1440.png')});
         await expect(page.getByRole('combobox', {name: 'Season'})).toHaveValue(expected.slug);
@@ -141,7 +137,7 @@ const archivePath = '/historical-seasons/' + expected.slug;
         await expect(page.getByRole('heading', {name: 'Noah Michon', exact: true})).toBeVisible();
         await expect(page.getByRole('region', {name: 'Historical weekly scores'}).locator('tbody td')).toHaveText(noah.weeks.map(String));
         await page.getByRole('link', {name: 'Back to Past Leagues'}).click();
-        await expect(page.getByRole('link', {name: 'Open Wall Warriors Fall 2026'})).toBeVisible();
+        await expect(page.getByRole('link', {name: 'Browse public historical standings'})).toBeVisible();
         await page.screenshot({path: path.join(output, 'past-leagues-390.png')});
         await page.setViewportSize({width: 1440, height: 900});
         await page.screenshot({path: path.join(output, 'past-leagues-1440.png')});
@@ -174,17 +170,47 @@ const archivePath = '/historical-seasons/' + expected.slug;
         assert.equal(winter2025.kingQueenFinal, true);
         assert.equal(history.activities.find(activity => activity.id === 33).kingQueenFinal, false);
         assert.ok([401, 403].includes((await context.request.get(origin + '/api/player-activity/classifications')).status()));
+        let releaseLeague;
+        const delayedLeague = new Promise(resolve => { releaseLeague = resolve; });
+        const leagueUrl = /api\/player-activity\/1\?category=1$/;
+        await context.route(leagueUrl, async route => { await delayedLeague; await route.continue(); }, {times: 1});
+        let releaseRanking;
+        const delayedRanking = new Promise(resolve => { releaseRanking = resolve; });
+        await context.route('**/api/ScrambleData/GetByLeagueMatchup/WW%20Winter%202025?summary=true',
+            async route => { await delayedRanking; await route.continue(); }, {times: 1});
         await page.goto(origin + '/profile/1');
-        const failureRoute = '**/api/player-activity/1';
+        await expect(page.getByRole('heading', {name: 'Chris Allport'})).toBeVisible();
+        await expect(page.getByRole('heading', {name: 'Tournament History'})).toBeVisible();
+        await expect(page.getByText(/^Loading league history/)).toBeVisible();
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toHaveCount(0);
+        for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+            await page.setViewportSize({width, height: 950});
+            await page.screenshot({path: path.join(output, 'loading-profile-' + width + '.png'), fullPage: true});
+        }
+        releaseLeague();
+        await expect(page.getByRole('heading', {name: 'WW Winter 2025'})).toBeVisible();
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toHaveCount(0);
+        releaseRanking();
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toContainText('5');
+        const failureRoute = /api\/player-activity\/1\?category=1$/;
         await context.route(failureRoute, route => route.fulfill({status: 503, json: {message: 'Fixture unavailable'}}));
         await page.reload();
-        await expect(page.getByRole('alert').filter({hasText: 'Could not load league and event history.'})).toBeVisible();
+        await expect(page.getByRole('alert').filter({hasText: 'Could not load league history.'})).toBeVisible();
         await expect(page.getByRole('heading', {name: 'Wall Warriors Fall 2026'})).toBeVisible();
         await expect(page.locator('.career-summary').getByText('League seasons', {exact: true})).toHaveCount(0);
-        await expect(page.getByRole('heading', {name: 'Tournament History'})).toHaveCount(0);
+        await expect(page.getByRole('heading', {name: 'Tournament History'})).toBeVisible();
         await page.screenshot({path: path.join(output, 'profile-failed-history.png'), fullPage: true});
         await context.unroute(failureRoute);
-        await page.getByRole('button', {name: 'Retry league and event history'}).click();
+        await page.getByRole('button', {name: 'Retry league history'}).click();
+        await expect(page.getByRole('heading', {name: 'WW Winter 2025'})).toBeVisible();
+        const tournamentFailure = url => url.pathname.endsWith('/api/player-activity/1') && url.searchParams.get('category') === '2';
+        await context.route(tournamentFailure, route => route.fulfill({status: 503}));
+        await page.reload();
+        await expect(page.getByRole('alert').filter({hasText: 'Could not load tournament history.'})).toBeVisible();
+        await expect(page.getByRole('heading', {name: 'WW Winter 2025'})).toBeVisible();
+        await expect(page.locator('.career-summary .archive-card').filter({hasText: 'Best K/Q Finish'})).toContainText('5');
+        await context.unroute(tournamentFailure);
+        await page.getByRole('button', {name: 'Retry tournament history'}).click();
         const tournamentHistory = page.getByRole('region', {name: 'Tournament History'});
         const pickupHistory = page.getByRole('region', {name: 'Pickup History'});
         await expect(tournamentHistory.getByText('Advanced 3s Tourney Jan 2025', {exact: true})).toBeVisible();
@@ -227,7 +253,7 @@ const archivePath = '/historical-seasons/' + expected.slug;
             id: 999001, name: 'Tournament registration fixture', activityType: 2,
             registered: true, assigned: false, checkedIn: false, scoredRounds: 0
         };
-        const noahEvents = '**/api/player-activity/' + noah.playerId;
+        const noahEvents = url => url.pathname.endsWith('/api/player-activity/' + noah.playerId) && url.searchParams.get('category') === '2';
         const noahPickup = '**/api/pickup/players/' + noah.playerId + '/history';
         await context.route(noahEvents, route => route.fulfill({json: {activities: [onlyTournament], legacyPickupDates: 0}}), {times: 1});
         await page.reload();
@@ -242,7 +268,7 @@ const archivePath = '/historical-seasons/' + expected.slug;
                 {playerId: 999003, isMale: false, playerName: 'Queen player', scores: [{score: 23}]}
             ], maxRounds: 1
         };
-        await context.route('**/api/ScrambleData/GetByLeague/Tournament%20registration%20fixture',
+        await context.route('**/api/ScrambleData/GetByLeague/Tournament%20registration%20fixture?summary=true',
             route => route.fulfill({json: tournamentStandings}));
         for (const [status, label] of [['In Progress', 'Current placement'], ['Completed', 'Final placement']]) {
             await context.route(noahEvents, route => route.fulfill({json: {

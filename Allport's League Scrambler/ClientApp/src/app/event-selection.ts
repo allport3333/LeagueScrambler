@@ -14,6 +14,14 @@ function localDate(now: Date, timeZone: string): string {
     return formatter.format(now);
 }
 
+export function isActiveLandingEvent(event: Leagues, now: Date): boolean {
+    if (event.isActive === false) return false;
+    if (event.eventTypeId === 1) return true;
+    return event.eventTypeId === 2 && !!event.eventDate &&
+        (event.canManageTournament === true || event.canViewTournamentRounds === true) &&
+        event.eventDate >= localDate(now, event.eventTimeZone || eastern);
+}
+
 export function isHistoricalEvent(event: Leagues, now: Date): boolean {
     if (event.eventTypeId !== 2) return event.isActive === false;
     if (!event.eventDate) return true;

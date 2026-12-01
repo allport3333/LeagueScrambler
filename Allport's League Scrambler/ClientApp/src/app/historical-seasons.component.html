@@ -1,7 +1,7 @@
 <main class="history">
   <header>
     <a mat-button routerLink="/past-leagues">Back to Past Leagues</a>
-    <h1>Historical Seasons</h1>
+    <h1>{{ managed ? 'Historical Season Administration' : 'Historical Seasons' }}</h1>
     @if (seasons().length) {
       <label>Season
         <select [value]="season()?.slug || seasons()[0].slug" (change)="chooseSeason($any($event.target).value)">

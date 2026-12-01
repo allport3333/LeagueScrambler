@@ -1685,7 +1685,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
 
         [HttpGet("GetByLeague/{leagueName}")]
-        public async Task<IActionResult> GetStandingsByLeague(string leagueName)
+        public async Task<IActionResult> GetStandingsByLeague(string leagueName, bool summary = false)
         {
             var context = new DataContext();
 
@@ -1804,67 +1804,66 @@ namespace Allport_s_League_Scrambler.Controllers
                     }).ToList()
                 })
                 .GroupBy(playerData => new { playerData.PlayerId, playerData.PlayerName, playerData.IsMale })
-                .Select(group => new
+                .Select(group =>
                 {
-                    PlayerId = group.Key.PlayerId,
-                    PlayerName = group.Key.PlayerName,
-                    IsMale = group.Key.IsMale,
-
-                    LeagueDivisionId = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
-                        ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionId
-                        : 0,
-
-                    LeagueDivisionCode = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
-                        ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionCode
-                        : "Unassigned",
-
-                    LeagueDivisionName = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
-                        ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionName
-                        : "Unassigned",
-
-                    Scores = validRounds.Select(round => new
+                    var scoresByGame = group.SelectMany(player => player.Scores)
+                        .ToLookup(score => (score.ScrambleNumber, score.RoundId));
+                    return new
                     {
-                        RoundId = round.RoundId,
-                        ScrambleNumber = round.ScrambleNumber,
-                        HasSavedScore = group.SelectMany(p => p.Scores).Count(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId) == 1,
-                        KingQueenTeamId = group.SelectMany(p => p.Scores)
-                            .Where(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId)
-                            .Select(s => (int?)s.KingQueenTeamId).FirstOrDefault(),
+                        PlayerId = group.Key.PlayerId,
+                        PlayerName = group.Key.PlayerName,
+                        IsMale = group.Key.IsMale,
 
-                        IsSubScore = group
-                            .SelectMany(player => player.Scores)
-                            .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId) != null
-                            && group
-                                .SelectMany(player => player.Scores)
-                                .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId).IsSubScore == true,
-
-                        Score = group.SelectMany(player => player.Scores)
-                                     .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId) != null
-                            ? group.SelectMany(player => player.Scores)
-                                   .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId).Score
+                        LeagueDivisionId = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
+                            ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionId
                             : 0,
 
-                        RoundWon = group.SelectMany(player => player.Scores)
-                                        .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId) != null
-                            ? group.SelectMany(player => player.Scores)
-                                   .FirstOrDefault(s => s.ScrambleNumber == round.ScrambleNumber && s.RoundId == round.RoundId).RoundWon
-                            : 0
-                    })
-                    .OrderBy(score => score.ScrambleNumber)
-                    .ThenBy(score => score.RoundId)
-                    .ToList()
+                        LeagueDivisionCode = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
+                            ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionCode
+                            : "Unassigned",
+
+                        LeagueDivisionName = playerDivisionLookup.ContainsKey(group.Key.PlayerId)
+                            ? playerDivisionLookup[group.Key.PlayerId].LeagueDivisionName
+                            : "Unassigned",
+
+                        Scores = validRounds.Select(round =>
+                        {
+                            var matches = scoresByGame[(round.ScrambleNumber, round.RoundId)];
+                            var score = matches.FirstOrDefault();
+                            return new
+                            {
+                                round.RoundId,
+                                round.ScrambleNumber,
+                                HasSavedScore = matches.Count() == 1,
+                                KingQueenTeamId = score?.KingQueenTeamId,
+                                IsSubScore = score?.IsSubScore == true,
+                                Score = score?.Score ?? 0,
+                                RoundWon = score?.RoundWon ?? 0
+                            };
+                        }).OrderBy(score => score.ScrambleNumber).ThenBy(score => score.RoundId).ToList()
+                    };
                 })
                 .ToList();
 
             var maxRounds = validRounds.Count;
 
+            if (summary)
+            {
+                return Ok(new {
+                    playerScores = playerScores.Select(player => new {
+                        player.PlayerId, player.IsMale,
+                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
+                    }),
+                    maxRounds, matchupWins = wins, tournamentProgress
+                });
+            }
             return Ok(new { playerScores, maxRounds, matchupWins = wins, tournamentProgress });
         }
 
 
 
         [HttpGet("GetByLeagueMatchup/{leagueName}")]
-        public async Task<IActionResult> GetStandingsByLeagueMatchup(string leagueName)
+        public async Task<IActionResult> GetStandingsByLeagueMatchup(string leagueName, bool summary = false)
         {
             var context = new DataContext();
 
@@ -2097,6 +2096,16 @@ namespace Allport_s_League_Scrambler.Controllers
 
             var maxRounds = allScrambleNumbers.Count;
 
+            if (summary)
+            {
+                return Ok(new {
+                    playerScores = playerScores.Select(player => new {
+                        player.PlayerId, player.IsMale,
+                        Scores = player.Scores.Select(score => new { score.Score, score.IsSubScore, score.RoundWon })
+                    }),
+                    maxRounds, matchupWins = wins, tournamentProgress
+                });
+            }
             return Ok(new { playerScores, maxRounds, matchupWins = wins, tournamentProgress });
         }
 

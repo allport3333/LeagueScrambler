@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, interval, of, switchMap } from 'rxjs';
+import { catchError, interval, merge, of, startWith, Subject, switchMap, tap, timeout } from 'rxjs';
 import { AuthService } from './auth.service';
 import { Leagues } from './data-models/leagues.model';
 import { eventDestination, isHistoricalEvent } from './event-selection';
@@ -19,13 +19,13 @@ interface ImportedSeason {
     imports: [FormsModule, DatePipe, RouterLink],
     template: `
       <section class="history">
-        <h1>Past {{ tournaments ? 'Tournaments' : 'Leagues' }}</h1>
-        @if (!tournaments) {
+        <h1>{{ !tournaments && authenticated ? 'My Past Leagues' : tournaments ? 'Past Tournaments' : 'Past Leagues' }}</h1>
+        @if (!tournaments && authenticated === true) {
           <div class="filters league-filters"><label>Search past leagues <input type="search" [(ngModel)]="query"></label></div>
           <section aria-labelledby="imported-seasons">
             <h2 id="imported-seasons">Imported Seasons</h2>
             @if (archivesError()) {
-              <p role="alert">Could not load imported seasons.</p>
+              <p role="alert">Could not load imported seasons. <button type="button" (click)="load()">Retry</button></p>
             } @else if (archives() === null) {
               <p role="status">Loading imported seasons…</p>
             } @else {
@@ -49,7 +49,8 @@ interface ImportedSeason {
           <h2>Completed and Inactive Leagues</h2>
         }
         @if (authenticated === false) {
-          <p class="text-center"><a routerLink="/login">Sign in</a> to see events you can access.</p>
+          <p class="text-center"><a routerLink="/" [queryParams]="{toggleLoginForm: 'true'}">Sign in</a> to see your past events.</p>
+          @if (!tournaments) { <p class="text-center"><a routerLink="/historical-seasons">Browse public historical standings</a></p> }
         } @else if (error) {
           <p role="alert">Could not load your events. <button type="button" (click)="load()">Retry</button></p>
         } @else if (loading) {
@@ -112,35 +113,38 @@ export class EventHistoryComponent {
     loading = true;
     error = false;
     authenticated: boolean | null = null;
+    private readonly retry = new Subject<void>();
 
     constructor() {
         const http = inject(HttpClient);
-        if (!this.tournaments) http.get<ImportedSeason[]>('/api/historical-seasons').pipe(takeUntilDestroyed(this.destroy)).subscribe({
-            next: seasons => this.archives.set(Array.isArray(seasons) ? seasons : []),
-            error: () => this.archivesError.set(true)
-        });
         inject(AuthService).authenticationState$.pipe(switchMap(authenticated => {
             this.authenticated = authenticated;
+            this.available = [];
+            this.archives.set(null);
             this.error = false;
+            this.archivesError.set(false);
             this.loading = authenticated !== false;
-            return authenticated ? this.leagues.getLeagues().pipe(catchError(() => {
-                this.error = true;
-                return of([]);
-            })) : of([]);
-        }), takeUntilDestroyed(this.destroy)).subscribe(() => { this.loading = this.authenticated === null; });
-        this.leagues.authorizedLeagues$.pipe(takeUntilDestroyed(this.destroy)).subscribe(events => { this.available = events ?? []; });
+            if (!authenticated) return of(null);
+            return this.retry.pipe(startWith(undefined), switchMap(() => {
+                this.error = false;
+                this.archivesError.set(false);
+                this.loading = true;
+                const actual = this.tournaments ? this.leagues.getLeagues()
+                    : http.get<Leagues[]>('/api/player-activity/mine/past-leagues');
+                const events = actual.pipe(timeout(20000), tap(rows => {
+                    this.available = rows;
+                    this.loading = false;
+                }), catchError(() => { this.error = true; this.loading = false; return of(null); }));
+                return this.tournaments ? events : merge(events,
+                    http.get<ImportedSeason[]>('/api/historical-seasons/mine').pipe(timeout(20000),
+                        tap(seasons => this.archives.set(seasons)),
+                        catchError(() => { this.archivesError.set(true); return of(null); })));
+            }));
+        }), takeUntilDestroyed(this.destroy)).subscribe();
         interval(60000).pipe(takeUntilDestroyed(this.destroy)).subscribe(() => { this.now = new Date(); });
     }
 
-    load(): void {
-        if (!this.authenticated) return;
-        this.loading = true;
-        this.error = false;
-        this.leagues.getLeagues().pipe(takeUntilDestroyed(this.destroy)).subscribe({
-            next: () => { this.loading = false; },
-            error: () => { this.loading = false; this.error = true; }
-        });
-    }
+    load(): void { this.retry.next(); }
 
     get filteredArchives(): ImportedSeason[] {
         const query = this.query.trim().toLocaleLowerCase();

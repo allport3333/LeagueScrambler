@@ -1,5 +1,7 @@
 import { googleStatus, pickupDestination } from '../google-auth/google-status';
-import { signal } from '@angular/core';
+import { inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { isActiveLandingEvent } from '../event-selection';
 import { ProfileMatch } from '../data-models/profile-match';
 import { Component, OnInit, DestroyRef, ViewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { LeagueService } from '../services/league.service';
@@ -15,7 +17,7 @@ import { Router, ActivatedRoute } from '@angular/router';
 import { AuthService } from '../auth.service';
 import { ForgotPasswordDialogComponent } from '../forgot-password-dialog/forgot-password-dialog.component';
 import { AbstractControl, UntypedFormBuilder, UntypedFormGroup, Validators } from '@angular/forms';
-import { catchError, combineLatest, map, of, Subscription } from 'rxjs';
+import { catchError, combineLatest, concatMap, defaultIfEmpty, filter, forkJoin, from, map, of, Subscription, switchMap, take, timeout } from 'rxjs';
 import { Player } from '../data-models/player.model';
 import { PlayerService } from '../services/player.service';
 import { LeagueFormat } from '../data-models/league-format';
@@ -49,6 +51,8 @@ export class HomeComponent implements OnInit {
     registerForm: UntypedFormGroup; 
     dialogRef: MatDialogRef<ForgotPasswordDialogComponent>; 
     readonly claimViewportLimit = signal<string | null>(null);
+    private readonly http = inject(HttpClient);
+    private googleLandingHandled = false;
     private claimDialogRef: MatDialogRef<unknown>;
     private claimSearch: Subscription;
     private claimSearchTimer: ReturnType<typeof setTimeout>;
@@ -119,6 +123,13 @@ export class HomeComponent implements OnInit {
         this.authService.authenticationState$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((state) => {
             this.authenticationChecked = state !== null;
             this.isLoggedIn = state === true;
+            if (state === true && !this.googleLandingHandled && this.route.snapshot.queryParamMap.get('signedIn') === 'google') {
+                this.googleLandingHandled = true;
+                void this.router.navigate([], {relativeTo: this.route, queryParams: {signedIn: null},
+                    queryParamsHandling: 'merge', replaceUrl: true}).then(navigated => {
+                    if (navigated && !this.destroyRef.destroyed) this.routeAfterLogin(false);
+                });
+            }
         });
     }
 
@@ -181,15 +192,7 @@ export class HomeComponent implements OnInit {
                     return;
                 }
 
-                // Home already handles the unlinked Player state. Navigation loads
-                // the authorized league list as part of the account session.
-                this.loginService.getUsersRole().subscribe({
-                    next: ({ role }) => {
-                        if ((role === 'Admin' || role === 'Manager') && !this.route.snapshot.queryParamMap.has('context') &&
-                            !this.route.snapshot.queryParamMap.has('leagueId')) this.router.navigate(['/scrambler']);
-                    },
-                    error: () => this.showSnackBar('Unable to load account permissions. Please try again.', true)
-                });
+                this.routeAfterLogin(true);
             },
             (error) => {
                 this.loginPending = false;
@@ -204,6 +207,46 @@ export class HomeComponent implements OnInit {
 
 
 
+
+    private routeAfterLogin(openManagement: boolean): void {
+        const params = this.route.snapshot.queryParamMap;
+        if (params.has('context') || params.has('leagueId') || this.route.snapshot.fragment) return;
+        const originUrl = this.router.url;
+        forkJoin({role: this.loginService.getUsersRole(), events: this.leagues.getLeagues()}).pipe(
+            timeout(20000),
+            switchMap(({role, events}) => {
+                if (role.role === 'Admin' || role.role === 'Manager') return of(openManagement ? '/scrambler' : null);
+                if (this.router.url !== originUrl || !this.isLoggedIn) return of(null);
+                const active = events.filter(event => isActiveLandingEvent(event, new Date()));
+                const preferred = this.leagues.preferredLeagueId;
+                active.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+                return from(active).pipe(
+                    concatMap(event => event.eventTypeId === 2
+                        ? this.http.get<{status?: string}>('/api/tournaments/' + event.id + '/home').pipe(
+                            timeout(15000), map(summary => summary.status === 'Completed' || summary.status === 'Ended' ? null : event))
+                        : of(event)),
+                    filter(event => event !== null),
+                    take(1),
+                    defaultIfEmpty(null),
+                    switchMap(selection => {
+                        if (this.router.url !== originUrl || !this.isLoggedIn) return of(null);
+                        if (selection) { this.leagues.setSelectedLeague(selection.id); return of(null); }
+                        return this.http.get<string[]>('/api/pickup/catalog').pipe(
+                            timeout(10000),
+                            map(catalog => Array.isArray(catalog) && catalog.length ? '/pickup' : null),
+                            catchError(() => of(null))
+                        );
+                    })
+                );
+            }), takeUntilDestroyed(this.destroyRef)
+        ).subscribe({
+            next: destination => {
+                if (destination && this.isLoggedIn && this.router.url === originUrl)
+                    void this.router.navigateByUrl(destination, {replaceUrl: true});
+            },
+            error: () => this.showSnackBar('Unable to load account permissions. Please try again.', true)
+        });
+    }
 
     toggleRegistrationForm() {
         this.showRegistrationForm = true;

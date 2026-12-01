@@ -767,7 +767,7 @@ namespace Allport_s_League_Scrambler.Controllers
         }
 
 
-        private static string GetDefaultSettingValue(string settingName)
+        internal static string GetDefaultSettingValue(string settingName)
         {
             switch (settingName)
             {
