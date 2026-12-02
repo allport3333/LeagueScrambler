@@ -151,8 +151,11 @@ try
     center.ControllerContext = Identity(int.MaxValue, "Manager");
     Assert(await center.Read(tournament.ID) is ForbidResult, "Unlinked manager denied");
     center.ControllerContext = Identity(ownerId, "Player");
-    Assert(await center.Read(tournament.ID) is ForbidResult, "Player denied");
-    var participant = await db.UsersPlayer.Where(link => db.Players.Any(player => player.Id == link.PlayerId))
+    // Tournament management follows the recorded owner even when the account has the Player role.
+    Assert(await center.Read(tournament.ID) is OkObjectResult, "Tournament owner with player role can manage");
+    center.ControllerContext = Identity(int.MaxValue, "Player");
+    Assert(await center.Read(tournament.ID) is ForbidResult, "Unrelated player denied");
+    var participant = await db.UsersPlayer.Where(link => link.UserId != ownerId && db.Players.Any(player => player.Id == link.PlayerId))
         .OrderBy(link => link.UserId).Select(link => new { link.UserId, link.PlayerId }).FirstAsync();
     db.PlayersLeagues.Add(new PlayersLeague { LeagueID = tournament.ID, PlayerID = participant.PlayerId });
     await db.SaveChangesAsync();

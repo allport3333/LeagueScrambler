@@ -44,6 +44,7 @@ export interface Court {
   replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
 }
 export interface Week {
+  step: number;
   date: string;
   purpose: string;
   status: string;
@@ -81,6 +82,8 @@ export interface Standing {
   }[];
 }
 export interface View {
+  viewerId: number;
+  nextCalendarWeek?: { date: string; purpose: string };
   attendance: Record<string, number[]>;
   ownPairs: number[];
   playDay: string;

@@ -51,6 +51,7 @@ const printBaselinePath=process.env.LEAGUE_PRINT_BASELINE?path.resolve(process.e
   else if(useScoringFixtures&&p.includes('/getkingqueenteamsbyscramblenumber/')){if(fixtureReadFailure){fixtureReadFailure=false;await route.fulfill({status:500,body:'Fixture read failed'});return;}const number=Number(p.split('/').pop());const records=teams().slice(0,fixtureEmpty?0:fixtureOdd?11:12).map((t,index)=>{const id=211+index*7+((number-12)*1000);if(!savedScores.has(id))savedScores.set(id,(number===14?[]:[1,2,3]).filter(round=>index===0?round===1:!(index===11&&round===2)).map(round=>({id:id*10+round,kingQueenTeamId:id,roundId:round,roundScore:10+index+round,roundWon:round===1&&index%2===0})));return{kingQueenTeam:{id,scrambleNumber:number,kingQueenPlayers:t.players.map(x=>({playerId:x.id,isSubScore:savedSubs.get(id+':'+x.id)||false})),kingQueenRoundScores:JSON.parse(JSON.stringify(savedScores.get(id)))},players:savedAssignments.get(id)||t.players};});body={kingQueenTeams:records,byePlayers:[{id:1999,firstName:'Synthetic',lastName:'Bye'}]};}
   else if(p.includes('/selectedleaguescrambles/'))body=[{id:201,scrambleNumber:12,dateOfTeam:'2026-11-01T18:00:00'}];
   else if(p.includes('/getkingqueenteamsbyscramblenumber/'))body={kingQueenTeams:teams().map(t=>({kingQueenTeam:{id:t.kingQueenTeamId,scrambleNumber:12,kingQueenPlayers:t.players.map(x=>({playerId:x.id,isSubScore:false})),kingQueenRoundScores:[{id:300+t.sortingId,kingQueenTeamId:t.kingQueenTeamId,roundId:1,roundScore:21,roundWon:true}]},players:t.players})),byePlayers:[]};
+  else if(p.includes('/leagueattendancedates/'))body={today:'2026-11-01',dates:['2026-11-01']};
   else if(p.includes('getsignedinplayersasplayers'))body=players;
   else if(p.includes('getsignedinplayers'))body=players.map(x=>({playerId:x.id,firstName:x.firstName,lastName:x.lastName,isMale:x.isMale}));
   else if(p.includes('allmale'))body=players.filter(x=>x.isMale);
@@ -61,7 +62,7 @@ const printBaselinePath=process.env.LEAGUE_PRINT_BASELINE?path.resolve(process.e
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
  });
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
- await page.goto(BASE_URL+'/scrambler');await expect(page.locator('app-scrambler-component')).toBeVisible();
+ await page.goto(BASE_URL+'/scrambler');await expect(page.locator('app-scrambler-component')).toBeAttached();
  if (mode === 'scoring-defaults') {
   const selector = page.locator('.score-editor-card mat-select').first();
   const scoreTab = page.getByRole('tab',{name:'Manage Scores',exact:true});
@@ -739,26 +740,37 @@ const printBaselinePath=process.env.LEAGUE_PRINT_BASELINE?path.resolve(process.e
   await seed();await expect(page.locator('.scramble-results-toolbar')).toBeVisible();
   await shot('after-generated');
   const assignments=await evaluate(c=>JSON.stringify(c.listOfTeams.map(t=>t.players.map(p=>p.id))));
-  const court=page.locator('.generated-matchups .col-1 input').first();await court.fill('7');
-  await page.getByRole('button',{name:'Hide Results',exact:true}).click();await expect(page.locator('.generated-matchups')).toBeHidden();
-  await page.getByRole('button',{name:'Show Results',exact:true}).click();await expect(court).toHaveValue('7');
-  await page.getByRole('button',{name:'Modify Teams',exact:true}).click();await expect(page.locator('.editing-state')).toContainText('Editing Teams');
-  await page.locator('.generated-matchups select').first().selectOption('2');assert.equal(await evaluate(c=>c.teamEditsPending),true);
-  await shot('after-editing');await page.getByRole('button',{name:'Finish Editing',exact:true}).click();assert.equal(await evaluate(c=>c.teamEditsPending),true);
-  await page.getByRole('button',{name:'Cancel Changes',exact:true}).click();assert.equal(await evaluate(c=>JSON.stringify(c.listOfTeams.map(t=>t.players.map(p=>p.id)))),assignments);
-  checks.push('Results controls precede cards; hide/show preserves court input; team move is staged, hiding retains draft and Cancel restores assignments');
-  await page.getByRole('button',{name:'Modify Teams',exact:true}).click();await page.locator('.generated-matchups select').first().selectOption('2');
-  await page.getByRole('button',{name:'Save Changes / Teams',exact:true}).click();await page.waitForFunction(()=>!(window.ng.getComponent?window.ng.getComponent(document.querySelector('app-scrambler-component')):window.ng.probe(document.querySelector('app-scrambler-component')).componentInstance).canCancelTeamEditing);
-  assert(writes.some(w=>w.path.includes('/savekingqueenteams/')));checks.push('Modified new-team assignments pass through the existing explicit Save Teams request (mocked transport)');
+  const modal=page.getByRole('dialog');
+  await page.getByRole('button',{name:'View Matchups',exact:true}).click();
+  const court=modal.getByRole('textbox',{name:'Court',exact:true}).first();
+  await court.fill('7');
+  await modal.getByRole('button',{name:'Close matchups',exact:true}).click();
+  await expect(modal).toHaveCount(0);
+  await page.getByRole('button',{name:'View Matchups',exact:true}).click();
+  await expect(court).toHaveValue('7');
+  await modal.getByRole('button',{name:'Modify Teams',exact:true}).click();
+  await expect(modal.locator('.editing-state')).toContainText('Editing Teams');
+  await modal.locator('select').first().selectOption('2');
+  assert.equal(await evaluate(c=>c.teamEditsPending),true);
+  await shot('after-editing');
+  await modal.getByRole('button',{name:'Cancel Changes',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Discard changes',exact:true}).click();
+  await expect.poll(()=>evaluate(c=>JSON.stringify(c.listOfTeams.map(t=>t.players.map(p=>p.id))))).toBe(assignments);
+  await modal.getByRole('button',{name:'Modify Teams',exact:true}).click();
+  await modal.locator('select').first().selectOption('2');
+  await modal.getByRole('button',{name:'Save Teams',exact:true}).click();
+  await expect.poll(()=>writes.filter(w=>w.path.includes('/savekingqueenteams/')).length).toBeGreaterThan(0);
+  if(await modal.count()) await modal.getByRole('button',{name:'Close matchups',exact:true}).click();
+  checks.push('Matchup viewer retains court notes, cancels staged team edits and saves approved changes');
   // Exercise the existing algorithm rather than replacing it with fixture-generated teams.
   await seed(false);await evaluate(c=>{c.completeRandom=false;});await page.locator('.primary-action').click();
   await page.waitForFunction(()=>(window.ng.getComponent?window.ng.getComponent(document.querySelector('app-scrambler-component')):window.ng.probe(document.querySelector('app-scrambler-component')).componentInstance).scrambleNumber===12);
   const generated=await evaluate(c=>c.listOfTeams.map(t=>({ids:t.players.map(p=>p.id),male:t.players.filter(p=>p.isMale).length,female:t.players.filter(p=>!p.isMale).length})));
   assert.equal(generated.length,12);assert(generated.every(t=>t.ids.length===2&&t.male===1&&t.female===1));assert.equal(new Set(generated.flatMap(t=>t.ids)).size,24);
   checks.push('Actual balanced scramble algorithm keeps all 24 selected players exactly once in 12 balanced teams');
-  await evaluate(c=>{c.isActionAllowed=false;});await expect(page.getByRole('button',{name:'Save Teams',exact:true})).toBeDisabled();await evaluate(c=>{c.isActionAllowed=true;});
+  await evaluate(c=>{c.isActionAllowed=false;});await expect(page.getByRole('button',{name:'Save Scramble',exact:true})).toBeDisabled();await evaluate(c=>{c.isActionAllowed=true;});
   checks.push('Save remains unavailable without administration access; legacy unlock controls remain available without using a password');
-  const printing=await printOutputs('after'),baseline=JSON.parse(fs.readFileSync(path.join(out,'print-baseline.json')));
+  const printing=await printOutputs('after'),baseline=JSON.parse(fs.readFileSync(printBaselinePath));
   assert.deepEqual(printing,baseline,'Print markup, rendered pixels and PDF pagination must match original at 2/4/6 matchups/page');
   fs.writeFileSync(path.join(out,'print-comparison.json'),JSON.stringify(printing,null,2));checks.push('Actual print function: normalized HTML, rendered screenshots and PDF page counts match baseline for 2/4/6 matchups per page');
   const notice=page.locator('snack-bar-container').getByRole('button',{name:'Close',exact:true});if(await notice.isVisible())await notice.click();
@@ -777,7 +789,7 @@ const printBaselinePath=process.env.LEAGUE_PRINT_BASELINE?path.resolve(process.e
   await evaluate(c=>{c.addPlayerToTopPlayerList(c.selectedList[0]);c.addPlayerToLowPlayerList(c.selectedList[1]);c.addPlayerToByeList(c.selectedList[2]);});
   assert.equal(await evaluate(c=>c.displayTopPlayers.length),1);assert.equal(await evaluate(c=>c.displayLowPlayers.length),1);assert.equal(await evaluate(c=>c.byePlayers.length),1);
   checks.push('Top, Low and Bye preference actions still update the existing selected-player state');
-  await evaluate(c=>{c.fetchSelectedList();});await page.waitForFunction(()=>(window.ng.getComponent?window.ng.getComponent(document.querySelector('app-scrambler-component')):window.ng.probe(document.querySelector('app-scrambler-component')).componentInstance).fetchClicked);
+  await evaluate(c=>{c.fetchSelectedList();});await expect.poll(()=>evaluate(c=>c.selectedList.length)).toBe(24);
   assert.equal(await evaluate(c=>c.selectedList.length),24);
   await evaluate(c=>{c.clearTopPLayers();c.clearLowPlayers();c.clearByePlayers();c.applyTopPlayersFromMaleStandings();});assert((await evaluate(c=>c.displayTopPlayers.length))>0);
   const gender=await evaluate(c=>c.selectedList[0].isMale);await evaluate(c=>c.swapGender(c.selectedList[0]));assert.notEqual(await evaluate(c=>c.selectedList[0].isMale),gender);

@@ -3340,7 +3340,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     get canEditLeagueFormat(): boolean {
-        return this.selectedLeagueDto?.eventTypeId === 1 && (this.supportsFixedTeams || this.supportsKingQueen || this.isLadderFormat);
+        return this.selectedLeagueDto?.eventTypeId === 1 && (this.supportsFixedTeams || this.supportsKingQueen || this.isLadderFormat || this.isRotatingPairsFormat);
     }
 
     saveLeagueFormat(): void {
@@ -3367,6 +3367,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             }
         });
     }
+    get isRotatingPairsFormat(): boolean { return this.selectedFormat === LeagueFormat.RotatingPairs; }
     get isLadderFormat(): boolean {
         return this.selectedLeagueDto?.format === LeagueFormat.IndividualLadder;
     }

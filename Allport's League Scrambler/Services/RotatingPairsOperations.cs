@@ -29,12 +29,25 @@ public sealed class PairsCommand
     public Replacement Replacement { get; set; }
     public CourtScore[] Scores { get; set; }
     public bool Confirm { get; set; }
+    public int Step { get; set; }
     public sealed record CourtScore(int Number, string Slot, Game[] Games);
 }
 public static class RotatingPairsOperations
 {
     private static bool ValidDate(string d) => DateOnly.TryParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     private static bool ValidTime(string t) => TimeOnly.TryParseExact(t, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+    public sealed record CalendarWeek(string Date, string Purpose);
+    public static CalendarWeek[] Calendar(Rules rules, string weekday)
+    {
+        if (!DateOnly.TryParseExact(rules.Starts, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var first) ||
+            !DateOnly.TryParseExact(rules.Ends, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last) ||
+            !Enum.GetNames<DayOfWeek>().Contains(weekday) || last.DayNumber - first.DayNumber is < 0 or > 370) return [];
+        var day = Enum.Parse<DayOfWeek>(weekday);
+        var dates = Enumerable.Range(first.DayNumber, last.DayNumber - first.DayNumber + 1).Select(DateOnly.FromDayNumber)
+            .Where(date => date.DayOfWeek == day).ToArray();
+        return dates.Select((date, index) => new CalendarWeek(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            index < rules.SeedingWeeks ? "Seeding" : index == rules.SeedingWeeks ? "Position" : index == dates.Length - 1 ? "Playoff" : "Split")).ToArray();
+    }
     public static void Apply(RotatingPairsSeason s, PairsCommand cmd, Dictionary<int, bool> players)
     {
         Require(cmd.Reason?.Length is null or <= 400, "Use a reason of up to 400 characters.");
@@ -78,17 +91,13 @@ public static class RotatingPairsOperations
                 var first = DateOnly.ParseExact(s.Settings.Starts, "yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var last = DateOnly.ParseExact(s.Settings.Ends, "yyyy-MM-dd", CultureInfo.InvariantCulture);
                 Require(last.DayNumber - first.DayNumber <= 370, "A season calendar can span at most one year.");
-                var playDay = Enum.Parse<DayOfWeek>(cmd.PlayDay);
-                var dates = Enumerable.Range(first.DayNumber, last.DayNumber - first.DayNumber + 1).Select(DateOnly.FromDayNumber)
-                    .Where(day => day.DayOfWeek == playDay).ToArray();
-                for (int i = 0; i < dates.Length; i++)
+                foreach (var proposed in Calendar(s.Settings, cmd.PlayDay))
                 {
-                    var date = dates[i].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    if (s.Weeks.All(v => v.Date != date)) s.Weeks.Add(new Week
+                    if (s.Weeks.All(v => v.Date != proposed.Date)) s.Weeks.Add(new Week
                     {
-                        Date = date,
+                        Date = proposed.Date,
                         Target = s.Settings.Target,
-                        Purpose = i < s.Settings.SeedingWeeks ? "Seeding" : i == s.Settings.SeedingWeeks ? "Position" : i == dates.Length - 1 ? "Playoff" : "Split"
+                        Purpose = proposed.Purpose
                     });
                 }
                 break;
@@ -122,7 +131,9 @@ public static class RotatingPairsOperations
                 Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(s.Settings.Slots.Contains)), "Choose availability for active pairs and configured slots.");
                 foreach (var a in cmd.Availability)
                 {
-                    Require(!w.Courts.Any(c => c.Seats.Any(x => x.PairId == a.Key) && !a.Value.Contains(c.Slot)), "Move the pair off its conflicting court before changing availability.");
+                    var conflict = w.Courts.Find(c => c.Seats.Any(x => x.PairId == a.Key) && !a.Value.Contains(c.Slot));
+                    if (conflict != null)
+                        throw new ArgumentException($"Move {s.Pairs.First(p => p.Id == a.Key).Name} off Court {conflict.Number} at {conflict.Slot} before changing availability.");
                     w.Availability[a.Key] = a.Value.Distinct().ToArray();
                 }
                 break;
@@ -211,10 +222,16 @@ public static class RotatingPairsOperations
                         c.Games[i] = game;
                     }
                 }
+                if (cmd.Step == 5) Advance(w, 5);
+                break;
+            case "progress":
+                Require(editable, "Choose an open week to continue.");
+                Advance(w, cmd.Step);
                 break;
             case "complete":
                 Require(w?.Status == "Published" && w.Courts.Count > 0 && w.Courts.All(c => c.Games.All(Complete)), "Complete all six results on each published court first.");
                 w.Status = "Complete";
+                w.Step = 6;
                 break;
             case "division":
                 Require(ValidDate(cmd.Date) && s.Weeks.Count(v => v.Status == "Complete" && v.Purpose == "Seeding" && string.CompareOrdinal(v.Date, cmd.Date) < 0) >= s.Settings.SeedingWeeks,
@@ -243,6 +260,14 @@ public static class RotatingPairsOperations
                 break;
             default: throw new ArgumentException("Unknown rotating pairs action.");
         }
+    }
+    private static void Advance(Week week, int step)
+    {
+        Require(step is >= 1 and <= 6, "Choose a valid workspace step.");
+        Require(step <= 2 || week.Status == "Published", "Publish the court assignments before continuing.");
+        Require(step < 5 || week.Courts.Count > 0 && week.Courts.All(c => c.Games.All(Complete)),
+            "Finish all six games on each court before continuing. Partial scores can be saved individually or together.");
+        week.Step = step;
     }
     public static int[] Participants(Court c, int game) => c.Seats.SelectMany(x => new[] { x.First, x.Second }).Select(id =>
     {

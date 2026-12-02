@@ -17,12 +17,12 @@
         <h3>Plan Ladder nights</h3>
         <p>Save a recurring schedule with a defined end. Edit individual dates or mark a night No Games in Manage Existing.</p>
         <div class="controls basic-settings">
-          <mat-form-field><mat-label>First Ladder date</mat-label><input matInput type="date" [(ngModel)]="firstDate"></mat-form-field>
-          <mat-form-field><mat-label>Number of calendar weeks</mat-label><input matInput type="number" min="1" max="104" [(ngModel)]="weeks"></mat-form-field>
+          <mat-form-field><mat-label>First Ladder date</mat-label><input matInput aria-label="First Ladder date" type="date" [(ngModel)]="firstDate"></mat-form-field>
+          <mat-form-field><mat-label>Number of calendar weeks</mat-label><input matInput aria-label="Number of calendar weeks" type="number" min="1" max="104" [(ngModel)]="weeks"></mat-form-field>
           <mat-form-field><mat-label>Repeat</mat-label><mat-select [(ngModel)]="ladderInterval">
             <mat-option [value]="1">Every week</mat-option><mat-option [value]="2">Every other week</mat-option>
           </mat-select></mat-form-field>
-          <mat-form-field><mat-label>Excluded dates (YYYY-MM-DD)</mat-label><textarea matInput [(ngModel)]="excluded"></textarea></mat-form-field>
+          <mat-form-field><mat-label>Excluded dates (YYYY-MM-DD)</mat-label><textarea matInput aria-label="Excluded dates (YYYY-MM-DD)" [(ngModel)]="excluded"></textarea></mat-form-field>
         </div>
         <fieldset class="division-choices"><legend>Playing days (defaults to the first date’s weekday)</legend>
           @for (day of weekdays; track day; let index = $index) {

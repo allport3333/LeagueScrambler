@@ -1,3 +1,4 @@
+@import '../workspace-step-layout.css';
 :host {
   display: block;
   color: var(--hub-text, inherit);
@@ -53,6 +54,8 @@ a {
 }
 label {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
@@ -107,7 +110,7 @@ summary {
 }
 .rotations {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.6rem;
 }
 .rotation {
@@ -116,6 +119,7 @@ summary {
 .rotation th:first-child {
   width: 60%;
   overflow-wrap: anywhere;
+  text-align: start;
 }
 .rotation input {
   width: 100%;
@@ -195,4 +199,111 @@ section:fullscreen {
   td {
     padding: 0.3rem 0.18rem;
   }
+}
+
+.step-content,
+.court-grid > * {
+  min-width: 0;
+}
+.guided {
+  border: 1px solid var(--hub-border, #ccd6e0);
+  border-radius: 0.55rem;
+  padding: clamp(0.65rem, 2vw, 1.25rem);
+  background: var(--hub-surface, Canvas);
+}
+.guided > fieldset > section {
+  border: none;
+  margin: 0 auto;
+}
+.court-grid,
+.pair-list:has(> button) {
+  max-width: 65rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.5rem;
+  margin: 0.6rem auto;
+}
+.court-grid article {
+  width: 100%;
+  margin: 0;
+}
+.court-grid ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0;
+  text-align: start;
+}
+.court-grid li {
+  padding: 0.2rem 0.5rem;
+}
+h1 {
+  font-size: clamp(1.5rem, 2vw, 2rem);
+}
+h2 {
+  font-size: clamp(1.2rem, 2vw, 1.55rem);
+}
+h3 {
+  font-size: 1.1rem;
+}
+h4 {
+  font-size: 1rem;
+}
+.division-choices {
+  max-width: 48rem;
+}
+.division-choices th:first-child {
+  text-align: left;
+}
+.division-choices thead th:not(:first-child) {
+  white-space: nowrap;
+}
+.division-choices .allocation {
+  justify-content: flex-start;
+  border: 0;
+  margin: 0;
+  gap: 0.3rem;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+.court-grid small {
+  display: block;
+  color: var(--hub-muted, #4b6177);
+}
+footer.toolbar {
+  border-top: 1px solid var(--hub-border, #ccd6e0);
+  padding-top: 0.8rem;
+}
+.court-credits {
+  max-width: 42rem;
+}
+.court-credits th:first-child {
+  text-align: left;
+}
+.court-credits td {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.court-credits caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+}
+.weekly-courts :is(td, th):nth-child(-n + 2) {
+  width: 4rem;
+  white-space: nowrap;
+}
+.weekly-courts td:last-child {
+  text-align: left;
+}
+.toolbar label:has(input[type='checkbox']) {
+  display: inline-flex;
+  flex-flow: row nowrap;
+  align-items: center;
+}
+input[type='checkbox'] {
+  width: 1rem;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0;
+  flex: none;
 }

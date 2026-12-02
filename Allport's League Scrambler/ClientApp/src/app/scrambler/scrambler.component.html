@@ -1356,6 +1356,9 @@ Apply Top Players (Male Standings)
   <mat-tab label="Manage Schedule"><app-manage-schedule [leagueId]="leagueId" [leagueName]="selectedLeague" [canManage]="isActionAllowed" [draftStore]="scheduleDrafts" [ladder]="isLadderFormat"></app-manage-schedule></mat-tab>
 }
 <mat-tab label="League Settings">
+  @if (isRotatingPairsFormat) {
+    @for (id of [leagueId]; track id) { <app-rotating-pairs-settings [leagueId]="id" /> }
+  } @else {
   @if (isLadderFormat) {
     @for (eventId of [leagueId]; track eventId) {
       <div class="management-setup-grid ladder-setup-grid"><app-ladder-setup class="setup-facility" [leagueId]="eventId" /></div>
@@ -1435,6 +1438,7 @@ Apply Top Players (Male Standings)
       </div>
     </mat-card>
   </div>
+}
 </mat-tab>}<mat-tab label="League Setup"><div class="management-setup-grid" [class.ladder-setup-grid]="isLadderFormat">
     @if (!isActionAllowed) { <p class="text-center">Select a league to configure it, or choose Create League from the event selector.</p> }
   @if (isActionAllowed) {

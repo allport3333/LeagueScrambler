@@ -65,7 +65,10 @@ public sealed class RotatingPairsController : ControllerBase
         {
             attendance,
             ownPairs,
+            viewerId = viewer,
             playDay,
+            nextCalendarWeek = RotatingPairsOperations.Calendar(s.Settings, playDay)
+                .FirstOrDefault(candidate => s.Weeks.All(week => string.CompareOrdinal(week.Date, candidate.Date) < 0)),
             league.LeagueName,
             revision = version,
             canManage = manager && !revision.HasValue,
@@ -77,6 +80,14 @@ public sealed class RotatingPairsController : ControllerBase
             audit,
             played = playerId.HasValue ? (int?)RotatingPairsStore.Played(s, playerId.Value) : null
         });
+    }
+    [HttpGet("sign-in-enabled")]
+    public async Task<IActionResult> SignInEnabled(int leagueId)
+    {
+        await using var db = new DataContext();
+        if (!CanView(User, db, leagueId)) return Forbid();
+        var (_, season) = await RotatingPairsStore.Read(db, leagueId);
+        return Ok(season.Settings.SignIn);
     }
     [HttpGet("guidelines")]
     public async Task<IActionResult> Guidelines(int leagueId)

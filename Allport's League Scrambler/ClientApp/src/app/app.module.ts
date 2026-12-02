@@ -36,6 +36,7 @@ import { leagueFormatGuard, nightManagementGuard } from './league-format.guard';
 import { LadderScoreCorrectionComponent } from './scrambler/ladder-score-correction.component';
 import { ladderManagementGuard } from './ladder/ladder-management.guard';
 import { LadderComponent } from './ladder/ladder.component';
+import { RotatingPairsSettingsComponent } from './rotating-pairs/rotating-pairs-settings.component';
 import { LadderSetupComponent } from './ladder/ladder-setup.component';
 import { LeagueManagementGuard, ScramblerWorkspaceComponent, WorkspaceRouteComponent, LeagueManagementDeniedComponent, requireSignedInTournament } from './scrambler/scrambler-workspace.component';
 import { FetchDataComponent } from './fetch-data/fetch-data.component';
@@ -140,7 +141,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         WorkspaceRouteComponent,
         LeagueManagementDeniedComponent
     ],
-    bootstrap: [AppComponent], imports: [KingQueenSeasonPerformanceComponent, BrowserModule, WizardStepsComponent, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
+    bootstrap: [AppComponent], imports: [RotatingPairsSettingsComponent, KingQueenSeasonPerformanceComponent, BrowserModule, WizardStepsComponent, LadderScoreCorrectionComponent, LadderComponent, LadderSetupComponent,
         EventHomeComponent,
         EventFacilityComponent,
         FacilityPickerComponent,

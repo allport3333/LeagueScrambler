@@ -24,7 +24,7 @@ function envSettings() {
     const index = part.indexOf('=');
     return [part.slice(0, index).trim().toLowerCase(), part.slice(index + 1).trim()];
   }));
-  if ((parts.server || parts['data source']) !== 'localhost' ||
+  if (!['localhost','lpc:localhost'].includes(parts.server || parts['data source']) ||
       (parts.database || parts['initial catalog']) !== 'LeagueScramblerDev' ||
       !/^(true|sspi)$/i.test(parts.trusted_connection || parts['integrated security'] || '') ||
       parts['user id'] || parts.password || parts.attachdbfilename) {

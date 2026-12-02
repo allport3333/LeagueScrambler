@@ -69,7 +69,7 @@ const metric = (page, name) => page.locator('app-performance-metrics dt').filter
         await expect(expansion.locator('.round-score-result')).toHaveText(Array(5).fill('Lost'));
 
         const assertFit = async () => {
-            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         };
         for (const width of widths) {
             await page.setViewportSize({width, height: 950});

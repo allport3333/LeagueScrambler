@@ -46,14 +46,18 @@ async function openTournamentManagement(page) {
                 assert.equal(testInfo.eventDate, '2026-11-26');
                 assert.equal(testInfo.status, testInfo.total > 0 && testInfo.completed === testInfo.total
                     ? 'Completed' : testInfo.generated > 0 ? 'In Progress' : testInfo.status);
-                await expect(testTournament.locator('ancestor::li').getByText('November 26, 2026', {exact: true})).toBeVisible();
+                await expect(testTournament.locator('xpath=ancestor::li').getByText('November 26, 2026', {exact: true})).toBeVisible();
                 await testTournament.click();
                 await expect(page.locator('app-tournament-center time')).toHaveText('November 26, 2026');
                 await expect(page.getByRole('heading', { name: 'Test 1', exact: true })).toBeVisible();
                 await openTournamentManagement(page);
                 await expect(page.getByRole('heading', { name: 'Tournament Center', exact: true })).toBeVisible();
-                await page.getByRole('button', { name: /Test 1/ }).click();
-                await page.getByRole('menuitem', { name: /WW Winter 2026/ }).click();
+                const currentLeague = page.locator('#leagueDropdown');
+                if (!(await currentLeague.innerText()).includes('WW Winter 2026')) {
+                    // Past leagues are accessible by their historical route and may be absent from the active selector.
+                    await page.goto(origin+'/?leagueId=37');
+                    await expect(currentLeague).toContainText('WW Winter 2026');
+                }
                 await openTournamentManagement(page);
                 await expect(page.getByRole('heading', { name: 'Tournament Center', exact: true })).toBeVisible();
             }
@@ -80,11 +84,12 @@ async function openTournamentManagement(page) {
         await expect(page.locator('.available-player').first()).toBeVisible();
         await next();
         await expect(page.getByText('Add at least two participants before continuing.')).toBeVisible();
+        await page.locator('mat-snack-bar-container').getByRole('button',{name:'Close'}).click();
         await expect(page.locator('app-tournament-center time')).toHaveText('December 13, 2026');
         await page.getByRole('link', { name: 'Back to Tournament Center', exact: true }).click();
         await page.getByRole('navigation', { name: 'Tournament Center views' }).getByRole('link', { name: 'Manage Tournaments', exact: true }).click();
         const ownCard = page.getByRole('link', { name: 'Open Tournament: ' + newName, exact: true });
-        await expect(ownCard.locator('ancestor::li').getByText('December 13, 2026', {exact: true})).toBeVisible();
+        await expect(ownCard.locator('xpath=ancestor::li').getByText('December 13, 2026', {exact: true})).toBeVisible();
         await ownCard.click();
         await expect(page.locator('app-tournament-center time')).toHaveText('December 13, 2026');
         await page.getByText('Register a New Player', { exact: true }).click();
@@ -127,7 +132,7 @@ async function openTournamentManagement(page) {
         await expect(page.getByRole('heading', { name: 'Player Priorities & Byes' })).toBeVisible();
         await page.getByRole('button', { name: 'Back', exact: true }).click();
         await expect(page.getByLabel('Number of Rounds')).toHaveValue('2');
-        await page.goto(createdUrl);
+        await page.reload();
         await expect(page.getByRole('heading', { name: 'Team & Round Setup' })).toBeVisible();
         await next();
         await next();
@@ -182,6 +187,7 @@ async function openTournamentManagement(page) {
         await allPlayers.check();
         await expect(page.getByText('Eligibility saved.', {exact: true})).toBeVisible();
         await next();
+        await expect(page.getByRole('heading',{name:'Generate & Preview Tournament',exact:true})).toBeVisible();
         await page.getByRole('button', { name: 'View Standings', exact: true }).click();
         await expect(page).toHaveURL(/\/standings\?/);
         await expect(page.getByText('No tournament scores have been entered yet.', {exact: true})).toBeVisible();
@@ -212,7 +218,7 @@ async function openTournamentManagement(page) {
         await scoreFields.nth(1).fill('12');
         await page.getByRole('button', { name: 'Save Round Scores' }).click();
         await expect(page.getByText('Round 2 scores saved.')).toBeVisible();
-        await page.getByRole('button', { name: 'View Standings', exact: true }).click();
+        await page.getByRole('button', { name: 'View Final Standings', exact: true }).click();
         await expect(page.getByText('Player Standings', { exact: true })).toBeVisible();
         await page.getByRole('link', { name: /^Back to .* Tournament$/ }).click();
         await page.getByRole('button', {name: 'Manage Tournament Setup'}).click();
@@ -265,18 +271,24 @@ async function openTournamentManagement(page) {
         assert.equal(extended[2].gamesPerMatchup, 2);
         await page.getByRole('button', {name: 'Print Rounds', exact: true}).click();
         await expect(page.locator('.print-options').getByRole('option', {name: 'Round 3'})).toHaveCount(1);
-        await page.getByRole('button', {name: 'Manage Rounds', exact: true}).click();
-        await page.getByRole('button', {name: 'Update Remaining Players', exact: true}).click();
-        await page.getByRole('checkbox', {name: /WizardOne.*unavailable/}).check();
-        await expect(page.getByRole('button', {name: 'Preview Updated Rounds'})).toBeDisabled();
-        await page.getByRole('button', {name: 'Cancel', exact: true}).click();
-        await page.locator('summary[aria-label^="View Round 3,"]').click();
+        const manageThirdRound = async () => {
+            const round = page.locator('#run-round-3').locator('..');
+            if (await round.getAttribute('open') === null) await round.locator('summary').click();
+            await round.getByRole('button',{name:'Manage Round',exact:true}).click();
+            await page.getByRole('button',{name:'Regenerate This and Following Unplayed Rounds'}).click();
+        };
+        await manageThirdRound();
+        await page.getByRole('button',{name:'Go to Confirm Participants'}).click();
+        await checkedInOnly.check();
+        await expect(page.getByText('Eligibility saved.',{exact:true})).toBeVisible();
+        await page.getByRole('button',{name:'Back to Round 3 Regeneration'}).click();
+        await expect(page.getByRole('button',{name:'Preview New Teams'})).toBeDisabled();
+        await page.getByRole('dialog').getByRole('button',{name:'Back',exact:true}).click();
         await page.getByRole('button', {name: 'Delete Round', exact: true}).click();
         await page.getByRole('button', {name: 'Confirm Deletion', exact: true}).click();
-        await expect(page.locator('summary[aria-label^="View Round 3,"]')).toHaveCount(0);
+        await expect(page.locator('#run-round-3')).toHaveCount(0);
         await expect.poll(async () => (await readRounds()).rounds.length).toBe(2);
         assert.deepEqual((await readRounds()).rounds, original);
-        await page.getByRole('button', {name: 'Close Round Management', exact: true}).click();
         await page.getByRole('link', { name: 'Back to Tournament Center', exact: true }).click();
         await page.getByRole('navigation', { name: 'Tournament Center views' }).getByRole('link', { name: 'Manage Tournaments', exact: true }).click();
         const setup = await (await context.request.get(origin + '/api/tournaments/' + leagueId)).json();
@@ -321,7 +333,7 @@ async function openTournamentManagement(page) {
         };
         await printRound(popup, 'single-round', 1);
         await popup.close();
-        await page.locator('.print-options summary').click();
+        await page.getByRole('button',{name:'Print Rounds',exact:true}).click();
         await expect(page.getByLabel('Matchups per printed page')).toHaveValue(/: 6$/);
         await firstRound.getByRole('checkbox', { name: 'Select for Printing' }).check();
         const secondRound = page.locator('.saved-round').filter({ hasText: 'Round 2' });
@@ -357,7 +369,11 @@ async function openTournamentManagement(page) {
         await expect(page.getByRole('link', { name: /^Back to .* Tournament$/ })).toBeVisible();
         await page.reload();
         await returnToTournament.click();
-        await page.getByRole('button', { name: 'Continue: Enter Round 1 Scores' }).click();
+        const editFirstRound = async () => {
+            if (await firstRound.getAttribute('open') === null) await firstRound.locator('summary').click();
+            await firstRound.getByRole('button',{name:/^(Continue Scoring|Edit Scores)$/}).click();
+        };
+        await editFirstRound();
         const inputs = page.locator('.score-inputs input');
         await expect(inputs.first()).toHaveValue('12');
         await inputs.first().fill('22');
@@ -367,7 +383,7 @@ async function openTournamentManagement(page) {
         await page.getByRole('button', { name: 'Save Round Scores' }).click();
         await expect(page.getByText('Round 1 scores saved.')).toBeVisible();
         await page.reload();
-        await page.getByRole('button', { name: 'Continue: Enter Round 1 Scores' }).click();
+        if (!(await page.locator('.score-inputs input').first().isVisible())) await editFirstRound();
         await expect(page.locator('.score-inputs input').first()).toHaveValue('22');
         await page.getByRole('button', {name: 'View Standings', exact: true}).click();
         await expect(page).toHaveURL(/returnRound=1/);

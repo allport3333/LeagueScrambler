@@ -42,6 +42,8 @@ async function run(origin, database) {
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' });
     const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', e=>console.error('Browser error',e.message));
     const button = (n) => page.getByRole('button', { name: n, exact: true });
     const post = (url, data, ctx = context) =>
       ctx.request.post(origin + url, { headers: { Origin: origin }, data });
@@ -98,7 +100,8 @@ async function run(origin, database) {
     const league = await ok(await created);
     const id = league.id;
     await expect(page).toHaveURL(new RegExp('/rotating-pairs/' + id + '/management'));
-    await expect(page.getByRole('heading', { name: 'Permanent pairs', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Season overview', exact: true })).toBeVisible();
+    await button('Pairs').click();
     const endpoint = '/api/leagues/' + id + '/rotating-pairs';
     const read = async () => ok(await context.request.get(origin + endpoint));
     let revision = (await read()).revision;
@@ -106,6 +109,9 @@ async function run(origin, database) {
       const res = await ok(await post(endpoint, { revision, action, ...fields }));
       revision = res.revision;
     };
+    if (process.argv.includes('--season')) {
+      return await require('./rotating-pairs-season.cjs')({origin, page, context, id, token, name, endpoint, output, post, ok, read, capture, button});
+    }
     const members = [];
     for (let i = 0; i < 10; i++) {
       const player = await ok(
@@ -119,7 +125,29 @@ async function run(origin, database) {
       members.push(player.id);
     }
     const names = ['Zac / Sami', 'Todd / Crissey', 'Aaron / Danielle', 'Mike T / Alana'];
-    for (let i = 0; i < 4; i++)
+    await page.reload();
+    const submit = async (action, name) => {
+      const [response] = await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint) &&
+        r.request().method()==='POST' && r.request().postDataJSON().action===action),button(name).click()]);
+      revision = (await ok(response)).revision;
+      await expect(page.locator('fieldset:disabled')).toHaveCount(0);
+    };
+    const choose = async (label, member) => {
+      const player = 'RP ' + member + ' ' + token;
+      await page.getByLabel('Find roster players').fill(player);
+      await page.getByLabel(label).selectOption({label:player});
+    };
+    await choose('First player',1);
+    await choose('Second player',10);
+    await page.getByLabel('Pair name').fill(names[0]);
+    await submit('pair','Save Pair');
+    await button(names[0]).click();
+    await choose('Second player',2);
+    await page.getByText('Roster exception or member change',{exact:true}).click();
+    await page.getByLabel('Approval reason').fill('Correct registration before play');
+    await submit('pair','Save Pair');
+    assert.equal((await read()).season.pairs[0].second,members[1]);
+    for (let i = 1; i < 4; i++)
       await change('pair', {
         pair: { id: 0, name: names[i], first: members[2 * i], second: members[2 * i + 1], active: true },
       });
@@ -152,13 +180,14 @@ async function run(origin, database) {
     const attempts = await Promise.all([post(endpoint, race), post(endpoint, race)]);
     assert.deepEqual(attempts.map((r) => r.status()).sort(), [200, 409]);
     revision++;
-    await change('substitute', {
-      date,
-      court: 1,
-      slot: '19:00',
-      reason: 'Approved for game 6',
-      replacement: { original: members[0], player: members[8], fromGame: 6, throughGame: 6 },
-    });
+    await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Schedule&date='+date);
+    await page.getByText('Approve a substitute or absence',{exact:true}).click();
+    const approval = page.locator('details').filter({has:page.getByRole('button',{name:'Approve Participation Change'})});
+    await approval.getByLabel('Scheduled player').selectOption({label:'RP 1 '+token});
+    await approval.getByLabel('Replacement',{exact:false}).filter({has:page.locator('option')}).selectOption({label:'RP 9 '+token});
+    await approval.getByLabel('First game').fill('6');
+    await approval.getByLabel('Approval reason').fill('Approved for game 6');
+    await submit('substitute','Approve Participation Change');
     await change('substitute', {
       date, court: 1, slot: '19:00', reason: 'Approved split on the same court for game 2',
       replacement: { original: members[4], player: members[2], fromGame: 2, throughGame: 2, split: true },
@@ -172,6 +201,9 @@ async function run(origin, database) {
       ),
     );
     assert.equal((await member.request.get(origin + endpoint)).status(), 403);
+    const memberPage = await member.newPage();
+    await memberPage.goto(origin+'/rotating-pairs/'+id+'/standings');
+    await expect(memberPage.getByText('You do not have access to this league.')).toBeVisible();
     sql(
       'INSERT dbo.UsersPlayer(UserId,PlayerId) SELECT UserId,' +
         members[0] +
@@ -180,6 +212,9 @@ async function run(origin, database) {
         "'",
     );
     assert.equal((await member.request.get(origin + endpoint)).status(), 200);
+    await memberPage.reload();
+    await expect(memberPage.getByRole('heading',{name:'Pair standings'})).toBeVisible();
+    await expect(memberPage.getByRole('link',{name:'Rotating Pairs Management',exact:true})).toHaveCount(0);
     assert.equal((await post(endpoint, race, member)).status(), 403);
     assert.equal(
       (
@@ -203,12 +238,12 @@ async function run(origin, database) {
     await page.goto(origin + '/rotating-pairs/' + id + '/workspace?date=' + date);
     await expect(page.getByRole('heading', { name: name })).toBeVisible();
     await capture('workspace');
-    await button('Participants').click();
+    await page.getByRole('navigation',{name:'Rotating Pairs steps'}).getByRole('button',{name:/Review Participants/}).click();
     await expect(page.getByText(/\(split pair\)/)).toBeVisible();
     await page.getByRole('link', {name:'Open Sign In Mode'}).click();
     await button('Exit Sign In Mode').click();
     await expect(page).toHaveURL(new RegExp('/workspace.*date='+date));
-    await button('Scores').click();
+    await page.getByRole('navigation',{name:'Rotating Pairs steps'}).getByRole('button',{name:/Enter Scores/}).click();
     const inputs = page.locator('.rotation input');
     const scores = [21, 21, 9, 12, 20, 16, 21, 21, 8, 14, 21, 21];
     for (let i = 0; i < scores.length; i++) await inputs.nth(i).fill(String(scores[i]));
@@ -219,6 +254,11 @@ async function run(origin, database) {
     revision = (await ok(await saved)).revision;
     await expect(page.getByRole('heading', { name: 'Court results' })).toBeVisible();
     await capture('results');
+    await expect(page.locator('.court-credits tbody tr')).toHaveCount(4);
+    for (const [pair,points,wins,losses] of [[1,126,6,0],[0,100,2,4],[2,99,2,4],[3,85,2,4]]) {
+      const row=page.locator('.court-credits tr').filter({has:page.getByRole('rowheader',{name:names[pair],exact:true})});
+      await expect(row.locator('td')).toHaveText([points,wins,losses].map(String));
+    }
     state = await read();
     assert.deepEqual(
       state.standings.map((r) => [r.name, r.points, r.wins, r.losses]),
@@ -229,6 +269,14 @@ async function run(origin, database) {
         [names[3], 85, 2, 4],
       ],
     );
+    for (const pair of state.standings) {
+      assert.equal(pair.games,6);
+      assert.equal(pair.average,pair.points/6);
+      assert.equal(pair.winPercent,100*pair.wins/6);
+      assert.equal(pair.sessionAverage,pair.points);
+      assert.equal(pair.best,pair.points);
+      assert.equal(pair.history[0].date,date);
+    }
     await context.addInitScript(() => {
       window.print = () => {};
     });
@@ -241,15 +289,32 @@ async function run(origin, database) {
     await popup.screenshot({ path: path.join(output, 'print.png') });
     await popup.close();
     await change('complete', { date });
-    const c = state.season.weeks[0].courts[0];
-    c.games[0].right = 10;
-    await change('scores', {
-      date,
-      scores: [{ number: c.number, slot: c.slot, games: c.games }],
-      reason: 'Reviewed scorecard',
-      confirm: true,
-    });
-    assert.equal((await read()).standings.find((r) => r.id === 3).points, 100);
+    const originalRevision = revision;
+    await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Scores&date=' + date);
+    await button('Edit Scores').click();
+    await page.locator('.rotation input').nth(2).fill('10');
+    await page.getByLabel('Correction or award reason').fill('Reviewed scorecard');
+    await page.getByLabel('I verified the participants').check();
+    const corrected = page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
+    await button('Save Court Scores').click();
+    const correctionResponse=await corrected;
+    revision=(await ok(correctionResponse)).revision;
+    const correctedSeason=await read();
+    assert.deepEqual([...correctedSeason.standings].sort((a,b)=>a.id-b.id).map(r=>[r.points,r.wins,r.losses]),[[100,2,4],[126,6,0],[100,2,4],[86,2,4]]);
+    assert.equal(correctedSeason.audit[0].reason,'Reviewed scorecard');
+    const beforeCorrection=await ok(await context.request.get(origin+endpoint+'?revision='+originalRevision));
+    assert.equal(beforeCorrection.season.weeks[0].courts[0].games[0].right,9);
+    const concurrent=correctionResponse.request().postDataJSON();
+    concurrent.revision=revision;
+    concurrent.reason='Second scorecard review';
+    concurrent.scores[0].games[0].right=11;
+    const responses=await Promise.all([post(endpoint,concurrent),post(endpoint,concurrent)]);
+    assert.deepEqual(responses.map(r=>r.status()).sort(),[200,409]);
+    revision=(await ok(responses.find(r=>r.ok()))).revision;
+    assert.equal((await read()).season.weeks[0].courts[0].games[0].right,11);
+    concurrent.scores[0].games[0].right=10;
+    await change('scores',{date,scores:concurrent.scores,confirm:true,reason:'Confirmed against original paper correction'});
+    assert.deepEqual((await read()).standings,correctedSeason.standings);
     await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Divisions');
     await page.getByLabel('Effective date').fill('2027-01-11');
     await page.getByLabel('Gold pairs').fill('2');
@@ -273,6 +338,10 @@ async function run(origin, database) {
     assert.equal(profile.pairs[id].teams[0].points, 100);
     await page.goto(origin + '/profile/' + members[0]);
     await expect(page.getByRole('link', { name: 'View Rotating Pairs Results' })).toBeVisible();
+    sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='"+memberEmail+"' AND LastName='"+token+"'; IF @@ROWCOUNT<>1 THROW 51000,'Expected fixture account',1;");
+    await ok(await post('/api/login/login',{email:memberEmail,password},member));
+    await memberPage.goto(origin+'/rotating-pairs/'+id+'/management');
+    await expect(memberPage.getByRole('heading',{name:'Season overview'})).toBeVisible();
     await member.close();
     console.log(
       'PASS ' +
@@ -281,6 +350,11 @@ async function run(origin, database) {
         output,
     );
   } catch (error) {
+    const page=browser.contexts()[0]?.pages()[0];
+    if(page) {
+      console.error('Failed view',page.url(),(await page.locator('body').innerText()).slice(0,1800));
+      await page.screenshot({path:path.join(output,'failure.png')}).catch(()=>{});
+    }
     console.error('Workflow failed', error);
     throw error;
   } finally {

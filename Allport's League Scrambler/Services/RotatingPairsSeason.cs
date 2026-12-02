@@ -28,6 +28,7 @@ public sealed class RotatingPairsSeason
         public string Date { get; set; }
         public string Purpose { get; set; }
         public string Status { get; set; } = "Draft";
+        public int Step { get; set; } = 1;
         public int Target { get; set; }
         public List<Court> Courts { get; set; } = [];
         public Dictionary<int, string[]> Availability { get; set; } = [];

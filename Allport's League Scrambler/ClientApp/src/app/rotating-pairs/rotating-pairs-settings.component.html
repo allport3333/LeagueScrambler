@@ -1,0 +1,42 @@
+@if (settings) {
+  <section>
+    <fieldset [disabled]="busy">
+      <h2>Rotating Pairs league settings</h2>
+      <div class="fields">
+        <label>Season start<input type="date" [(ngModel)]="settings.starts" /></label
+        ><label>Season end<input type="date" [(ngModel)]="settings.ends" /></label>
+        <label
+          >Recurring play day<select [(ngModel)]="playDay">
+            @for (d of weekdays; track d) {
+              <option>{{ d }}</option>
+            }
+          </select></label
+        >
+        <label
+          >Courts per time slot<input type="number" min="1" max="40" [(ngModel)]="settings.courts"
+        /></label>
+        <label>Time slots (24-hour, comma separated)<input [(ngModel)]="slots" /></label>
+        <label>Seeding weeks<input type="number" min="1" [(ngModel)]="settings.seedingWeeks" /></label>
+        <label
+          >Winning score and cap<input type="number" min="1" max="99" [(ngModel)]="settings.target"
+        /></label>
+        <label><input type="checkbox" [(ngModel)]="settings.signIn" /> Enable sign in</label>
+        <label
+          ><input type="checkbox" [(ngModel)]="settings.reportAvailability" /> Allow pair availability
+          reporting</label
+        >
+        <label><input type="checkbox" [(ngModel)]="settings.substitutes" /> Allow substitutes</label>
+        <label>Season-specific rules<textarea [(ngModel)]="settings.guidelines"></textarea></label>
+      </div>
+      <button mat-flat-button (click)="save()">Save Settings</button>
+    </fieldset>
+  </section>
+} @else if (!error) {
+  <app-page-loading label="Loading league settings" />
+}
+@if (error) {
+  <p role="alert">{{ error }} <button mat-button (click)="load()">Reload settings</button></p>
+}
+@if (message) {
+  <p role="status">{{ message }}</p>
+}

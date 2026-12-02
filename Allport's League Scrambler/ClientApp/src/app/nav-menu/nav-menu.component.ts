@@ -3,7 +3,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { ConnectedPosition, Overlay } from '@angular/cdk/overlay';
 import { AppearanceComponent } from '../appearance.component';
 import { onLeagueResume } from '../pwa/pending-work.service';
-import { Component, OnInit, OnDestroy, AfterViewInit, DoCheck, ViewChild, ElementRef, NgZone, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, AfterViewInit, DoCheck, ViewChild, ElementRef, NgZone, ChangeDetectionStrategy, HostListener } from '@angular/core';
 import { LoginService } from '../services/login.service';
 import { NavigationStart, Router } from '@angular/router';
 import { AuthService } from '../auth.service';
@@ -83,9 +83,24 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     }
 
     private managedLeagueId = 0;
+    private pairsSignInLeague = 0;
+    private pairsSignIn = false;
+    @HostListener('window:rotating-pairs-settings', ['$event'])
+    pairsSettingsChanged(event: CustomEvent<{leagueId:number,signIn:boolean}>) {
+        if (event.detail.leagueId === this.selectedLeagueId) this.pairsSignIn = event.detail.signIn;
+    }
     private refreshLeagueManagementAccess(): void {
         this.managedLeagueId = 0;
         const id = this.selectedLeagueId;
+        const pairsLeague = this.loggedIn && this.selectedEvent?.format === LeagueFormat.RotatingPairs ? id : 0;
+        if (pairsLeague !== this.pairsSignInLeague) {
+            this.pairsSignInLeague = pairsLeague;
+            this.pairsSignIn = false;
+            if (pairsLeague) this.subscriptions.add(this.http.get<boolean>('/api/leagues/'+id+'/rotating-pairs/sign-in-enabled')
+                .pipe(catchError(()=>of(false))).subscribe(enabled=>{
+                    if (this.pairsSignInLeague === pairsLeague) this.pairsSignIn = enabled;
+                }));
+        }
         if (!this.loggedIn || this.selectedEvent?.eventTypeId !== 1 ||
             !['Manager','Admin'].includes(this.userRole)) return;
         const session = this.sessionVersion;
@@ -141,7 +156,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
                 ] : []),
                 {label: 'Standings', icon: 'emoji_events', route: [...base, 'standings']},
                 ...items.filter(item => item.route === '/fetch-data'),
-                {label: 'Schedule', icon: 'calendar_month', route: [...base, 'schedule']},
+                ...(this.pairsSignIn ? items.filter(item => item.route === '/sign-in') : []),
                 ...(manager ? items.filter(item => item.route === '/league-management') : [])
             ].filter(Boolean);
         }
@@ -462,7 +477,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             this.playerId = results[1] ? results[1].playerId : null;
             const route = this.router.parseUrl(this.router.url);
             const segments = route.root.children['primary']?.segments;
-            const explicit = segments?.[0]?.path === 'tournament' && segments[1]
+            const explicit = ['tournament','rotating-pairs','ladder'].includes(segments?.[0]?.path) && segments[1]
                 ? Number(segments[1].path) : Number(route.queryParams.leagueId);
             this.leagueService.restoreLeagues(results[2], explicit > 0 ? explicit : undefined);
             this.refreshLeagueManagementAccess();

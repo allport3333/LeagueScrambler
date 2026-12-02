@@ -14,7 +14,7 @@ const legacyUrl = '/profile/1/event/30';
 async function screenshots(page, name) {
     for (const width of widths) {
         await page.setViewportSize({width, height: 950});
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' page fits at ' + width);
+        await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:name+' page fits at '+width}).toBeLessThanOrEqual(width);
         assert.ok(await page.locator('.archive-scroll').evaluateAll(elements =>
             elements.every(element => element.scrollWidth <= element.clientWidth)), name + ' tables fit at ' + width);
         assert.ok(await page.locator('.standings-card tbody td').evaluateAll(cells => cells.every(cell => {

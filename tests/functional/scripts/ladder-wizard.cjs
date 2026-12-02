@@ -54,12 +54,18 @@ withPickupTestHost(async (origin,restart) => {
         const created = page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/AddNewLeague/'));
         await button('Create League').click();
         const id = (await (await created).json()).id;
+        await expect(page.getByRole('button',{name:'Save League Format',exact:true})).toBeVisible();
         const root = '/api/leagues/'+id+'/ladder';
         await page.goto(origin+'/league-management?leagueId='+id+'&view=schedule');
-        await expect(page.getByRole('tab',{name:'Manage Schedule'})).toHaveAttribute('aria-selected','true');
-        await page.getByLabel('First Ladder date').fill(date);
-        await page.getByLabel('Number of calendar weeks').fill('10');
-        await page.getByLabel('Excluded dates (YYYY-MM-DD)').fill(skippedDate);
+        await expect(page.locator('.route-content')).not.toHaveClass(/route-content-pending/,{timeout:48000});
+        await expect(page.getByRole('tab',{name:'Manage Schedule'})).toHaveAttribute('aria-selected','true')
+            .catch(async error => {console.error('Schedule deep link',page.url(),await page.getByRole('tab',{selected:true}).allTextContents()); throw error;});
+        await button('Create Schedule').click();
+        const schedule = page.locator('app-manage-schedule');
+        await expect(schedule.getByRole('heading',{name:'Plan Ladder nights'})).toBeVisible();
+        await schedule.getByLabel('First Ladder date').fill(date);
+        await schedule.getByLabel('Number of calendar weeks').fill('10');
+        await schedule.getByLabel('Excluded dates (YYYY-MM-DD)').fill(skippedDate);
         await button('Generate Ladder Schedule Preview').click();
         await button('Save Schedule').click();
         await page.getByRole('alertdialog').getByRole('button',{name:'Save Schedule',exact:true}).click();
@@ -76,7 +82,7 @@ withPickupTestHost(async (origin,restart) => {
         await button('Continue').click();
         await stage('Ladder Season Rules');
         await page.getByRole('link',{name:'Open Ladder Rules in League Settings'}).click();
-        await expect(page.getByLabel('Number of courts')).toHaveValue('4');
+        await expect(page.locator('app-ladder-setup input[name=courts]')).toHaveValue('4');
         await button('Review Rule Changes').click();
         await button('Save Ladder Rules').click();
         await expect(page.getByText('Ladder rules saved.',{exact:true})).toBeVisible();

@@ -1,7 +1,7 @@
 ﻿// Static development bundle + intercepted APIs only. No application server or SQL writes.
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
 const {chromium,expect}=require('@playwright/test');
-const out=path.resolve(__dirname,'../artifacts/scrambler-v2'),dist=path.join(out,process.env.SCRAMBLER_V2_BASELINE==='1'?'baseline-dist':'development-dist');
+const out=path.resolve(__dirname,'../artifacts/scrambler-v2'),dist=process.env.SCRAMBLER_V2_DIST ? path.resolve(process.env.SCRAMBLER_V2_DIST) : path.join(out,process.env.SCRAMBLER_V2_BASELINE==='1'?'baseline-dist':'development-dist');
 const origin='https://localhost:5001';
 async function asset(route){const url=new URL(route.request().url());let file=path.resolve(dist,'.'+decodeURIComponent(url.pathname));if(!file.startsWith(dist+path.sep)){return route.abort();}if(!path.extname(file))file=path.join(dist,'index.html');if(!fs.existsSync(file))return route.abort();const ext=path.extname(file);return route.fulfill({body:fs.readFileSync(file),contentType:({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2'})[ext]||'application/octet-stream'});}
 exports.asset=asset;
