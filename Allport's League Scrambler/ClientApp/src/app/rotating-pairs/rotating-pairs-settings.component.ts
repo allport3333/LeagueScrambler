@@ -5,6 +5,7 @@ import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Settings, View } from './rotating-pairs';
 import { PageLoadingComponent } from '../page-loading.component';
+import { parseWallTimes, wallTimes } from '../league-time';
 
 @Component({
   selector: 'app-rotating-pairs-settings',
@@ -37,7 +38,7 @@ export class RotatingPairsSettingsComponent implements OnInit {
       const view = await firstValueFrom(this.http.get<View>(this.endpoint));
       this.settings = view.season.settings;
       this.settings.sessionMinutes ??= 90;
-      this.slots = this.settings.slots.join(', ');
+      this.slots = wallTimes(this.settings.slots);
       this.playDay = view.playDay;
       this.revision = view.revision;
     } catch {
@@ -46,11 +47,17 @@ export class RotatingPairsSettingsComponent implements OnInit {
   }
   async save() {
     if (this.busy) return;
+    const slots = parseWallTimes(this.slots);
+    if (!slots) {
+      this.error = 'Enter start times such as 7:00 PM or 8:30 PM, separated by commas.';
+      this.message = '';
+      return;
+    }
     this.busy = true;
     this.error = '';
     this.message = '';
     try {
-      const settings = { ...this.settings, slots: this.slots.split(',').map((value) => value.trim()) };
+      const settings = { ...this.settings, slots };
       const response = await firstValueFrom(
         this.http.post<{ revision: number }>(this.endpoint, {
           action: 'settings',
@@ -60,6 +67,7 @@ export class RotatingPairsSettingsComponent implements OnInit {
         }),
       );
       this.revision = response.revision;
+      this.slots = wallTimes(slots);
       this.message = 'League settings saved.';
       window.dispatchEvent(
         new CustomEvent('rotating-pairs-settings', {

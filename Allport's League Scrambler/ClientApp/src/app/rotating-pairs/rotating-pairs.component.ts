@@ -13,6 +13,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { combineLatest, firstValueFrom } from 'rxjs';
@@ -25,6 +26,8 @@ import { Router } from '@angular/router';
 import { PageLoadingComponent } from '../page-loading.component';
 import { StandingsShareDialogComponent } from '../league-standings/standings-share-dialog.component';
 import { renderMatchupPrint } from '../matchup-print';
+import { ScheduleCourtCard, ScheduleImageWeek } from '../league-standings/schedule-image';
+import { EasternTimestampPipe, WallTimePipe, easternDay, formatCalendarDate, formatScheduleClockText, wallTime } from '../league-time';
 import {
   View,
   Settings,
@@ -46,6 +49,9 @@ import {
     CommonModule,
     FormsModule,
     MatButtonModule,
+    MatIconModule,
+    EasternTimestampPipe,
+    WallTimePipe,
     RouterLink,
     PageLoadingComponent,
   ],
@@ -190,9 +196,7 @@ export class RotatingPairsComponent implements OnInit {
   get hasOfficialPoints() {
     return this.data?.standings.some(s => s.history.some(h => !!h.pointsSource));
   }
-  seatNames(c: Court) {
-    return c.seats.map((s) => s.name || this.pairName(s.pairId)).join(' · ');
-  }
+  readonly calendarLabel = formatCalendarDate;
   courtTeam(c: Court, ids: number[]) {
     return ids.map((id) => c.seats.find((s) => s.pairId === id)?.name || this.pairName(id)).join(' + ');
   }
@@ -388,7 +392,7 @@ export class RotatingPairsComponent implements OnInit {
       this.mode==='workspace' && this.tab==='Scores' && this.week.status==='Published');
   }
   orderedCourts(week?: Week) {
-    return [...(week?.courts ?? [])].sort((a, b) => a.slot.localeCompare(b.slot) || a.number - b.number);
+    return [...(week?.courts ?? [])].sort((a, b) => (a.slot ?? '').localeCompare(b.slot ?? '') || a.number - b.number);
   }
   get tabs() {
     if (this.mode === 'dashboard') return ['Overview', 'Schedule', 'Standings', 'Results', 'Rules'];
@@ -466,7 +470,7 @@ export class RotatingPairsComponent implements OnInit {
       }
       this.settings = structuredClone(view.season.settings);
       if (initial || !this.divisionDirty) this.restoreDivisionDraft();
-      const today = new Date().toLocaleDateString('sv-SE');
+      const today = easternDay();
       if (!this.week) {
         const open = this.weeks.filter((w) => !['Complete', 'Recorded', 'Cancelled'].includes(w.status));
         const remembered = this.mode === 'workspace' && !this.date && sessionStorage.getItem(this.resumeKey);
@@ -498,7 +502,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   private failure(e: any) {
     return (
-      e.error?.message ??
+      (e.error?.message ? formatScheduleClockText(e.error.message) : null) ??
       (typeof e.error === 'string' && e.error.length < 400 ? e.error : null) ??
       (e.error?.errors ? Object.values(e.error.errors).flat().join(' ') : null) ??
       (e.status === 403
@@ -868,7 +872,7 @@ export class RotatingPairsComponent implements OnInit {
             const count = c.seats.filter((s) => this.gold.includes(s.pairId)).length;
             return count > 0 && count < c.seats.length;
           })
-          .map((c) => w.date + ' · ' + (c.slot || 'Time unconfirmed') + ' · ' + this.assignmentName(c)),
+          .map((c) => w.date + ' · ' + (wallTime(c.slot) || 'Time unconfirmed') + ' · ' + this.assignmentName(c)),
       );
   }
   selectTie(key: string) {
@@ -892,16 +896,37 @@ export class RotatingPairsComponent implements OnInit {
   get detail() {
     return this.data.standings.find((s) => s.id === this.selectedStats);
   }
-  scheduleWeeks() {
-    return this.showSeason ? this.weeks : this.week ? [this.week] : [];
+  scheduleWeeks(): ScheduleImageWeek[] {
+    const weeks = this.showSeason ? this.weeks : this.week ? [this.week] : [];
+    return weeks.map(week => {
+      const byTime = new Map<string, ScheduleCourtCard[]>();
+      for (const court of this.orderedCourts(week)) {
+        const slot = court.slot || '';
+        if (!byTime.has(slot)) byTime.set(slot, []);
+        byTime.get(slot).push({
+          label: this.assignmentName(court),
+          pairs: court.seats.map(seat => ({ id: seat.pairId, name: seat.name || this.pairName(seat.pairId) })),
+        });
+      }
+      const groups = [...byTime].sort(([first], [second]) => Number(!first) - Number(!second) || first.localeCompare(second))
+        .map(([slot, courts]) => ({ slot, time: wallTime(slot) || 'Time unconfirmed', courts }));
+      return { date: week.date, heading: [this.calendarLabel(week.date), week.purpose, week.status].join(' · '), groups };
+    });
   }
   share(schedule = false) {
-    const cols = schedule
-      ? ['Date', 'Round', 'Status', 'Time', 'Court', 'Pairs']
-      : ['Rank', 'Pair', 'Division', 'Points', 'W', 'L', this.hasOfficialPoints ? 'Scored games' : 'Games', 'Avg', 'Win %'];
+    if (schedule) {
+      const weeks = this.scheduleWeeks();
+      if (!weeks.some(week => week.groups.length)) return;
+      this.dialog.open(StandingsShareDialogComponent, {
+        width: '96vw', maxWidth: '96vw', height: '90vh',
+        data: { title: this.data.leagueName, dialogTitle: 'Share Schedule', schedule: weeks },
+      });
+      return;
+    }
+    const cols = ['Rank', 'Pair', 'Division', 'Points', 'W', 'L', this.hasOfficialPoints ? 'Scored games' : 'Games', 'Avg', 'Win %'];
     const groups = [];
     let start = 0;
-    if (!schedule && this.data.season.divisions.length)
+    if (this.data.season.divisions.length)
       for (const division of this.groups) {
         const count = this.rows(division).length;
         if (count) {
@@ -914,18 +939,7 @@ export class RotatingPairsComponent implements OnInit {
           start += count;
         }
       }
-    const rows = schedule
-      ? this.scheduleWeeks().flatMap((w) =>
-          this.orderedCourts(w).map((c) => [
-            w.date,
-            w.purpose,
-            w.status,
-            c.slot,
-            this.assignmentName(c),
-            this.seatNames(c),
-          ]),
-        )
-      : this.groups
+    const rows = this.groups
           .flatMap((group) => this.rows(group))
           .map((s) => [
             s.games ? s.divisionRank ?? s.rank : null,
@@ -945,12 +959,12 @@ export class RotatingPairsComponent implements OnInit {
       height: '90vh',
       data: {
         title: this.data.leagueName,
-        dialogTitle: schedule ? 'Share Schedule' : 'Share Standings',
-        subtitle: schedule ? 'Rotating Pairs Schedule' : this.hasOfficialPoints ? 'Standings · W/L includes verified weekly records. Averages use detailed scores.' : 'Rotating Pairs Standings',
+        dialogTitle: 'Share Standings',
+        subtitle: this.hasOfficialPoints ? 'Standings · W/L includes verified weekly records. Averages use detailed scores.' : 'Rotating Pairs Standings',
         columns: cols,
         groups,
         rows: rows.map((row) => row.map((v) => ({ text: String(v ?? '—') }))),
-        rankedItemLabel: schedule ? 'courts' : 'pairs',
+        rankedItemLabel: 'pairs',
       },
     });
   }
@@ -966,7 +980,16 @@ export class RotatingPairsComponent implements OnInit {
       popup,
       'Rotating Pairs',
       source.nativeElement.innerHTML,
-      `
+      schedule ? `
+        @page{size:letter landscape;margin:.4in}body{font:11pt/1.25 Arial;color:#192e48;margin:0}
+        @media print{body{padding:0}}
+        h2,h3,h4,h5,p{margin:0 0 .08in}h5{font-size:11pt}
+        .schedule-week+.schedule-week{break-before:page}
+        .schedule-time-group{margin:.14in 0}.schedule-time-group h4{break-after:avoid;color:#294766}
+        .schedule-courts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.08in}
+        .schedule-court{padding:.08in .12in;border:1px solid #aebdca;break-inside:avoid;overflow-wrap:anywhere}
+        .schedule-court ul{list-style:none;padding:0;margin:0}.schedule-court li{margin:.035in 0}
+      ` : `
             @page{size:letter landscape;margin:.4in}body{font:11pt Arial}section{break-inside:avoid;margin-bottom:.3in}
             h2,h3,p{margin:.1in 0}.rotations{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
             table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{border:1px solid;padding:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

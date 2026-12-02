@@ -1001,13 +1001,16 @@ const defaultRounds = [1, 2, 3, 4, 5].map(roundNumber => ({
                 await expect(page).toHaveURL(/\/standings\?leagueId=133/);
                 await page.goto(origin + '/tournament/133');
                 await expect(list.locator('#run-round-2').locator('..')).toHaveAttribute('open', '');
-                rounds = rounds.map(round => ({ ...round, status: round.roundNumber === 5 ? 'voided' : 'completed' }));
+                rounds = rounds.map(round => round.roundNumber === 5
+                    ? {...round, status: 'voided', voidedAtUtc: '2026-07-12T23:15:00Z', voidedByUserId: 1}
+                    : {...round, status: 'completed'});
                 await page.reload();
                 await expect(list.getByRole('button', { name: 'View Final Standings' })).toBeVisible();
                 await expect(toolbar.getByRole('button', { name: /Continue: Enter Round/ })).toHaveCount(0);
                 const voidedRound = list.locator('#run-round-5').locator('..');
                 await expect(voidedRound).toContainText('Voided');
                 await voidedRound.locator('summary').click();
+                await expect(voidedRound.locator('time')).toContainText('7:15 PM EDT');
                 await expect(voidedRound.getByRole('button', { name: /Scores|Print Round|Redraw Round Teams/ })).toHaveCount(0);
                 await expect(voidedRound.getByRole('checkbox')).toHaveCount(0);
                 await header.getByRole('link', { name: 'Back to Tournament Center' }).click();

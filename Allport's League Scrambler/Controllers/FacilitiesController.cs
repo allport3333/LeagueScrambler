@@ -97,8 +97,10 @@ public sealed partial class FacilitiesController(TransactionalMail mail) : Contr
             .ThenBy(e => e.Name).Take(100).ToListAsync();
         if (eventId.HasValue && events.Count == 0) return NotFound();
         var now = DateTimeOffset.UtcNow;
-        var pickup = await PublicPickup(db, now).Where(s => s.VenueId == id && s.StartsUtc < now.AddDays(14))
-            .OrderBy(s => s.StartsUtc).Take(24).Select(s => new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc }).ToListAsync();
+        var sessions = await PublicPickup(db, now).Where(s => s.VenueId == id && s.StartsUtc < now.AddDays(14))
+            .OrderBy(s => s.StartsUtc).Take(24).Select(s => new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.LocalDate, s.SeriesDefaultsJson }).ToListAsync();
+        var pickup = sessions.Select(s => new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.LocalDate,
+            hasStartTime = PickupController.HasScheduledStart(s.SeriesDefaultsJson) });
         var search = PickupLocations.Resolve(location, null);
         var distance = search.Centers.Count == 1 ? PickupLocations.Find(search, venue.City, venue.Region,
             venue.PostalCode, venue.Country, venue.Name, venue.Latitude, venue.Longitude, 50) : null;

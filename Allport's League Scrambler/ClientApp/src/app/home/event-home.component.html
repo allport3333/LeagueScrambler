@@ -76,7 +76,7 @@
       @let active = game.state === 1 || game.state === 2;
       <header>
         <h1>{{ game.name }}</h1>
-        <p>{{ game.venue.name }}{{ game.venue.city ? ' \u00b7 ' + game.venue.city : '' }} &middot; {{ pickupDate(game.startsUtc, game.venue.timeZone) }}</p>
+        <p>{{ game.venue.name }}{{ game.venue.city ? ' \u00b7 ' + game.venue.city : '' }} &middot; {{ pickupDate(game) }}</p>
         <p>{{ sessionStates[game.state] }}</p>
       </header>
       <dl class="summary">

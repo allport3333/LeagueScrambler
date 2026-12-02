@@ -5,8 +5,9 @@ import {MatButtonModule} from '@angular/material/button';
 import {renderMatchupPrint} from '../matchup-print';
 import {PlayoffDivision, PlayoffFormat, PlayoffRound, View, Week} from './rotating-pairs';
 import {PlayoffFormatComponent, placementRange, stageName, stageSize, tierName} from './playoff-format.component';
+import {WallTimePipe, formatScheduleClockText, wallTime} from '../league-time';
 
-@Component({selector:'app-playoff-bracket',imports:[FormsModule,RouterLink,MatButtonModule,PlayoffFormatComponent],templateUrl:'./playoff-bracket.component.html',styleUrl:'./playoff.component.css'})
+@Component({selector:'app-playoff-bracket',imports:[FormsModule,RouterLink,MatButtonModule,PlayoffFormatComponent,WallTimePipe],templateUrl:'./playoff-bracket.component.html',styleUrl:'./playoff.component.css'})
 export class PlayoffBracketComponent implements OnChanges {
   @Input() view:View;
   @Input() owner:Week;
@@ -15,6 +16,8 @@ export class PlayoffBracketComponent implements OnChanges {
   @Input() operate=false;
   @Output() command=new EventEmitter<{action:string;fields:Record<string,unknown>}>();
   title=stageName;size=stageSize;tierName=tierName;range=placementRange;
+  readonly times=(slots:string[])=>slots.map(wallTime).join(' / ');
+  readonly formatClockText=formatScheduleClockText;
   ruleEdit:PlayoffFormat | null=null;
   editRules(d:PlayoffDivision){this.ruleEdit=structuredClone(d.format);}
   editor=''; editedDivision=''; editedStage=0;
@@ -37,7 +40,7 @@ export class PlayoffBracketComponent implements OnChanges {
     if(!i)return [];
     const prior=f.rounds[i-1], previous=this.title(i-1,f).toLowerCase();
     const actual=this.results[f.division]?.[i-1]?.courts;
-    const labels=actual?.length?actual.map(c=>'court '+c.number+' at '+c.slot):this.courtsExpected(f,i-1).map(n=>'court '+n+' (assignment pending)');
+    const labels=actual?.length?actual.map(c=>'court '+c.number+' at '+wallTime(c.slot)):this.courtsExpected(f,i-1).map(n=>'court '+n+' (assignment pending)');
     const paths=labels.flatMap(c=>Array.from({length:prior.advance},(_,n)=>
       (prior.advance===1?'Winner':'Place '+(n+1))+' of '+previous+' '+c));
     for(let n=0;n<prior.wildcards;n++)paths.push(this.title(i-1,f)+' wildcard'+(prior.wildcards===1?'':' '+(n+1)));

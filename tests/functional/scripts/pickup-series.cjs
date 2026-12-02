@@ -102,6 +102,14 @@ withPickupTestHost(async origin => {
         const page = await organizer.context.newPage();
         page.on('pageerror', error => console.error(error));
         page.on('response', response => { if (response.status() >= 400 && response.url().includes('/api/')) console.error(response.status(), response.url()); });
+        const card = (await ok('get', 'mine')).find(item => item.id === opened[0].id);
+        assert.equal(card.hasStartTime, false);
+        assert.equal(card.localDate, dates[0]);
+        await page.goto(origin + '/pickup/mine');
+        const dateOnlyCard = page.locator('article').filter({has: page.locator('a[href="/pickup/' + opened[0].id + '"]')});
+        const dateLabel = new Intl.DateTimeFormat('en-US', {weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
+        await expect(dateOnlyCard.getByText(dateLabel.format(new Date(dates[0])), {exact: true})).toBeVisible();
+        await expect(dateOnlyCard).not.toContainText(/\d:\d{2} [AP]M/);
         const output = mkdtempSync(path.join(tmpdir(), 'leaguehub-pickup-series-'));
         console.log('Pickup series screenshots', output);
         const registrationSettings = {...settings, name: 'Saturday Signup ' + token};

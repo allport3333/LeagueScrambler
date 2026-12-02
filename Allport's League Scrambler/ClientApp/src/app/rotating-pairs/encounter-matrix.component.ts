@@ -5,6 +5,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { renderMatchupPrint } from '../matchup-print';
 import { View } from './rotating-pairs';
+import { WallTimePipe, easternDay, formatCalendarDate, formatScheduleClockText, wallTime } from '../league-time';
 
 interface Axis { id: number; name: string; division: string; }
 interface Summary { weeks: number; total: number; maximum: number; never: number; threeOrMore: number; incompletePairs: number; }
@@ -22,7 +23,7 @@ function html(value: string) {
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
-  selector: 'app-encounter-matrix', imports: [FormsModule, MatButtonModule],
+  selector: 'app-encounter-matrix', imports: [FormsModule, MatButtonModule, WallTimePipe],
   templateUrl: './encounter-matrix.component.html', styleUrl: './encounter-matrix.component.css'
 })
 export class EncounterMatrixComponent implements OnChanges, OnDestroy {
@@ -48,6 +49,7 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
   threshold = 4;
   paper: Paper = 'Tabloid';
   readonly explanation = explanation;
+  readonly clockText = formatScheduleClockText;
   report: EncounterReport;
   error = '';
   loading = false;
@@ -79,7 +81,7 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
     this.loading = true;
     this.subscription = this.http.post<EncounterReport>('/api/leagues/'+this.leagueId+'/rotating-pairs/encounters',request).subscribe({
       next: report => { this.applyReport(report); this.loading = false; },
-      error: e => { this.report=undefined; this.error = e.error?.message || 'Unable to load pair encounters.'; this.loading = false; }
+      error: e => { this.report=undefined; this.error = this.clockText(e.error?.message || 'Unable to load pair encounters.'); this.loading = false; }
     });
   }
   private applyReport(report:EncounterReport) {
@@ -107,7 +109,7 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
     const m=this.report, a=m.pairs[i], b=m.pairs[j], before=m.previous[i][j], after=m.counts[i][j];
     const court=this.positions.get(a.id);
     return a.name+' and '+b.name+' · Before '+before+' · Proposed '+after+' · Change '+(after>before?'+':'')+(after-before)+
-      (court && court===this.positions.get(b.id)?' · Court '+court.number+' at '+court.slot:'');
+      (court && court===this.positions.get(b.id)?' · Court '+court.number+' at '+wallTime(court.slot):'');
   }
   moveFocus(event:KeyboardEvent,i:number,j:number) {
     const offsets:Record<string,number[]>={ArrowRight:[0,1],ArrowLeft:[0,-1],ArrowUp:[-1,0],ArrowDown:[1,0]};
@@ -142,14 +144,14 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
     const context = [...new Set(rows.map(p=>p.division).filter(Boolean))].sort().join(' and ') || 'Combined field';
     const s = m.summary, settings = this.view.season.settings;
     const caption = '<h1>'+(m.includesDraft?'Proposed · ':'')+'Pair Encounter Matrix</h1><p><strong>'+html(this.view.leagueName)+'</strong> · '+
-      html([settings.starts,settings.ends].filter(Boolean).join(' – '))+' · '+html(context)+' · Report '+html(new Date().toLocaleDateString())+'</p>';
+      html([settings.starts,settings.ends].filter(Boolean).join(' – '))+' · '+html(context)+' · Report '+html(formatCalendarDate(easternDay()))+'</p>';
     const facts = '<p>'+s.weeks+' weeks · '+s.total+' encounters · Maximum '+s.maximum+' · '+s.never+' never grouped · '+
       s.threeOrMore+' grouped 3+ times · '+s.incompletePairs+' pairs without a full schedule</p>';
     const highlight = m.threshold ?? this.threshold;
     if(m.includesDraft){
       const comparison=this.comparison(m).map(v=>'<tr><th>'+html(v.label)+'</th><td>'+v.before+'</td><td>'+v.after+'</td></tr>').join('');
       const repeats=(m.repeats??[]).map(r=>'<tr><td>'+html(this.name(m,r.first))+'</td><td>'+html(this.name(m,r.second))+
-        '</td><td>'+r.previous+' → '+r.proposed+'</td><td>'+r.court+' · '+html(r.slot)+'</td><td>'+html(r.reason)+'</td></tr>').join('');
+        '</td><td>'+r.previous+' → '+r.proposed+'</td><td>'+r.court+' · '+html(wallTime(r.slot))+'</td><td>'+html(this.clockText(r.reason))+'</td></tr>').join('');
       panels.push('<section class="analysis">'+caption+'<h2>Scheduling Fairness Review · '+html(this.date)+'</h2>'+facts+
         '<p>'+explanation+' Each full court adds six combinations. The proposal adds '+(s.total-m.baseline.total)+' encounters.</p>'+
         '<table><thead><tr><th>Metric</th><th>Before</th><th>Proposed</th></tr></thead><tbody>'+comparison+'</tbody></table>'+

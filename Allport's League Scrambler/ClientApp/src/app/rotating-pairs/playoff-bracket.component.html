@@ -19,7 +19,7 @@
 <div class="stage-grid" [class.tiered]="d.format.tiered">
 @for(rule of d.format.rounds;track $index;let i=$index;let final=$last){
   @let s=results[d.format.division]?.[i];@let titleText=title(i,d.format);
-  <section class="stage"><h4>{{titleText}}</h4><p>{{rule.date}} · {{rule.slots.join(' / ')}}</p>
+  <section class="stage"><h4>{{titleText}}</h4><p>{{rule.date}} · {{times(rule.slots)}}</p>
   <p>{{s?.ready ? 'Scored' : d.published>=i ? 'Published' : d.generated>=i ? 'Proposed' : 'Awaiting qualifiers'}} · {{size(d.format,i).courts}} {{size(d.format,i).courts===1?'court':'courts'}}</p>
   @if(d.fieldRulings?.[i]){<p class="qualification">Organizer retained these published assignments after a score correction.</p>}
   @if(!final && !d.format.tiered){<p class="qualification">Top {{rule.advance}} per court advance@if(rule.wildcards){ · {{rule.wildcards}} {{rule.wildcards===1?'wildcard':'wildcards'}}}</p>}
@@ -37,7 +37,7 @@
       @else{<strong>{{titleText}} court {{number}}</strong><p>Four qualifiers will be seeded here after the preceding stage.</p>}</article>}</div>}
   @if(s){<div class="court-set">@for(c of s.courts;track c.slot+'/'+c.number){<article class="court">
     @if(c.tier){<h5>{{tierName(c.tier)}}</h5><small>{{range(c.tier)}}</small>}
-    <strong>Court {{c.number}} · {{c.slot}}</strong>
+    <strong>Court {{c.number}} · {{c.slot | wallTime}}</strong>
     @if(!c.tier){<small class="score-detail">Average seed {{strength(d,c.places)}}</small>}
     <ul class="court-places">@for(p of c.places;track p.id){<li>@if(c.complete && p.rank){<b class="score-detail">{{p.tied?'Tied ':'Place '}}{{p.rank+(c.tier ? (c.tier-1)*4 : 0)}} · </b>}<span>#{{seed(d,p.id)}} {{name(p.id)}}</span>
       <small class="score-detail">Season rank {{d.seasonRanks[p.id]}} · {{d.seedPoints[p.id]}} season points@if(p.games){ · {{p.points}} playoff points · {{p.wins}} W · {{p.games}} games}</small></li>}</ul>
@@ -61,12 +61,12 @@
     @if(operate && d.published<i){<button mat-flat-button (click)="send('playoff-publish',d,i)">Publish {{titleText.toLowerCase()}}</button>}</div>
     @if(editor===d.format.division+i){<div class="screen-only">
       @for(row of edits;track row){<article class="court">@if(row.tier){<h5>{{tierName(row.tier)}} · {{range(row.tier)}}</h5>}<label>Court<input type="number" [(ngModel)]="row.number" min="1"></label>
-      <label>Start<select [(ngModel)]="row.slot">@for(t of rule.slots;track t){<option>{{t}}</option>}</select></label>
-      @for(id of row.ids;track $index;let pos=$index){<label>Position {{pos+1}}<select [attr.aria-label]="'Position '+(pos+1)+' on court '+row.number+' at '+row.slot" [ngModel]="id" (ngModelChange)="swap(row,pos,$event)">@for(entry of row.tier ? s.entrants.slice((row.tier-1)*4,row.tier*4) : s.entrants;track entry){@if(!s.byes.includes(entry)){<option [ngValue]="entry">{{name(entry)}}</option>}}</select></label>}</article>}
+      <label>Start<select [(ngModel)]="row.slot">@for(t of rule.slots;track t){<option [value]="t">{{t | wallTime}}</option>}</select></label>
+      @for(id of row.ids;track $index;let pos=$index){<label>Position {{pos+1}}<select [attr.aria-label]="'Position '+(pos+1)+' on court '+row.number+' at '+(row.slot | wallTime)" [ngModel]="id" (ngModelChange)="swap(row,pos,$event)">@for(entry of row.tier ? s.entrants.slice((row.tier-1)*4,row.tier*4) : s.entrants;track entry){@if(!s.byes.includes(entry)){<option [ngValue]="entry">{{name(entry)}}</option>}}</select></label>}</article>}
       <button (click)="send('playoff-edit',d,i,{assignments:edits})">Save playoff courts</button><button (click)="editor=''">Cancel edit</button></div>}
   }
   @if(manage && operate && d.generated===i-1){
-    @if(d.generationIssue){<p role="alert">{{d.generationIssue}}</p>}
+    @if(d.generationIssue){<p role="alert">{{formatClockText(d.generationIssue)}}</p>}
     <div class="actions screen-only"><button mat-flat-button [disabled]="i>0 && !results[d.format.division][i-1].ready" (click)="send('playoff-generate',d,i)">Generate {{titleText.toLowerCase()}}</button></div>}
   @if(d.published>=i && manage){<div class="actions screen-only"><a [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Results',date:rule.date}" fragment="court-results">Enter court scores</a>
     <a target="_blank" [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Results',date:rule.date,print:'courts',stage:i,division:d.format.division}">Print Playoff Court Scorecards</a></div>}

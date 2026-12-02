@@ -1,6 +1,7 @@
 import {Component, EventEmitter, Input, Output} from '@angular/core';
 import {FormsModule} from '@angular/forms';
-import {PlayoffFormat, View} from './rotating-pairs';
+import {PlayoffFormat, PlayoffRound, View} from './rotating-pairs';
+import {parseWallTimes, wallTimes} from '../league-time';
 
 export function stageName(index:number,format:PlayoffFormat) {
   const length=format.rounds.length;
@@ -37,7 +38,11 @@ export class PlayoffFormatComponent {
   @Input() canChangeFormat=false;
   @Input() showAdvanced=false;
   @Output() changed=new EventEmitter<void>();
-  title=stageName;size=stageSize;tierName=tierName;range=placementRange;trimTime=(t:string)=>t.trim();
+  title=stageName;size=stageSize;tierName=tierName;range=placementRange;
+  readonly times=wallTimes;
+  changeTimes(round:PlayoffRound, value:string) {
+    round.slots = parseWallTimes(value) ?? value.split(',').map(time=>time.trim());
+  }
   tiers(f:PlayoffFormat){return Array.from({length:stageSize(f,0).courts},(_,i)=>i+1);}
   player(id:number){return this.view.season.pairs.find(p=>p.id===id)?.name;}
   get standings(){return this.view.playoffSeedStandings?.[this.formats[0]?.rounds[0]?.date] ?? [];}

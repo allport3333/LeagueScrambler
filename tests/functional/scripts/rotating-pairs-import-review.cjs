@@ -8,7 +8,9 @@ async function run() {
   const directory = path.resolve(process.argv[2]);
   const view = JSON.parse(fs.readFileSync(path.join(directory, 'development-view.json'), 'utf8'));
   const evidence = JSON.parse(fs.readFileSync(path.join(directory, 'development-readback.json'), 'utf8'));
-  const matrixEvidence = process.argv[3];
+  const matrixEvidence = process.argv.slice(3).find(arg => !arg.startsWith('--'));
+  const scheduleOnly = process.argv.includes('--schedule-only');
+  const timezoneId = process.env.RP_BROWSER_TIME_ZONE || 'America/New_York';
   const app = path.resolve(__dirname, "../../../Allport's League Scrambler/ClientApp/dist/browser");
   const origin = 'http://localhost:42189';
   const routeBase = '/rotating-pairs/' + evidence.leagueId + '/';
@@ -16,10 +18,12 @@ async function run() {
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
-    // All requests are fulfilled from local files or in-memory read-only fixtures. No server receives any credentials or requests.
+    const context = await browser.newContext({ serviceWorkers: 'block', timezoneId });
+    // Application requests are fulfilled from local files or in-memory read-only fixtures.
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
+      if (req.resourceType() === 'font' && url.hostname === 'fonts.gstatic.com') return route.continue();
+      if (req.resourceType() === 'stylesheet' && url.hostname === 'fonts.googleapis.com') return route.continue();
       if (url.origin !== origin) return route.abort();
       if (matrixEvidence && req.method()==='POST' && url.pathname===('/api/leagues/'+evidence.leagueId+'/rotating-pairs/encounters')) {
         const {scope,division,includeDraft,revision}=req.postDataJSON();
@@ -42,7 +46,7 @@ async function run() {
       if (req.isNavigationRequest()) return route.fulfill({ path: path.join(app, 'index.html') });
       return route.fulfill({ status: 404 });
     });
-    if (matrixEvidence) await context.addInitScript(() => { window.print = () => {}; });
+    await context.addInitScript(() => { window.print = () => {}; });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -57,7 +61,10 @@ async function run() {
       ['history', 'management?tab=History', 'History'],
       ['playoff-schedule', 'management?date=2026-12-09&tab=Schedule', '2026-12-09']
     ];
-    for (const [label, route, check] of process.argv.includes('--matrix-only') ? [] : screens) {
+    if (!process.argv.includes('--matrix-only')) {
+      await verifySchedule(page, origin + routeBase, view, output, timezoneId);
+    }
+    for (const [label, route, check] of scheduleOnly || process.argv.includes('--matrix-only') ? [] : screens) {
       await page.goto(origin + routeBase + route);
       await expect(page.getByRole('heading', { name: view.leagueName, exact: true })).toBeVisible();
       const main = page.locator('main').filter({ has: page.getByRole('heading', { name: view.leagueName, exact: true }) }).last();
@@ -165,5 +172,71 @@ async function run() {
     }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
+}
+
+async function verifySchedule(page, base, view, output, timezoneId) {
+  const week = view.season.weeks.find(w => w.date === '2026-12-02');
+  assert.equal(week.status, 'Published');
+  assert.equal(new Set(week.courts.flatMap(court => court.seats.map(seat => seat.pairId))).size, 28);
+  const expectedTimes = [['19:00', '7:00 PM', 4], ['20:30', '8:30 PM', 3]];
+  const checkCards = async root => {
+    await expect(root.locator('.schedule-time-group h4')).toHaveText(expectedTimes.map(([, heading]) => heading));
+    await expect(root.locator('.schedule-court')).toHaveCount(7);
+    for (const [slot, heading, count] of expectedTimes) {
+      const group = root.locator('.schedule-time-group').filter({ hasText: heading });
+      const cards = group.locator('.schedule-court');
+      const source = week.courts.filter(court => court.slot === slot).sort((a, b) => a.number - b.number);
+      assert.equal(source.length, count);
+      await expect(cards).toHaveCount(count);
+      for (const [index, court] of source.entries()) {
+        const card = cards.nth(index);
+        await expect(card.locator('h5')).toHaveText((court.scheduleColumn ? 'Assignment ' : 'Court ') + court.number);
+        await expect(card.locator('li')).toHaveText(court.seats.map(seat => seat.name));
+      }
+    }
+  };
+  await page.goto(base + 'dashboard?date=' + week.date + '&tab=Schedule');
+  await expect(page.locator('.dashboard-context time')).toHaveText(/Dec 2, 2026/);
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.locator('.dashboard-context')).toContainText(week.purpose);
+  await expect(page.locator('.dashboard-context')).toContainText('Published');
+  const schedule = page.locator('.weekly-schedule');
+  await checkCards(schedule);
+  await expect(schedule.locator('.schedule-time-group').first()).toContainText('Brett/Crissey');
+  await expect(schedule.locator('.schedule-time-group').last()).toContainText('Todd/Crissey');
+  const suffix = timezoneId.replaceAll('/', '-');
+  for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const columns = await schedule.locator('.schedule-courts').first()
+      .evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+    assert.equal(columns === 1, width <= 430);
+    await page.screenshot({ path: path.join(output, 'schedule-' + suffix + '-' + width + '.png') });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const [print] = await Promise.all([page.waitForEvent('popup'), schedule.getByRole('button', { name: 'Print Schedule' }).click()]);
+  await checkCards(print.locator('body'));
+  await print.pdf({ path: path.join(output, 'schedule-' + suffix + '.pdf'), printBackground: true, preferCSSPageSize: true });
+  await print.screenshot({ path: path.join(output, 'schedule-print-' + suffix + '.png') });
+  await print.close();
+  await schedule.getByRole('button', { name: 'Share Schedule' }).click();
+  const share = page.getByRole('dialog');
+  await expect(share.getByRole('button', { name: 'Fit Entire Schedule' })).toBeVisible();
+  await expect.poll(() => share.getByRole('img').evaluate(image => image.naturalWidth)).toBeGreaterThan(1000);
+  await share.getByRole('button', { name: 'Readable Size' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), share.getByRole('link', { name: 'Download Image' }).click()]);
+  await download.saveAs(path.join(output, 'schedule-share-' + suffix + '.png'));
+  await share.getByRole('button', { name: 'Close' }).click();
+  await schedule.getByRole('checkbox', { name: 'Season overview' }).check();
+  await expect(schedule.locator('.schedule-week')).not.toHaveCount(1);
+  await schedule.getByRole('checkbox', { name: 'Season overview' }).uncheck();
+  await checkCards(schedule);
+  await page.goto(base + 'management?tab=History&date=' + week.date);
+  await page.getByText('Revision history', { exact: true }).click();
+  const audit = view.audit[0];
+  const timestamp = /Z$|[+-]\d{2}:\d{2}$/.test(audit.changedUtc) ? audit.changedUtc : audit.changedUtc + 'Z';
+  const eastern = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  await expect(page.locator('main').getByText(new RegExp('Revision ' + audit.revision + ' .*' + eastern.format(new Date(timestamp)) + ' · Organizer'))).toBeVisible();
+  console.log('Dec. 2 schedule in ' + timezoneId + ': seven widths, seven assignments, 28 pairs, split shared-player times, print, share, season overview, and UTC audit display.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

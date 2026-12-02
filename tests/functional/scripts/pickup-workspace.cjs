@@ -452,11 +452,21 @@ withPickupTestHost(async origin => {
         assert.equal((await api(organizer, expired.api + '/cancel', 'POST', {})).status, 204);
         assert.equal((await api(organizer, expired.api + '/reopen', 'POST', {})).status, 400);
         await organizer.goto(expired.url);
-        await organizer.getByRole('checkbox', {name: 'Start Now'}).check();
+        const tomorrow = new Intl.DateTimeFormat('sv-SE', {timeZone: 'America/New_York'}).format(new Date(Date.now() + 86400000));
+        await organizer.getByLabel('New start date').fill(tomorrow);
+        await organizer.getByLabel('New start time').fill('7:00 PM');
         await organizer.getByRole('button', {name: 'Reopen Session', exact: true}).click();
-        await organizer.getByRole('alertdialog').getByRole('button', {name: 'Reopen Session'}).click();
+        const [reopened] = await Promise.all([
+            organizer.waitForResponse(response => response.url().endsWith(expired.api + '/reopen') && response.request().method() === 'POST'),
+            organizer.getByRole('alertdialog').getByRole('button', {name: 'Reopen Session'}).click()
+        ]);
+        assert.equal(reopened.status(), 204);
+        assert.deepEqual(reopened.request().postDataJSON(), {startNow: false, start: tomorrow + 'T19:00'});
         await expect(organizer.getByText('Published', {exact: true})).toBeVisible();
-        assert.equal((await api(organizer, expired.api)).data.registrationOpen, true);
+        const savedReopen = (await api(organizer, expired.api)).data;
+        assert.equal(savedReopen.registrationOpen, true);
+        const time = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit'});
+        assert.equal(time.format(new Date(savedReopen.startsUtc)), '7:00 PM');
         assert.equal((await api(organizer, expired.api + '/cancel', 'POST', {})).status, 204);
 
         const large = await create('Layout');

@@ -14,7 +14,7 @@
       }
       @if (item.manage && nextDate; as next) {
         <p>Next eligible session <strong>{{ next + 'T12:00:00' | date:'fullDate' }}</strong>
-          @if (item.startTime) { · {{ item.startTime.slice(0,5) }} {{ item.timeZone }} }
+          @if (item.startTime) { · {{ item.startTime | wallTime }} {{ item.timeZone }} }
         </p>
       }
       @if (item.manage && current; as occurrence) {
@@ -182,7 +182,7 @@
         <label>Sport <select name="sport" [(ngModel)]="form.sport">@for (sport of sports; track sport) { <option>{{ sport }}</option> }</select></label>
         <label>Weekly on <select name="weekday" [(ngModel)]="form.weekday">@for (day of weekdays; track day; let i = $index) { <option [ngValue]="i">{{ day }}</option> }</select></label>
         <label>Time zone <input name="zone" [(ngModel)]="form.timeZone" required [readOnly]="!!form.venueId"></label>
-        <label>Start time <input name="time" type="time" [(ngModel)]="form.startTime"></label>
+        <label>Start time <input name="time" placeholder="7:00 PM" [(ngModel)]="form.startTime"></label>
         <label>End date <input name="endDate" type="date" [(ngModel)]="form.endDate"></label>
         <label>Duration in minutes <input name="duration" type="number" min="30" max="720" [(ngModel)]="form.durationMinutes" required></label>
         <label><input type="checkbox" name="registrationEnabled" [(ngModel)]="form.registrationEnabled"> Allow player self-registration</label>

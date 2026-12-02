@@ -22,8 +22,10 @@ public sealed partial class PickupController
         DateOnly? EndDate, int DurationMinutes, string Status, SeriesDefaults Defaults, int? Version, bool? RegistrationEnabled);
     public sealed record SeriesDate(DateOnly Date);
     private sealed record OccurrenceDefaults(SeriesDefaults Defaults, string TimeZone, bool HasStartTime);
-    private static OccurrenceDefaults Snapshot(PickupSession session) => session.SeriesDefaultsJson == null
-        ? null : JsonSerializer.Deserialize<OccurrenceDefaults>(session.SeriesDefaultsJson);
+    private static OccurrenceDefaults Snapshot(PickupSession session) => Snapshot(session.SeriesDefaultsJson);
+    private static OccurrenceDefaults Snapshot(string defaults) => defaults == null
+        ? null : JsonSerializer.Deserialize<OccurrenceDefaults>(defaults);
+    internal static bool HasScheduledStart(string defaults) => Snapshot(defaults)?.HasStartTime != false;
     public sealed record SeriesRosterInput(int Version, int[] PlayerIds);
     public sealed record SeriesPlayerName(int Version, [StringLength(100)] string DisplayName);
     public sealed record SeriesGuestInput(int Version, [Required, StringLength(45)] string FirstName,

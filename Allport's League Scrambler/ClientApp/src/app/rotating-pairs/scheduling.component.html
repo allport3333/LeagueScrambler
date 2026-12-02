@@ -40,9 +40,9 @@
                 @for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}} need separate playing times.</li>}
               </ul></details>}
               <p>Check each time a pair can play. Clear every time for an unavailable pair.</p>
-              <table class="roster"><thead><tr><th>Permanent pair</th>@for (slot of slots; track slot) {<th>{{slot}}</th>}</tr></thead>
+              <table class="roster"><thead><tr><th>Permanent pair</th>@for (slot of slots; track slot) {<th>{{slot | wallTime}}</th>}</tr></thead>
                 <tbody>@for (p of pairs; track p.id) {<tr [class.unavailable]="!times(p.id).length"><th scope="row">{{p.name}} @if (!p.first || !p.second) { <small>Player identity needs review</small> }</th>
-                  @for (slot of slots; track slot) {<td><input type="checkbox" [attr.aria-label]="p.name+' at '+slot" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
+                  @for (slot of slots; track slot) {<td><input type="checkbox" [attr.aria-label]="p.name+' at '+(slot | wallTime)" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
                 </tr>}</tbody>
               </table>
               @if (purpose!=='Playoff' && schedulable != null && availableCount > schedulable) { <p>The current proposal leaves {{availableCount-schedulable}} available pairs outside full courts.</p> }
@@ -52,7 +52,7 @@
               @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" [canChangeFormat]="true" (changed)="dirty=true"/>}
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
-                <article><h3>{{slot}}</h3><div class="toolbar">@for (n of numbers; track n) {
+                <article><h3>{{slot | wallTime}}</h3><div class="toolbar">@for (n of numbers; track n) {
                   <label><input type="checkbox" [disabled]="!!owner?.bracket" [checked]="capacity[slot]?.includes(n)" (change)="toggleCourt(slot,n,$any($event.target).checked)" />Court {{n}}</label>
                 }</div></article>
               }
@@ -72,7 +72,7 @@
                 <fieldset class="held-courts"><legend>Also replace these manually assigned courts</legend>
                   @for(c of heldCourts;track c.slot+'/'+c.number){
                     <label><input type="checkbox" [checked]="releaseDraftCourts.has(c.slot+'/'+c.number)"
-                      (change)="toggleRelease(c,$any($event.target).checked)">Court {{c.number}} at {{c.slot}}</label>
+                      (change)="toggleRelease(c,$any($event.target).checked)">Court {{c.number}} at {{c.slot | wallTime}}</label>
                   }
                 </fieldset>
               }
@@ -85,10 +85,10 @@
               <p>{{rows.length}} courts · {{scheduled.size}} scheduled pairs@if(divisionCourts){ · {{divisionCount('Gold')}} Gold courts · {{divisionCount('Silver')}} Silver courts}</p>
               <p>Choose a scheduled pair to swap positions. The order sets the six game rotations.</p>
               <div class="court-grid">@for (row of rows; track row) {
-                <article><h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot}}</h3>
+                <article><h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot | wallTime}}</h3>
                   @if(divisions){<p>{{grouping(row)}}</p>}
                   <fieldset [disabled]="row.locked"><div class="toolbar">
-                    <label>Time<select aria-label="Time" [(ngModel)]="row.slot" (ngModelChange)="dirty=true">@for(t of slots;track t){<option>{{t}}</option>}</select></label>
+                    <label>Time<select aria-label="Time" [(ngModel)]="row.slot" (ngModelChange)="dirty=true">@for(t of slots;track t){<option [value]="t">{{t | wallTime}}</option>}</select></label>
                     <label>Court<select [(ngModel)]="row.number" (ngModelChange)="dirty=true">@for(n of numbers;track n){<option [ngValue]="n">{{n}}</option>}</select></label>
                   </div>
                   @for(i of positions;track i) {
@@ -111,11 +111,11 @@
               @if(!playoff){
               <h3>{{immutable ? week.status+' schedule' : 'Proposed schedule'}}</h3>
               <p>{{rows.length}} courts · {{scheduled.size}} scheduled pairs</p>
-              <div class="toolbar">@for(t of slots;track t){<span>{{t}} · {{slotCount(t)}} courts</span>}
+              <div class="toolbar">@for(t of slots;track t){<span>{{t | wallTime}} · {{slotCount(t)}} courts</span>}
                 @if(divisions){<span>Gold · {{divisionCount('Gold')}} courts</span><span>Silver · {{divisionCount('Silver')}} courts</span>}
               </div>
               <div class="court-grid">@for(row of rows; track row){<article>
-                <h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot || 'Time unconfirmed'}}</h3>
+                <h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{(row.slot | wallTime) || 'Time unconfirmed'}}</h3>
                 @if(grouping(row)){<p>{{grouping(row)}}</p>}
                 <ol>@for(id of row.ids;track $index){<li>{{name(id) || 'Open position'}}</li>}</ol>
               </article>}</div>

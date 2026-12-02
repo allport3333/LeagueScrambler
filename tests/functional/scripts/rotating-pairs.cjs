@@ -179,7 +179,7 @@ async function run(origin, database) {
       ['Season start','starts','2027-01-01'], ['Season end','ends','2027-03-31'],
       ['Recurring play day','playDay','Thursday'], ['Courts per time slot','courts','5'],
       ['Playing time per court (minutes)','sessionMinutes','80'], ['Seeding weeks','seedingWeeks','2'],
-      ['Winning score and cap','target','25'], [/^Default time slots/,'slots','19:00, 20:30, 22:00'],
+      ['Winning score and cap','target','25'], [/^Default time slots/,'slots','7:00 PM, 8:30 PM, 10:00 PM'],
       ['Season-specific rules','guidelines','Fixture rule: report shared-player availability.'],
     ];
     const options=[['Enable sign in','signIn'],['Allow pair availability reporting','reportAvailability'],['Allow substitutes','substitutes']];
@@ -187,7 +187,8 @@ async function run(origin, database) {
     const original=state.season.settings;
     for(const [label,prop] of labels){
       const value=prop==='playDay' ? state.playDay : original[prop] ?? (prop==='sessionMinutes'?90:'');
-      await expect(field(label)).toHaveValue(Array.isArray(value)?value.join(', '):String(value));
+      const clock = new Intl.DateTimeFormat('en-US', {hour:'numeric',minute:'2-digit',timeZone:'UTC'});
+      await expect(field(label)).toHaveValue(Array.isArray(value)?value.map(slot=>clock.format(new Date('2000-01-01T'+slot+'Z'))).join(', '):String(value));
     }
     const managementTabs=page.locator('.management-tabs [role=tab]');
     const tabs=await managementTabs.allTextContents();
@@ -196,10 +197,8 @@ async function run(origin, database) {
       if(prop==='playDay')await field(label).selectOption(value);else await field(label).fill(value);
     for(const [label] of options) await field(label).check();
     await field(/^Default time slots/).fill('invalid slot');
-    const rejectedSettings=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
     await button('Save Settings').click();
-    assert.equal((await rejectedSettings).status(),400);
-    await expect(settingsForm.getByRole('alert')).toContainText('Check the court count, time slots, scoring target and seeding weeks.');
+    await expect(settingsForm.getByRole('alert')).toContainText('Enter start times such as 7:00 PM or 8:30 PM');
     await expect(field(/^Default time slots/)).toHaveValue('invalid slot');
     await expect(field('Season-specific rules')).toHaveValue(labels.at(-1)[2]);
     assert.equal((await read()).revision,revision);
@@ -212,6 +211,7 @@ async function run(origin, database) {
     await capture('league-settings');
     assert.deepEqual(await managementTabs.allTextContents(),tabs);
     state=await read();
+    assert.deepEqual(state.season.settings.slots,['19:00','20:30','22:00']);
     assert.equal(state.calendar.filter(w=>w.purpose==='Seeding').length,2);
     assert.equal(state.calendar[2].purpose,'Position');
     // Later score checks use the original scoring target and one seeding week.
@@ -222,7 +222,7 @@ async function run(origin, database) {
     await change('week', { date, purpose: 'Seeding' });
     await page.goto(origin+'/rotating-pairs/'+id+'/scheduling?date='+date);
     await button('Save and Continue').click();
-    await expect(page.locator('.roster thead').getByText('22:00',{exact:true})).toBeVisible();
+    await expect(page.locator('.roster thead').getByText('10:00 PM',{exact:true})).toBeVisible();
     await button('Save and Continue').click();
     await expect(page.getByRole('checkbox',{name:'Court 5',exact:true})).toHaveCount(3);
     if(process.argv.includes('--settings')){
@@ -232,6 +232,14 @@ async function run(origin, database) {
     revision=(await read()).revision;
     await change('capacity', { date, openCourts: { '19:00': [1], '20:30': [], '22:00': [] } });
     await change('suggest', { date });
+    const scheduled = await read();
+    assert.equal(scheduled.season.weeks.find(week=>week.date===date).courts[0].slot,'19:00');
+    await page.goto(origin+'/league-management?leagueId='+id+'&view=settings');
+    await expect(field(/^Default time slots/)).toHaveValue('7:00 PM, 8:30 PM, 10:00 PM');
+    await submit('settings','Save Settings');
+    const unchanged=await read();
+    assert.deepEqual(unchanged.season.settings,scheduled.season.settings);
+    assert.deepEqual(unchanged.season.weeks,scheduled.season.weeks);
     await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Pairs&date='+date);
     await capture('roster');
     await button('Schedule').click();

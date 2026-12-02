@@ -4,6 +4,7 @@ const { expect } = require('@playwright/test');
 // Exercise the import-only nullable roster shape inside the isolated browser fixture.
 module.exports = async function importedScheduling({origin,page,id,token,name,endpoint,output,post,ok,read,capture,button,sql}) {
   const date = '2027-03-03', playoff = '2027-03-10', slots = ['19:00','20:30'];
+  const display = {'19:00':'7:00 PM','20:30':'8:30 PM'};
   const players = [];
   for (let i=0;i<13;i++) {
     const person=await ok(await post('/api/ScrambleData/AddPlayer/'+encodeURIComponent(name),{
@@ -60,7 +61,7 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   const verifyPlayoffs=()=>require('./rotating-pairs-playoffs.cjs')({page,endpoint,post,read,ok,save,openWeek,playoff,base,capture,output});
   if(process.argv.includes('--playoffs'))return await verifyPlayoffs();
   const available=n=>page.getByText(new RegExp('^'+n+' of 28 pairs available'));
-  const box=(pair,slot)=>page.getByRole('checkbox',{name:pair+' at '+slot,exact:true});
+  const box=(pair,slot)=>page.getByRole('checkbox',{name:pair+' at '+display[slot],exact:true});
   await openWeek(date);
   await save('schedule-progress');
   await expect(available(28)).toContainText('11 court openings (44 pair positions)');
@@ -80,7 +81,7 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   await expect(page.getByRole('status').filter({hasText:'28 pairs fit'})).toBeVisible();
   await capture('imported-availability');
   await save('availability');
-  const late=page.locator('article').filter({has:page.getByRole('heading',{name:slots[1],exact:true})});
+  const late=page.locator('article').filter({has:page.getByRole('heading',{name:display[slots[1]],exact:true})});
   for(const n of [4,5,6,7])await late.getByLabel('Court '+n,{exact:true}).uncheck();
   await save('capacity');
   await save('suggest','Generate Suggested Schedule');
@@ -93,12 +94,12 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   assert(before.every(c=>c.seats.length===4 && new Set(c.seats.map(s=>s.division)).size===1));
   const review=page.locator('details').filter({has:page.getByText(/possible shared-player overlaps/)});
   await review.locator('summary').click();
-  await expect(review).toContainText(/Nick appears on Pair (8|9) \(20:30\) and Pair (8|9) \(20:30\)/);
+  await expect(review).toContainText(/Nick appears on Pair (8|9) \(8:30 PM\) and Pair (8|9) \(8:30 PM\)/);
   const wizard=page.locator('app-wizard-steps');
   await wizard.getByRole('button',{name:/Review Pair Availability/}).click();
   await box('Todd/Crissey',slots[0]).uncheck();
   await expect(available(27)).toBeVisible();
-  await expect(page.getByRole('alert')).toContainText('Todd/Crissey is unavailable at 19:00');
+  await expect(page.getByRole('alert')).toContainText('Todd/Crissey is unavailable at 7:00 PM');
   await save('availability','Save Draft');
   const invalid=await post(endpoint,{revision:(await read()).revision,date,action:'publish'});
   assert.equal(invalid.status(),400);
@@ -118,7 +119,7 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   await save('publish','Publish Schedule');
   await expect(page.getByText('7 courts · 28 scheduled pairs')).toBeVisible();
   await page.getByRole('link',{name:'Manage Schedule',exact:true}).click();
-  await expect(page.locator('.weekly-courts tbody tr')).toHaveCount(7);
+  await expect(page.locator('.schedule-court')).toHaveCount(7);
   const saved=(await read()).season.weeks.find(w=>w.date===date);
   assert.equal(saved.status,'Published');
   const revision=async()=> (await read()).revision;
@@ -151,11 +152,11 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   const beforeFailed=await revision();
   const [blocked]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST'),generate.click()]);
   assert.equal(blocked.status(),400);
-  await expect(page.getByRole('alert').filter({hasText:'Select this held court for replacement'})).toContainText('19:00');
+  await expect(page.getByRole('alert').filter({hasText:'Select this held court for replacement'})).toContainText('7:00 PM');
   assert.equal(await revision(),beforeFailed);
   assert.deepEqual(await stored(),old);
   await capture('held-court-regeneration');
-  await page.getByRole('checkbox',{name:'Court 1 at 19:00'}).check();
+  await page.getByRole('checkbox',{name:'Court 1 at 7:00 PM'}).check();
   await save('suggest','Generate Suggested Schedule');
   await expect(page.getByText('Suggested schedule saved.',{exact:true})).toBeVisible();
   await expect(courts).toHaveCount(7);
@@ -170,16 +171,14 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   const labels=await increased.evaluateAll(cells=>cells.map(cell=>cell.getAttribute('aria-label')));
   for(const court of regenerated.courts){
     for(const a of court.seats) for(const b of court.seats) if(a.pairId!==b.pairId)
-      assert(labels.some(label=>label.startsWith(a.name+' and '+b.name+' ·') && label.endsWith('Court '+court.number+' at '+court.slot)));
+      assert(labels.some(label=>label.startsWith(a.name+' and '+b.name+' ·') && label.endsWith('Court '+court.number+' at '+display[court.slot])));
   }
   await page.goto(base+'/management?tab=Schedule&date='+legacyDate);
-  const rows=page.locator('.weekly-courts tbody tr');
-  await expect(rows).toHaveCount(7);
+  await expect(page.locator('.schedule-court')).toHaveCount(7);
   for(const court of regenerated.courts){
-    const row=rows.filter({has:page.getByRole('cell',{name:'Court '+court.number,exact:true})})
-      .filter({has:page.getByRole('cell',{name:court.slot,exact:true})});
-    await expect(row).toContainText(court.slot);
-    for(const seat of court.seats) await expect(row).toContainText(seat.name);
+    const group=page.locator('.schedule-time-group').filter({has:page.getByRole('heading',{name:display[court.slot],exact:true})});
+    const card=group.locator('.schedule-court').filter({has:page.getByRole('heading',{name:'Court '+court.number,exact:true})});
+    await expect(card.locator('li')).toHaveText(court.seats.map(seat=>seat.name));
   }
   await openWeek(legacyDate);
   await page.reload();await expect(courts).toHaveCount(7);assert.deepEqual(await stored(),regenerated);

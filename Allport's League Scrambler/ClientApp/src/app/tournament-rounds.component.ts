@@ -15,6 +15,7 @@ import { generateTournament, TournamentAllocation, TournamentSettings } from './
 import { pairKey, ScramblePlayer } from './scrambler/scramble-engine';
 import { TournamentNotifications } from './tournament-notifications.service';
 import { injectConfirmation } from './confirmation-dialog';
+import { EasternTimestampPipe } from './league-time';
 
 interface Player { id: number; firstName: string; lastName: string; isMale?: boolean; gender?: string; }
 interface SettingsState {
@@ -39,7 +40,7 @@ interface ScoreEdit {
 @Component({
     selector: 'app-tournament-rounds',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, NgTemplateOutlet, MatDialogModule, TournamentTeamEditorComponent, MatchupPrintSheetComponent, MatchupPrintSixComponent],
+    imports: [FormsModule, NgTemplateOutlet, MatDialogModule, TournamentTeamEditorComponent, MatchupPrintSheetComponent, MatchupPrintSixComponent, EasternTimestampPipe],
     templateUrl: './tournament-rounds.component.html',
     styleUrl: './tournament-rounds.component.css'
 })

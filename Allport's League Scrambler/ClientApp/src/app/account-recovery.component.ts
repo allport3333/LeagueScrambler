@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { EasternTimestampPipe } from './league-time';
 import { PageLoadingComponent } from './page-loading.component';
 import { ProfileMatch } from './data-models/profile-match';
 import { Subject, of, timer } from 'rxjs';
@@ -29,7 +29,7 @@ interface ReviewRequest {
 @Component({
   selector: 'app-account-recovery',
   standalone: true,
-  imports: [FormsModule, DatePipe, PageLoadingComponent, RouterLink],
+  imports: [FormsModule, EasternTimestampPipe, PageLoadingComponent, RouterLink],
   template: `
     @if (embeddedReview) {
       <h2 class="review-title">Account Recovery Review</h2>
@@ -55,7 +55,7 @@ interface ReviewRequest {
       @for (entry of requests; track entry.id) {
         <article>
           <h2>{{ entry.playerName || 'Player ' + entry.playerId }}</h2>
-          <p class="request-meta">Submitted {{ entry.createdUtc | date:'mediumDate':'+0000' }} · Account {{entry.userId}}</p>
+          <p class="request-meta">Submitted {{ entry.createdUtc | easternTimestamp }} · Account {{entry.userId}}</p>
           <p><strong>Verified contact</strong> {{entry.contactEmail}}</p>
           @if (entry.decidedUtc) {
             <p>{{ entry.approved ? 'Approved' : 'Declined' }} by administrator {{entry.reviewerId}}</p>

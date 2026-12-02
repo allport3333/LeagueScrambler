@@ -86,7 +86,7 @@
             </label>
             <div>
               <label>Start time
-                <input type="time" name="time" [(ngModel)]="form.time" [disabled]="form.startNow"
+                <input name="time" placeholder="7:00 PM" [(ngModel)]="form.time" [disabled]="form.startNow"
                   (ngModelChange)="scheduleEdited = true; clearField('start')" [attr.aria-invalid]="fieldErrors['start'] ? 'true' : null">
               </label>
               @if (!editing) {
@@ -97,7 +97,7 @@
             </div>
           </div>
           <p class="schedule-summary">
-            {{ selectedVenue ? 'Facility time zone' : 'Device time zone by default' }} &middot; {{ zoneLabel(venueTimeZone) }}
+            {{ selectedVenue ? 'Facility time zone' : 'Scheduling time zone' }} &middot; {{ zoneLabel(venueTimeZone) }}
             @if (endPreview; as end) { <span> &middot; Ends {{ end }}</span> }
           </p>
           <details class="advanced" [open]="advancedOpen" (toggle)="advancedOpen = $any($event.target).open">
@@ -141,7 +141,8 @@
                 <option value="custom">At a custom deadline before the start</option>
               </select></label>
               @if (form.deadlinePolicy === 'custom') {
-                <label>Registration deadline<input type="datetime-local" name="deadline" [(ngModel)]="form.deadline" (ngModelChange)="clearField('deadline')">
+                <label>Registration deadline date<input type="date" name="deadlineDate" [(ngModel)]="form.deadlineDate" (ngModelChange)="clearField('deadline')"></label>
+                <label>Registration deadline time<input name="deadlineTime" placeholder="6:30 PM" [(ngModel)]="form.deadlineTime" (ngModelChange)="clearField('deadline')">
                   @if (fieldErrors['deadline']; as message) { <small class="field-error" role="alert">{{ message }}</small> }
                 </label>
               }
@@ -187,7 +188,7 @@
         @if (game.venue.name) { <p>{{ facilityLocation(game.venue) }} @if (!game.venue.address) { &middot; Approximate location }</p> }
         @if (game.venue.address) { <p>{{ game.venue.address }}</p> }
         <p>{{ venueZoneLabel(game.venue) }}</p>
-        @if (game.deadlineUtc) { <p>Registration closes {{ format(game.deadlineUtc, game.venue.timeZone) }}.</p> }
+        @if (game.deadlineUtc) { <p>Registration closes {{ format(game.deadlineUtc) }}.</p> }
         @if (game.description) { <p>{{ game.description }}</p> }
       </details>
       @if (game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }

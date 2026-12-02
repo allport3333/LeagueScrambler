@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { catchError, forkJoin, map, Observable, of, startWith, switchMap, throwError } from 'rxjs';
 import { Leagues } from '../data-models/leagues.model';
 import { EventFacilityComponent } from '../facilities/event-facility.component';
+import { calendarDayInZone, easternTimestamp, formatCalendarDate } from '../league-time';
 
 interface TournamentHome {
     name: string; date?: string; location?: string; status?: string; participants: number; checkedIn?: number;
@@ -16,6 +17,7 @@ interface TournamentHome {
 interface PickupSession {
     id: string; name: string; startsUtc: string; endsUtc: string; state: number; visibility: number; owner: boolean;
     confirmed: number; registration?: number; canReopen: boolean;
+    hasStartTime?: boolean; localDate?: string;
     venue: {name: string; city?: string; timeZone: string};
 }
 interface PickupBoard {
@@ -90,8 +92,9 @@ export class EventHomeComponent implements OnChanges, OnInit {
         return t.completed ? 'Continue Tournament' : 'Start Tournament';
     }
 
-    pickupDate(value: string, timeZone: string): string {
-        return new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short', timeZone}).format(new Date(value));
+    pickupDate(session: PickupSession): string {
+        return session.hasStartTime === false ? formatCalendarDate(session.localDate || calendarDayInZone(session.startsUtc, session.venue.timeZone)) :
+            easternTimestamp(session.startsUtc);
     }
 
     assignment(workspace: PickupWorkspace) {

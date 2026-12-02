@@ -73,7 +73,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (playing) sessions = sessions.Where(s => s.State == SessionState.InProgress || s.StartsUtc <= now);
         if (date is { } day) sessions = sessions.Where(s => s.LocalDate <= day);
         var candidates = await sessions.Select(s => new {
-            s.Id, s.Name, s.Sport, s.Skill, s.StartsUtc, s.EndsUtc, s.DeadlineUtc, s.State, s.Capacity, s.VenueId,
+            s.Id, s.Name, s.Sport, s.Skill, s.StartsUtc, s.EndsUtc, s.DeadlineUtc, s.State, s.Capacity, s.VenueId, s.LocalDate, s.SeriesDefaultsJson,
             venue = s.Venue.Name ?? "", City = s.Venue.City ?? "", Region = s.Venue.Region ?? "", PostalCode = s.Venue.PostalCode ?? "",
             Country = s.Venue.Country ?? "", TimeZone = s.Venue.TimeZone ?? "America/Detroit",
             s.Venue.Latitude, s.Venue.Longitude,
@@ -128,6 +128,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 return new {
                     entry.s.Id, entry.s.Name, entry.s.Sport, entry.s.Skill, entry.s.venue, entry.s.VenueId, entry.s.City, entry.s.Region,
                     entry.s.PostalCode, entry.s.TimeZone, entry.s.StartsUtc, entry.s.EndsUtc, entry.s.State, entry.s.Capacity,
+                    entry.s.LocalDate, hasStartTime = HasScheduledStart(entry.s.SeriesDefaultsJson),
                     entry.s.confirmed, registrationOpen = entry.open, timing = entry.rank, distanceMiles = entry.match.Miles,
                     approximateLocation = entry.match.Approximate || entry.s.approximateCoordinates, locationUnconfirmed = entry.match.MissingState,
                     displayCity = label.City, displayRegion = label.Region
@@ -487,10 +488,13 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         (s.Visibility != SessionVisibility.Private && s.State != SessionState.Draft));
 
     private static async Task<List<object>> Cards(DataContext db, IQueryable<PickupSession> sessions) =>
-        await sessions.Select(s => (object)new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill,
+        (await sessions.Select(s => new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill, s.LocalDate, s.SeriesDefaultsJson,
             venue = s.Venue.Name, s.Venue.City, s.Venue.Region, s.Venue.TimeZone, s.Capacity, s.State,
             confirmed = db.PickupRegistrations.Count(r => r.SessionId == s.Id && r.State == RegistrationState.Confirmed)
-        }).ToListAsync();
+        }).ToListAsync()).Select(s => (object)new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill, s.LocalDate,
+            s.venue, s.City, s.Region, s.TimeZone, s.Capacity, s.State, s.confirmed,
+            hasStartTime = HasScheduledStart(s.SeriesDefaultsJson)
+        }).ToList();
 
     private async Task<PickupRegistration> FindRegistration(DataContext db, Guid id)
     {

@@ -7,6 +7,7 @@ import { combineLatest, firstValueFrom } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { PageLoadingComponent } from '../page-loading.component';
 import { Standing } from './rotating-pairs';
+import { WallTimePipe } from '../league-time';
 
 interface HistoryGame {
   number: number; rotation: number; side: string[]; opponents: string[]; score: number | null;
@@ -27,7 +28,7 @@ interface Statistics {
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [DecimalPipe,RouterLink,MatButtonModule,PageLoadingComponent],
+  imports: [DecimalPipe,RouterLink,MatButtonModule,PageLoadingComponent,WallTimePipe],
   templateUrl:'./pair-statistics.component.html', styleUrl:'./pair-statistics.component.css'
 })
 export class PairStatisticsComponent {

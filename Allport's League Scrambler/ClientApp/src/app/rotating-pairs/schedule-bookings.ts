@@ -1,4 +1,5 @@
 import { View, Week } from './rotating-pairs';
+import { wallTime } from '../league-time';
 
 export interface CourtSelection { number: number; slot: string; ids: number[]; }
 interface Booking { id: number; pairId: number; pair: string; date: string; slot: string; number: number; minutes: number; }
@@ -16,14 +17,14 @@ export function pairDivision(id:number,split:ReturnType<typeof effectiveSplit>) 
 export function divisionConflict(row:CourtSelection,purpose:string,split:ReturnType<typeof effectiveSplit>) {
   if (!separateDivisions(purpose,!!split)) return '';
   const divisions=new Set(row.ids.filter(Boolean).map(id=>pairDivision(id,split)));
-  const location='Court '+row.number+' at '+row.slot;
+  const location='Court '+row.number+' at '+wallTime(row.slot);
   if (divisions.has('')) return location+' has a pair without a confirmed division for this date.';
   return divisions.size>1 ? location+' mixes Gold and Silver. Choose pairs from one division or select an Interdivision round.' : '';
 }
 
 export function availabilityConflicts(rows: CourtSelection[], available: (id:number,slot:string)=>boolean, name:(id:number)=>string) {
   return rows.flatMap(row => row.ids.filter(id=>id && !available(id,row.slot)).map(id=>
-    name(id)+' is unavailable at '+row.slot+' on court '+row.number+'.'));
+    name(id)+' is unavailable at '+wallTime(row.slot)+' on court '+row.number+'.'));
 }
 
 export function sharedRoster(view: View) {
@@ -77,14 +78,14 @@ export class ScheduleBookings {
     return start < other+b.minutes*60000 && other < start+minutes*60000;
   }
   private description(b:Booking) {
-    return (this.names.get(b.id) ?? 'Player #'+b.id)+' is scheduled with '+b.pair+' on '+b.date+' at '+(b.slot || 'an unconfirmed time')+' (court '+b.number+')';
+    return (this.names.get(b.id) ?? 'Player #'+b.id)+' is scheduled with '+b.pair+' on '+b.date+' at '+(wallTime(b.slot) || 'an unconfirmed time')+' (court '+b.number+')';
   }
   conflicts() {
     const warnings = new Set<string>();
     for (const [index,b] of this.bookings.entries()) {
       for (const prior of this.bookings.slice(0,index).filter(a => a.id === b.id && (a.date === this.week.date || b.date === this.week.date)))
         if (this.overlaps(b.date,b.slot,b.minutes,prior))
-          warnings.add(this.description(prior)+'. '+b.pair+' on court '+b.number+' at '+b.slot+' needs a different time.');
+          warnings.add(this.description(prior)+'. '+b.pair+' on court '+b.number+' at '+wallTime(b.slot)+' needs a different time.');
     }
     return [...warnings];
   }
@@ -96,7 +97,7 @@ export class ScheduleBookings {
             member.date !== this.week.date && other.date !== this.week.date ||
             member.sourceName.toLowerCase() !== other.sourceName.toLowerCase()) continue;
         if (this.overlaps(member.date,member.slot,member.minutes,other)) {
-          warnings.add(member.sourceName+' appears on '+other.pair+' ('+other.slot+') and '+member.pair+' ('+member.slot+
+          warnings.add(member.sourceName+' appears on '+other.pair+' ('+wallTime(other.slot)+') and '+member.pair+' ('+wallTime(member.slot)+
             '). Confirm whether these overlapping assignments involve the same person.');
         }
       }

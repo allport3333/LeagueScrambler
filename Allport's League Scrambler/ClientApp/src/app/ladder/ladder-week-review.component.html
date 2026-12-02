@@ -113,7 +113,7 @@
         <tbody>
           @for (entry of history.entries; track entry.id) {
             <tr><th scope="row">{{ description(entry) }}<small>{{ entry.reason }}</small></th>
-              <td><time [attr.datetime]="entry.recordedUtc">{{ entry.recordedUtc | date:'medium' }}</time></td><td>{{ entry.actorId }}</td>
+              <td><time [attr.datetime]="entry.recordedUtc">{{ entry.recordedUtc | easternTimestamp }}</time></td><td>{{ entry.actorId }}</td>
               <td>@if (entry.appliedVersion === details.week.version) {
                 <button type="button" (click)="reverse(entry)" [disabled]="busy || dirty">Review Reversal</button>
               } @else { <span class="muted">Unavailable after later changes</span> }</td>
@@ -121,7 +121,7 @@
           }
           @for (entry of history.scores; track entry.id) {
             <tr><th scope="row">Court {{ entry.court }}, game {{ entry.gameNumber }} · Score corrected<small>{{ entry.reason }}</small></th>
-              <td><time [attr.datetime]="entry.correctedUtc">{{ entry.correctedUtc | date:'medium' }}</time></td><td>{{ entry.actorId }}</td>
+              <td><time [attr.datetime]="entry.correctedUtc">{{ entry.correctedUtc | easternTimestamp }}</time></td><td>{{ entry.actorId }}</td>
               <td class="muted">Use score correction</td>
             </tr>
           }

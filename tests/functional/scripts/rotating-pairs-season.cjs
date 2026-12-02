@@ -38,6 +38,7 @@ module.exports = async function season({
   };
   const dates = ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25', '2027-02-01'];
   const slots = ['19:00', '20:30'];
+  const display = {'19:00':'7:00 PM','20:30':'8:30 PM'};
   const goto = (mode, tab, date = dates[0]) =>
     page.goto(base + '/' + mode + '?' + new URLSearchParams({ tab, date }), {
       waitUntil: 'domcontentloaded',
@@ -107,7 +108,7 @@ module.exports = async function season({
     if (!index) {
       await page.goto(base + '/scheduling?date=' + date);
       await expect(page.getByRole('heading',{name:/Step 2/})).toBeVisible();
-      const limited = page.getByRole('checkbox',{name:'Pair 2 at 20:30',exact:true});
+      const limited = page.getByRole('checkbox',{name:'Pair 2 at 8:30 PM',exact:true});
       await limited.uncheck();
       await capture('scheduling-2-availability');
       await command('availability',()=>button('Save and Continue').click());
@@ -312,11 +313,11 @@ module.exports = async function season({
   assert.ok((await rejected.json()).message.includes('unavailable at ' + c.slot));
   assert.deepEqual(await assigned(),courts);
   await goto('management', 'Schedule', date);
-  await expect(page.getByRole('alert')).toContainText('unavailable at '+c.slot+' on court '+c.number);
+  await expect(page.getByRole('alert')).toContainText('unavailable at '+display[c.slot]+' on court '+c.number);
   const manual = page.locator('details').filter({has:page.getByText('Manual court assignments',{exact:true})});
   const editFourth = async (name) => {
     if (await manual.getAttribute('open') === null) await manual.locator('summary').click();
-    await manual.getByRole('button',{name:c.slot+' · Court '+c.number,exact:true}).click();
+    await manual.getByRole('button',{name:display[c.slot]+' · Court '+c.number,exact:true}).click();
     await manual.getByLabel('Pair 4',{exact:true}).selectOption({label:name});
     await command('assignment',()=>manual.getByRole('button',{name:'Save Draft Court'}).click());
   };
@@ -344,7 +345,9 @@ module.exports = async function season({
   await expect(page.getByRole('link',{name:'Download Image'})).toBeVisible();
   await button('Close').click();
   const [schedulePrint] = await Promise.all([page.waitForEvent('popup'),button('Print Schedule').click()]);
-  await expect(schedulePrint.locator('tbody tr')).toHaveCount(7);
+  await expect(schedulePrint.locator('.schedule-court')).toHaveCount(7);
+  await expect(schedulePrint.locator('.schedule-court li')).toHaveCount(28);
+  await expect(schedulePrint.locator('.schedule-time-group h4')).toHaveText(['7:00 PM','8:30 PM']);
   await schedulePrint.pdf({path:path.join(output,'published-schedule.pdf'),preferCSSPageSize:true});
   await schedulePrint.close();
   await page.goto(base+'/scheduling?date='+date);
@@ -392,7 +395,7 @@ module.exports = async function season({
     const editor = page.locator('details').filter({has:page.getByText('Manual court assignments',{exact:true})});
     await editor.locator('summary').click();
     const laterCourt = sharedCourts.find(c=>c.slot==='20:30');
-    await editor.getByRole('button',{name:'20:30 · Court '+laterCourt.number,exact:true}).click();
+    await editor.getByRole('button',{name:'8:30 PM · Court '+laterCourt.number,exact:true}).click();
     const time = editor.getByRole('combobox',{name:/^Time/});
     await time.selectOption('19:45');
     await expect(editor.getByRole('alert').first()).toContainText(sharedName);

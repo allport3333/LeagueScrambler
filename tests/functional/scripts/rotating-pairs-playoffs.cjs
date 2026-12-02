@@ -150,7 +150,9 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     if(i===0){
       await page.goto(base+'/management?tab=Scores&date='+dates[0]);
       await expect.poll(()=>new URL(page.url()).searchParams.get('tab')).toBe('Results');
-      const card=page.getByRole('heading',{name:new RegExp(courts[0].slot+' .* Court '+courts[0].number+'$')}).locator('xpath=ancestor::article[1]');
+      const display={'19:00':'7:00 PM','20:30':'8:30 PM'};
+      const courtHeading=page.getByRole('heading',{name:new RegExp(display[courts[0].slot]+' .* Court '+courts[0].number+'$')});
+      const card=courtHeading.locator('xpath=ancestor::article[1]');
       const scorecards=page.locator('.scorecard');
       await expect(scorecards).toHaveCount(7);
       await expect(scorecards.locator('.rotation input')).toHaveCount(0);
@@ -159,7 +161,7 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
       const inputs=card.locator('.rotation input[type=number]');
       await expect(inputs).toHaveCount(12);
       await expect(scorecards.locator('.rotation input')).toHaveCount(12);
-      const others=scorecards.filter({hasNot:page.getByRole('heading',{name:new RegExp(courts[0].slot+' .* Court '+courts[0].number+'$')})});
+      const others=scorecards.filter({hasNot:courtHeading});
       for(const n of [0,1,2]){
         const other=others.nth(n);
         await other.getByRole('button',{name:'Enter Scores'}).click();

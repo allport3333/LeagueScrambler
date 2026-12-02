@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, Input, Output, EventEmitter, OnInit } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { EasternTimestampPipe } from '../league-time';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { LadderApi, LadderDetails } from './ladder-api';
@@ -26,7 +26,7 @@ interface WeekStandings {
 interface AuditHistory { entries:AuditRow[]; scores:ScoreAudit[]; }
 
 @Component({
-    selector:'app-ladder-week-review', changeDetection:ChangeDetectionStrategy.Eager, imports:[DatePipe,FormsModule],
+    selector:'app-ladder-week-review', changeDetection:ChangeDetectionStrategy.Eager, imports:[EasternTimestampPipe,FormsModule],
     styleUrl:'./ladder.component.css', templateUrl:'./ladder-week-review.component.html'
 })
 export class LadderWeekReviewComponent implements OnInit {

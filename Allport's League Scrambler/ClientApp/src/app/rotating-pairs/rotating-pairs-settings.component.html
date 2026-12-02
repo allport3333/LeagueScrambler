@@ -22,8 +22,8 @@
           <label>Seeding weeks<input type="number" name="seedingWeeks" min="1" [(ngModel)]="settings.seedingWeeks"></label>
           <label>Winning score and cap<input type="number" name="target" min="1" max="99" [(ngModel)]="settings.target"></label>
           <label class="wide-field">
-            <span>Default time slots <small id="slot-format">(24-hour, comma separated)</small></span>
-            <input name="slots" [(ngModel)]="slots" aria-describedby="slot-format">
+            <span>Default time slots <small id="slot-format">(Eastern Time, comma separated)</small></span>
+            <input name="slots" [(ngModel)]="slots" placeholder="7:00 PM, 8:30 PM" aria-describedby="slot-format">
           </label>
         </div>
       </section>

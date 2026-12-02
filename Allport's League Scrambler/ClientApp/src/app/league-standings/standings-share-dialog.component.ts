@@ -2,6 +2,13 @@ import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, inj
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderStandingsImage } from './standings-image';
+import { ScheduleImageWeek, renderScheduleImage } from './schedule-image';
+
+interface ScheduleShare {
+    title: string;
+    dialogTitle: string;
+    schedule: ScheduleImageWeek[];
+}
 
 @Component({
     selector: 'app-standings-share-dialog',
@@ -10,14 +17,14 @@ import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderSta
         <h2 mat-dialog-title>{{ dialogTitle }}</h2>
         <mat-dialog-content>
             <div class="preview-tools" role="group" aria-label="Preview size">
-                <button mat-button type="button" [attr.aria-pressed]="!readableSize" (click)="setReadableSize(false)">Fit Entire Standings</button>
+                <button mat-button type="button" [attr.aria-pressed]="!readableSize" (click)="setReadableSize(false)">{{ isSchedule ? 'Fit Entire Schedule' : 'Fit Entire Standings' }}</button>
                 <button mat-button type="button" [attr.aria-pressed]="readableSize" (click)="setReadableSize(true)">Readable Size</button>
             </div>
-            <div #preview class="preview" [class.readable-size]="readableSize" tabindex="0" role="region" aria-label="Standings image preview">
+            <div #preview class="preview" [class.readable-size]="readableSize" tabindex="0" role="region" [attr.aria-label]="isSchedule ? 'Schedule image preview' : 'Standings image preview'">
                 @if (imageUrl) {
                     <img [src]="imageUrl" [style.--readable-width.px]="imageWidth" [alt]="imageDescription">
                 } @else if (!message) {
-                    <p role="status">Preparing standings image…</p>
+                    <p role="status">{{ isSchedule ? 'Preparing schedule image…' : 'Preparing standings image…' }}</p>
                 }
             </div>
             @if (message) { <p class="feedback" role="status">{{ message }}</p> }
@@ -47,8 +54,9 @@ import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderSta
     `
 })
 export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
-    private data = inject<StandingsImageData>(MAT_DIALOG_DATA);
+    private data = inject<StandingsImageData | ScheduleShare>(MAT_DIALOG_DATA);
     get dialogTitle(): string { return this.data.dialogTitle || 'Share Standings'; }
+    get isSchedule(): boolean { return 'schedule' in this.data; }
     private readonly preview = viewChild.required<ElementRef<HTMLElement>>('preview');
     private readonly changeDetector = inject(ChangeDetectorRef);
     private observer?: ResizeObserver;
@@ -66,7 +74,8 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
     message = '';
 
     get filename(): string {
-        return (this.data.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'standings') + '.png';
+        return (this.data.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'standings') +
+            (this.isSchedule ? '-schedule.png' : '.png');
     }
 
     ngAfterViewInit(): void {
@@ -105,6 +114,19 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
         let version = this.renderVersion;
         try {
             const data = this.data;
+            if ('schedule' in data) {
+                if (this.targetColumns) return;
+                this.targetColumns = 1;
+                version = ++this.renderVersion;
+                const { blob, width } = await renderScheduleImage(data.title, data.schedule);
+                if (this.closed || version !== this.renderVersion) return;
+                this.clearImage();
+                this.imageWidth = width;
+                this.imageDescription = data.title + ', schedule grouped by Eastern start time';
+                this.blob = blob;
+                this.imageUrl = URL.createObjectURL(blob);
+                return;
+            }
             if (!data.rows.length) {
                 this.clearImage();
                 this.message = 'No standings are available for this selection.';
@@ -127,7 +149,8 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
         } catch {
             if (version === this.renderVersion) {
                 this.targetColumns = 0;
-                this.message = 'The standings image could not be prepared in this browser.';
+                this.message = this.isSchedule ? 'The schedule image could not be prepared in this browser.' :
+                    'The standings image could not be prepared in this browser.';
             }
         } finally {
             if (!this.closed && version === this.renderVersion) this.changeDetector.markForCheck();
@@ -145,7 +168,7 @@ export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
         try {
             if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Clipboard unavailable.');
             await navigator.clipboard.write([new ClipboardItem({'image/png': this.blob})]);
-            this.message = 'Standings image copied.';
+            this.message = this.isSchedule ? 'Schedule image copied.' : 'Standings image copied.';
         } catch {
             this.message = 'Could not copy the image. You can still download it.';
         } finally {

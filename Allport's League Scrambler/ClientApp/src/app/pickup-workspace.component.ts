@@ -12,6 +12,7 @@ import { renderLargeMatchupPrint } from './matchup-large-print';
 import { ExistingPlayerBrowserComponent, PickupPlayerBrowser, PickupBrowserPlayer } from './league-management/existing-player-browser.component';
 import { injectConfirmation } from './confirmation-dialog';
 import { TournamentNotifications } from './tournament-notifications.service';
+import { calendarDayInZone, easternDay, formatCalendarDate, parseWallTime } from './league-time';
 
 interface Participant { id: string; playerId: number | null; name: string; gender: string | null; }
 interface Registration extends Participant { state: number; playing: boolean | null; seriesRsvp?: boolean; }
@@ -24,7 +25,7 @@ interface Workspace {
     myRegistrationId: string | null; sets: GameSet[] | null; attendanceVersion?: number;
     defaults?: Omit<PickupWorkspaceComponent['options'], 'watch'>;
 }
-interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string; }
+interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; localDate?: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string; }
 
 @Component({
     selector: 'app-pickup-workspace',
@@ -60,7 +61,8 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     guestOpen = false;
     reschedule = false;
     reopenNow = false;
-    reopenStart = '';
+    reopenDate = '';
+    reopenTime = '';
     priority: Record<string, string> = {};
     options = { configurationMode: 'size' as 'size' | 'count', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1, watch: false };
     drawExclusions = new Set<string>();
@@ -180,7 +182,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.priority = {};
             this.playerBrowser?.close();
             this.guestOpen = this.reschedule = this.reopenNow = false;
-            this.reopenStart = '';
+            this.reopenDate = this.reopenTime = '';
         }
         if (this.tabs.length && !this.tabs.includes(this.tab)) this.selectTab(this.tabs[0]);
         void this.load();
@@ -315,7 +317,9 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     onTeam(roster: Participant[], id: string): boolean { return roster.some(player => player.id === id); }
 
     get sessionDate(): string {
-        return new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeZone: this.session.venue.timeZone}).format(new Date(this.session.startsUtc));
+        const session = this.session;
+        return formatCalendarDate(session.hasStartTime === false ?
+            session.localDate || calendarDayInZone(session.startsUtc, session.venue.timeZone) : easternDay(session.startsUtc));
     }
 
     get rescheduleRequired(): boolean {
@@ -327,14 +331,13 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         const session = this.session;
         const summary = this.data;
         if (this.busy || !session.canDelete || !summary) return;
-        const date = new Intl.DateTimeFormat(undefined, {dateStyle: 'long', timeZone: session.venue.timeZone});
         if (!await this.ask({
             title: 'Permanently Delete Pickup Session?',
             message: 'This permanently removes the session, registrations, saved teams, and scores. The session cannot be reopened.',
             action: 'Permanently Delete', dismiss: 'Keep Session', tone: 'danger', confirmName: session.name,
             details: [
                 {label: 'Session', value: session.name},
-                {label: 'Scheduled date', value: date.format(new Date(session.startsUtc))},
+                {label: 'Scheduled date', value: this.sessionDate},
                 {label: 'Registered participants', value: session.confirmed},
                 {label: 'Saved Game Sets', value: summary.gameSets},
                 {label: 'Recorded scores', value: summary.gamesPlayed > 0 ? 'Yes' : 'No'}
@@ -352,17 +355,19 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async reopen(): Promise<void> {
-        if ((this.rescheduleRequired || this.reschedule) && !this.reopenNow && !this.reopenStart) {
-            this.error = 'Choose a new start time or Start Now.';
+        const scheduleStart = (this.rescheduleRequired || this.reschedule) && !this.reopenNow;
+        const time = parseWallTime(this.reopenTime);
+        if (scheduleStart && (!this.reopenDate || !time)) {
+            this.error = 'Choose a new start date and enter a time such as 7:00 PM, or choose Start Now.';
             return;
         }
         if (!await this.ask({title: 'Reopen Pickup Session?', action: 'Reopen Session',
             message: 'Restore registration and management for this session. Previous teams, scores and attendance will be kept.'})) return;
         await this.mutate('/reopen', {
-            startNow: this.reopenNow, start: this.reschedule || this.rescheduleRequired ? this.reopenStart : null
+            startNow: this.reopenNow, start: scheduleStart ? this.reopenDate + 'T' + time : null
         }, 'POST', () => {
             this.reschedule = this.reopenNow = false;
-            this.reopenStart = '';
+            this.reopenDate = this.reopenTime = '';
             this.notifications.success('Pickup session reopened.');
         });
     }

@@ -4,8 +4,8 @@
   <p role="alert">{{ error }}</p>
   <button mat-button (click)="load()">Retry</button>
 } @else {
-  <main>
-    <header>
+  <main [class.dashboard-layout]="mode==='dashboard' || mode==='schedule'">
+    <header [class.dashboard-heading]="mode==='dashboard' || mode==='schedule'">
       <p>
         {{
           mode === 'workspace'
@@ -16,6 +16,11 @@
         }}
       </p>
       <h1>{{ data.leagueName }}</h1>
+      @if ((mode==='dashboard' || mode==='schedule') && week) {
+        <p class="dashboard-context"><time [attr.datetime]="week.date">{{ calendarLabel(week.date) }}</time>
+          <span>{{ week.purpose }}</span><span class="schedule-status">{{ week.status }}</span>
+        </p>
+      }
       @if (archived) {
         <strong>Historical revision {{ data.revision }}</strong>
         <button mat-button (click)="load()">Return to current season</button>
@@ -233,7 +238,7 @@
                 <div class="court-grid">
                   @for (c of courts; track key(c)) {
                     <article>
-                      <h3>{{ assignmentName(c) }} · {{ c.slot || 'Time unconfirmed' }}</h3>
+                      <h3>{{ assignmentName(c) }} · {{ (c.slot | wallTime) || 'Time unconfirmed' }}</h3>
                       <ul>
                         @for (seat of c.seats; track seat.pairId) {
                           <li>{{ seat.name }}</li>
@@ -255,42 +260,38 @@
             </section>
           }
           @if (tab === 'Schedule' && mode !== 'workspace') {
-            <section #schedulePanel>
-              <h2>Weekly schedule</h2>
-              @if(mode==='management' && data.canManage && !archived){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="encounterDraft"/>}
-              <div class="toolbar">
-                <label><input type="checkbox" [(ngModel)]="showSeason" /> Season overview</label
-                ><button mat-button (click)="print(true)">Print Schedule</button>
-                <button mat-button (click)="share(true)">Share Schedule</button
-                ><button mat-button (click)="fullscreen(schedulePanel)">Fullscreen</button>
+            <section #schedulePanel class="weekly-schedule">
+              <div class="schedule-heading">
+                <div><h2>Weekly schedule</h2><p>Eastern Time</p></div>
+                <div class="toolbar schedule-actions">
+                  <label><input type="checkbox" [(ngModel)]="showSeason"> Season overview</label>
+                  <button mat-stroked-button (click)="print(true)"><mat-icon aria-hidden="true">print</mat-icon>Print Schedule</button>
+                  <button mat-stroked-button (click)="share(true)"><mat-icon aria-hidden="true">share</mat-icon>Share Schedule</button>
+                  <button mat-stroked-button (click)="fullscreen(schedulePanel)"><mat-icon aria-hidden="true">fullscreen</mat-icon>Fullscreen</button>
+                </div>
               </div>
+              @if(mode==='management' && data.canManage && !archived){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="encounterDraft"/>}
               <div #scheduleSheet>
+                <div class="schedule-print-title"><h2>{{ data.leagueName }}</h2><p>Rotating Pairs Schedule · Eastern Time</p></div>
                 @for (w of scheduleWeeks(); track w.date) {
-                  <section>
-                    <h3>{{ w.date }} · {{ w.purpose }} · {{ w.status }}</h3>
-                    @if (w.courts.length) {
-                      <table class="weekly-courts">
-                        <thead>
-                          <tr>
-                            <th>Time</th>
-                            <th>Court</th>
-                            <th>Permanent pairs</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          @for (c of orderedCourts(w); track key(c)) {
-                            <tr>
-                              <td>{{ c.slot || 'Time unconfirmed' }}</td>
-                              <td>{{ assignmentName(c) }}</td>
-                              <td>{{ seatNames(c) }}</td>
-                            </tr>
+                  <div class="schedule-week">
+                    <h3 [class.schedule-selected-heading]="!showSeason && (mode==='dashboard' || mode==='schedule')">{{ w.heading }}</h3>
+                    @for (group of w.groups; track group.slot) {
+                      <div class="schedule-time-group">
+                        <h4>{{ group.time }}</h4>
+                        <div class="schedule-courts">
+                          @for (court of group.courts; track court.label) {
+                            <article class="schedule-court">
+                              <h5>{{ court.label }}</h5>
+                              <ul>@for (pair of court.pairs; track pair.id) { <li>{{ pair.name }}</li> }</ul>
+                            </article>
                           }
-                        </tbody>
-                      </table>
-                    } @else {
+                        </div>
+                      </div>
+                    } @empty {
                       <p>No published courts for this week.</p>
                     }
-                  </section>
+                  </div>
                 }
               </div>
               @if (!weeks.length) {
@@ -316,7 +317,7 @@
                           [checked]="available(pid, t)"
                           (change)="toggleSlot(pid, t, $any($event.target).checked)"
                         />
-                        {{ t }}</label
+                        {{ t | wallTime }}</label
                       >
                     }
                   </div>
@@ -337,7 +338,7 @@
                   <summary>Available courts and times</summary>
                   @for (t of data.season.settings.slots; track t) {
                     <div class="availability">
-                      <strong>{{ t }}</strong>
+                      <strong>{{ t | wallTime }}</strong>
                       @for (n of courtNumbers; track n) {
                         <label
                           ><input
@@ -366,7 +367,7 @@
                             [checked]="available(p.id, t)"
                             (change)="toggleSlot(p.id, t, $any($event.target).checked)"
                           />
-                          {{ t }}</label
+                          {{ t | wallTime }}</label
                         >
                       }
                     </div>
@@ -384,7 +385,7 @@
                   <div class="toolbar">
                     @for (c of courts; track key(c)) {
                       <button mat-button [disabled]="c.protected" (click)="editCourt(c)">
-                        {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}
+                        {{ (c.slot | wallTime) || 'Time unconfirmed' }} · {{ assignmentName(c) }}
                       </button>
                     }
                   </div>
@@ -403,7 +404,7 @@
                     <label
                       >Time<select [(ngModel)]="slot">
                         @for (t of settings.slots; track t) {
-                          <option>{{ t }}</option>
+                          <option [value]="t">{{ t | wallTime }}</option>
                         }
                       </select></label
                     >
@@ -453,7 +454,7 @@
               <div class="court-grid">
                 @for (c of courts; track key(c)) {
                   <article>
-                    <h3>{{ assignmentName(c) }} · {{ c.slot || 'Time unconfirmed' }}</h3>
+                    <h3>{{ assignmentName(c) }} · {{ (c.slot | wallTime) || 'Time unconfirmed' }}</h3>
                     <ul>
                       @for (s of c.seats; track s.pairId) {
                         <li>
@@ -496,7 +497,7 @@
                   >Print courts<select [(ngModel)]="printCourt">
                     <option value="">All courts</option>
                     @for (c of courts; track key(c)) {
-                      <option [value]="key(c)">{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</option>
+                      <option [value]="key(c)">{{ (c.slot | wallTime) || 'Time unconfirmed' }} · {{ assignmentName(c) }}</option>
                     }
                   </select></label
                 >
@@ -513,7 +514,7 @@
                 <article class="scorecard">
                   <div class="scorecard-header">
                     <div>
-                      <h3>{{ date }} · @if(c.playoffTier){ {{c.seats[0].division}} · {{playoffTier(c)}} · }{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
+                      <h3>{{ date }} · @if(c.playoffTier){ {{c.seats[0].division}} · {{playoffTier(c)}} · }{{ (c.slot | wallTime) || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
                       <p [class.scoring-complete]="count===6">{{ count===6 ? 'All six games scored' : c.hasResults ? count+' of 6 games scored · incomplete' : 'Scores pending' }}</p>
                     </div>
                     @if (canEditScores(c) && !editing && (mode==='management' || tab==='Scores')) {
@@ -647,7 +648,7 @@
                 @if (!printCourt || printCourt === key(c)) {
                   <section>
                     <h2>{{ data.leagueName }}</h2>
-                    <p>{{ date }} · {{ week.purpose }} @if(c.playoffStage!=null){ · {{c.seats[0].division}} · {{c.playoffTier ? playoffTier(c) : 'Stage '+(c.playoffStage+1)}}} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
+                    <p>{{ date }} · {{ week.purpose }} @if(c.playoffStage!=null){ · {{c.seats[0].division}} · {{c.playoffTier ? playoffTier(c) : 'Stage '+(c.playoffStage+1)}}} · {{ (c.slot | wallTime) || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
                     <div class="rotations">
                       @for (r of rotations(c); track $index; let n = $index) {
                         <div>
@@ -964,7 +965,7 @@
                     <button mat-button (click)="load(h.revision)">
                       Revision {{ h.revision }} · {{ h.action }}
                     </button>
-                    {{ h.changedUtc | date: 'medium' }} · Organizer {{ h.actorId }} {{ h.reason }}
+                    {{ h.changedUtc | easternTimestamp }} · Organizer {{ h.actorId }} {{ h.reason }}
                   </p>
                 }
               </details>

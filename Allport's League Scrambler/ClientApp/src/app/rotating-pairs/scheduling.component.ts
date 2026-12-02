@@ -13,13 +13,14 @@ import { availabilityConflicts, divisionConflict, effectiveSplit, pairDivision, 
 import { PlayoffFormat, View } from './rotating-pairs';
 import {PlayoffBracketComponent} from './playoff-bracket.component';
 import {PlayoffFormatComponent} from './playoff-format.component';
+import {WallTimePipe, formatScheduleClockText, wallTime} from '../league-time';
 
 interface DraftCourt { number: number; slot: string; ids: number[]; locked: boolean; column: boolean; }
 const key = (c: {slot: string; number: number}) => c.slot + '/' + c.number;
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [PlayoffFormatComponent, PlayoffBracketComponent, EncounterMatrixComponent, CommonModule, FormsModule, RouterLink, MatButtonModule, PageLoadingComponent, WizardStepsComponent],
+  imports: [PlayoffFormatComponent, PlayoffBracketComponent, EncounterMatrixComponent, CommonModule, FormsModule, RouterLink, MatButtonModule, PageLoadingComponent, WizardStepsComponent, WallTimePipe],
   templateUrl: './scheduling.component.html',
   styleUrls: ['./rotating-pairs.component.css', './scheduling.component.css'],
 })
@@ -137,14 +138,14 @@ export class SchedulingComponent {
     const bench = this.unscheduled.filter(p => !division || this.division(p.id) === division);
     return this.times(id).map(slot => {
       const capacity = this.capacity[slot]?.length ?? 0;
-      if (!capacity) return slot+' has no open courts.';
+      if (!capacity) return wallTime(slot)+' has no open courts.';
       const [conflict] = bookings.unavailableTimes(id,[slot]);
-      if (conflict) return slot+' overlaps another booking. '+conflict+'.';
-      if (this.slotCount(slot)>=capacity) return 'All court openings at '+slot+' are assigned.';
+      if (conflict) return wallTime(slot)+' overlaps another booking. '+conflict+'.';
+      if (this.slotCount(slot)>=capacity) return 'All court openings at '+wallTime(slot)+' are assigned.';
       const count = bench.filter(p => this.times(p.id).includes(slot) && !bookings.unavailableTimes(p.id,[slot]).length).length;
-      if (count<4) return slot+' has '+count+' unassigned '+(division ? division+' ' : '')+
+      if (count<4) return wallTime(slot)+' has '+count+' unassigned '+(division ? division+' ' : '')+
         (count===1?'pair':'pairs')+' available. A court needs four.';
-      return 'No compatible group of four found at '+slot+' with the existing assignments.';
+      return 'No compatible group of four found at '+wallTime(slot)+' with the existing assignments.';
     }).join(' ');
   }
   get issues() {
@@ -270,7 +271,7 @@ export class SchedulingComponent {
     }
     return [...edits.values()];
   }
-  failure(e: any) { return e?.error?.message || e?.message || 'Unable to load or save this schedule.'; }
+  failure(e: any) { return formatScheduleClockText(e?.error?.message || e?.message || 'Unable to load or save this schedule.'); }
   async save(action: string, fields: object, next: number) {
     if (this.busy || this.pendingReadback) return;
     this.busy = true;

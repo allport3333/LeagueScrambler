@@ -34,7 +34,7 @@
       </section>
       <section #historyPanel aria-label="Game history" id="games"><h2>Game history</h2>
         @for(c of data.courts;track c.date+c.slot+c.number){<details [open]="selected===c.date">
-          <summary>{{c.playoff || ('Week '+c.week)}} · {{c.date}} · {{c.scheduleColumn?'Assignment':'Court'}} {{c.number}} @if(c.slot){ · {{c.slot}} }</summary>
+          <summary>{{c.playoff || ('Week '+c.week)}} · {{c.date}} · {{c.scheduleColumn?'Assignment':'Court'}} {{c.number}} @if(c.slot){ · {{c.slot | wallTime}} }</summary>
           @if(!c.games.length){<p>Official weekly credit. Individual game scores unavailable.</p>}
           @for(g of c.games;track g.number){
             @if(g.number%2===1){<h3>Rotation {{g.rotation}}</h3><p><strong>{{g.side.join(' + ')}}</strong> vs {{g.opponents.join(' + ')}}</p>}

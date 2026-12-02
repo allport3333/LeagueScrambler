@@ -334,7 +334,12 @@
           }
           @if (reschedule || rescheduleRequired) {
             <label class="choice"><input type="checkbox" [(ngModel)]="reopenNow"> Start Now</label>
-            @if (!reopenNow) { <label>New start date and time (venue time)<input type="datetime-local" [(ngModel)]="reopenStart"></label> }
+            @if (!reopenNow) {
+              <div class="workspace-fields">
+                <label>New start date<input type="date" [(ngModel)]="reopenDate"></label>
+                <label>New start time (venue time)<input placeholder="7:00 PM" [(ngModel)]="reopenTime"></label>
+              </div>
+            }
           }
           <button type="button" class="primary" [disabled]="busy" (click)="reopen()">Reopen Session</button>
         }

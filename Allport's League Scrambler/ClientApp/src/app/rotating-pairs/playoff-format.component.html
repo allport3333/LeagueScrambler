@@ -36,7 +36,7 @@
   @for(r of f.rounds;track r; let i=$index;let final=$last){
     @let n=size(f,i);<section class="stage"><h4>{{title(i,f)}}</h4><fieldset class="rule-grid" [disabled]="i<firstEditableStage">
     <label>Stage date<input type="date" [(ngModel)]="r.date" [disabled]="i===0"></label>
-    <label>Start times (24-hour)<input [value]="r.slots.join(', ')" (change)="r.slots=$any($event.target).value.split(',').map(trimTime)" /></label>
+    <label>Start times (Eastern)<input [value]="times(r.slots)" placeholder="7:00 PM, 8:30 PM" (change)="changeTimes(r,$any($event.target).value)" /></label>
     @if(!f.tiered && !final){<label>Byes<input type="number" min="0" [(ngModel)]="r.byes"></label>
     <label>Advance per court<input type="number" min="1" max="3" [(ngModel)]="r.advance"></label>
     <label>Wildcards<input type="number" min="0" [(ngModel)]="r.wildcards"></label>}

@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
 import { injectConfirmation } from './confirmation-dialog';
 import { protectPendingWork } from './pwa/pending-work.service';
+import { WallTimePipe, easternTimeZone, parseWallTime, wallTime } from './league-time';
 
 export const pickupWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export interface PickupSeriesCard { id: string; name: string; sport: string; weekday: number; status: string; nextDate?: string; current?: {localDate: string}; }
@@ -32,7 +33,7 @@ interface LegacyDay {
 
 @Component({
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe],
+    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe, WallTimePipe],
     templateUrl: './pickup-series.component.html',
     styleUrls: ['./pickup.component.css', './pickup-series.component.css']
 })
@@ -68,7 +69,7 @@ export class PickupSeriesComponent {
     facilities: Facility[] = [];
     legacy?: LegacyDay;
     form: SeriesSettings = { name: '', sport: 'Wallyball', description: '', venueId: null,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 6, startTime: null, endDate: null,
+        timeZone: easternTimeZone, weekday: 6, startTime: null, endDate: null,
         durationMinutes: 120, status: 'Active', registrationEnabled: true,
         defaults: {configurationMode: 'size', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1} };
 
@@ -112,7 +113,7 @@ export class PickupSeriesComponent {
 
     private resetDrafts(): void {
         if (!this.details) return;
-        this.form = {...this.details, startTime: this.details.startTime?.slice(0, 5) ?? null, defaults: {...this.details.defaults}};
+        this.form = {...this.details, startTime: wallTime(this.details.startTime) || null, defaults: {...this.details.defaults}};
         this.draftRoster = new Map((this.details.roster ?? []).map(player => [player.id, player]));
     }
 
@@ -141,9 +142,16 @@ export class PickupSeriesComponent {
     }
 
     save(): void {
+        const enteredTime = this.form.startTime?.trim();
+        const startTime = parseWallTime(enteredTime);
+        if (enteredTime && !startTime) {
+            this.error = 'Enter a start time such as 7:00 PM.';
+            this.notice = '';
+            return;
+        }
         void this.action(async () => {
             const form = {...this.form, endDate: this.form.endDate || null,
-                startTime: this.form.startTime ? this.form.startTime + ':00' : null,
+                startTime: startTime ? startTime + ':00' : null,
                 version: this.details?.version};
             if (!this.id) {
                 const created = await firstValueFrom(this.http.post<{id: string}>(this.endpoint, form));

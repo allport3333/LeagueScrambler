@@ -10,6 +10,7 @@ import { AuthService } from '../auth.service';
 import { TournamentNotifications } from '../tournament-notifications.service';
 import { FacilityReviewComponent } from './facility-review.component';
 import { FacilityDuplicateAuditComponent } from './facility-duplicate-audit.component';
+import { easternTimestamp, formatCalendarDate } from '../league-time';
 
 export interface Facility {
     id: number;
@@ -37,7 +38,7 @@ interface FacilityDetails {
     facility: Facility;
     ladderDates?: {date:string;canceled:boolean}[];
     events: { leagueId: number; eventType: number; name: string; sport?: string; season?: string; description?: string; date?: string; contactAvailable: boolean }[];
-    pickup: { id: string; name: string; sport: string; startsUtc: string }[];
+    pickup: { id: string; name: string; sport: string; startsUtc: string; localDate?: string; hasStartTime?: boolean }[];
 }
 
 @Component({
@@ -124,14 +125,8 @@ export class FacilitiesComponent {
         return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(this.address(facility) || facility.name);
     }
 
-    pickupTime(startsUtc: string, zone?: string): string {
-        const date = new Date(startsUtc);
-        try {
-            return new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short', timeZone: zone}).format(date);
-        } catch (error) {
-            if (!(error instanceof RangeError)) throw error;
-            return date.toLocaleString();
-        }
+    pickupTime(game: FacilityDetails['pickup'][number]): string {
+        return game.hasStartTime === false && game.localDate ? formatCalendarDate(game.localDate) : easternTimestamp(game.startsUtc);
     }
 
     startContact(event: FacilityDetails['events'][number]): void {

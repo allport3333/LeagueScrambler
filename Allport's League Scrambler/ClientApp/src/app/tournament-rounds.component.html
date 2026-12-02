@@ -254,7 +254,7 @@
                 <span class="round-count">{{ matchupCount(round.teams.length) }} matchups &middot; {{ round.teams.length }} teams &middot; {{ playingCount(round) }} playing &middot; {{ round.byes.length }} byes</span>
               </summary>
               @if (round.status === "voided") {
-                <p>Voided {{ round.voidedAtUtc }} &middot; Administrator account {{ round.voidedByUserId }}</p>
+                <ng-container *ngTemplateOutlet="voidedAudit; context: {$implicit: round}"></ng-container>
                 <ul>@for (team of round.teams; track team.id; let index = $index) {
                   <li>Team {{ index + 1 }}: @for (score of team.scores; track score.game) { <span>Game {{ score.game }} ({{ score.points }}) </span> }</li>
                 }</ul>
@@ -470,7 +470,16 @@
   }
 </ng-template>
 
+<ng-template #voidedAudit let-round>
+  @if (round.voidedAtUtc) {
+    <p>Voided <time [attr.datetime]="round.voidedAtUtc">{{ round.voidedAtUtc | easternTimestamp }}</time> &middot; Administrator account {{ round.voidedByUserId }}</p>
+  }
+</ng-template>
+
 <ng-template #roundContent let-round let-editing="editing">
+            @if (round.status === 'voided') {
+              <ng-container *ngTemplateOutlet="voidedAudit; context: {$implicit: round}"></ng-container>
+            }
             @let proposed = inlinePreviews.get(round.roundNumber);
             @let proposing = !!proposed;
             @if (replacingRounds.has(round.roundNumber) && redrawState === 'loading') {

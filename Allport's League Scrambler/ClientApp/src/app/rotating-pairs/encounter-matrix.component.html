@@ -15,7 +15,7 @@
             <td [class.increase]="metric.after>metric.before" [class.decrease]="metric.after<metric.before">{{metric.after===metric.before?'—':(metric.after>metric.before?'+':'')+(metric.after-metric.before)}}</td></tr>}</tbody></table>
         @if(m.repeats?.length){<h4>Pairs reaching {{threshold}} or more encounters</h4>
           <div class="repeat-scroll"><table class="repetitions"><thead><tr><th>Permanent pair A</th><th>Permanent pair B</th><th>Before</th><th>Proposed</th><th>Court and time</th><th>Reason for repetition</th></tr></thead>
-            <tbody>@for(r of m.repeats;track r.first+'/'+r.second){<tr><td>{{name(m,r.first)}}</td><td>{{name(m,r.second)}}</td><td>{{r.previous}}</td><td>{{r.proposed}}</td><td>Court {{r.court}} · {{r.slot}}</td><td>{{r.reason}}</td></tr>}</tbody>
+            <tbody>@for(r of m.repeats;track r.first+'/'+r.second){<tr><td>{{name(m,r.first)}}</td><td>{{name(m,r.second)}}</td><td>{{r.previous}}</td><td>{{r.proposed}}</td><td>Court {{r.court}} · {{r.slot | wallTime}}</td><td>{{clockText(r.reason)}}</td></tr>}</tbody>
           </table></div>
         }@else{<p>No combination increased to {{threshold}} or more encounters.</p>}
         <p class="note">Generation compares whole schedules. It prioritizes coverage and round rules, then encounter variety. The search tests a limited set of alternatives.</p>

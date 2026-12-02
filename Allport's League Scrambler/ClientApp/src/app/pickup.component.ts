@@ -12,6 +12,7 @@ import { PickupSeriesCard, pickupWeekdays } from './pickup-series.component';
 import { PickupWorkspaceComponent } from './pickup-workspace.component';
 import { AuthService } from './auth.service';
 import { TournamentNotifications } from './tournament-notifications.service';
+import { calendarDayInZone, easternTimeRange, easternTimeZone, easternTimestamp, formatCalendarDate, parseWallTime, wallTime } from './league-time';
 
 const discoveryDefaults = () => ({sport: '', location: '', date: '', available: false, skill: '', radius: 25, days: 14, playing: false});
 
@@ -19,6 +20,7 @@ interface SessionCard {
     timing?: number; registrationOpen?: boolean; distanceMiles?: number; approximateLocation?: boolean;
     locationUnconfirmed?: boolean; postalCode?: string; displayCity?: string; displayRegion?: string;
     id: string; name: string; sport: string; startsUtc: string; endsUtc: string; skill?: string;
+    hasStartTime?: boolean; localDate?: string;
     venueId?: number; directoryVisible?: boolean;
     venue: string; city: string; region: string; timeZone: string; capacity: number | null; confirmed: number; state: number;
 }
@@ -27,7 +29,7 @@ interface Venue {
     id: number; name: string; address: string; city: string; region: string; postalCode: string; country: string; timeZone: string;
 }
 interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZone'> {
-    seriesId?: string; hasStartTime?: boolean; localDate?: string;
+    seriesId?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
     registrationOpen: boolean; weeklyRegistered?: boolean; hasLinkedPlayer?: boolean; registrations?: {id: string; name: string; state: number}[];
@@ -36,8 +38,8 @@ const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const durations = [60, 90, 120, 180];
 const emptyForm = () => ({
     sport: 'Wallyball', name: '', date: '', time: '', startNow: false, duration: 120, customDuration: 120,
-    venue: '', location: '', address: '', region: '', country: 'US', timeZone: deviceZone,
-    deadlinePolicy: 'end', deadline: '',
+    venue: '', location: '', address: '', region: '', country: 'US', timeZone: easternTimeZone,
+    deadlinePolicy: 'end', deadlineDate: '', deadlineTime: '',
     description: '', skill: '', organizerNotes: '', limitPlayers: false, capacity: null as number | null, visibility: 0, approvalRequired: false
 });
 
@@ -178,13 +180,10 @@ export class PickupComponent implements OnInit {
         } catch { /* Discovery remains available when signed out or storage is unavailable. */ }
     }
 
-    sessionTime(game: {startsUtc: string; endsUtc: string; hasStartTime?: boolean; venue: {timeZone: string}}): string {
-        if (game.hasStartTime === false) return new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeZone: game.venue.timeZone})
-            .format(new Date(game.startsUtc));
-        const zone = game.venue.timeZone;
-        const time = new Intl.DateTimeFormat(undefined, {timeZone: zone, timeStyle: 'short'});
-        const crossesMidnight = this.localInput(game.startsUtc, zone).slice(0, 10) !== this.localInput(game.endsUtc, zone).slice(0, 10);
-        return this.format(game.startsUtc, zone) + ' to ' + (crossesMidnight ? this.format(game.endsUtc, zone) : time.format(new Date(game.endsUtc)));
+    sessionTime(game: {startsUtc: string; endsUtc: string; hasStartTime?: boolean; localDate?: string; venue: {timeZone: string}}): string {
+        if (game.hasStartTime === false)
+            return formatCalendarDate(game.localDate || calendarDayInZone(game.startsUtc, game.venue.timeZone));
+        return easternTimeRange(game.startsUtc, game.endsUtc);
     }
 
     distanceLabel(miles: number, approximate = false): string {
@@ -198,7 +197,7 @@ export class PickupComponent implements OnInit {
     }
 
     discoveryTime(card: SessionCard): string {
-        return this.sessionTime({startsUtc: card.startsUtc, endsUtc: card.endsUtc, venue: {timeZone: card.timeZone}});
+        return this.sessionTime({...card, venue: {timeZone: card.timeZone}});
     }
 
     venueZoneLabel(venue: Venue): string {
@@ -347,13 +346,14 @@ export class PickupComponent implements OnInit {
         const [date, time] = this.localInput(session.startsUtc, session.venue.timeZone).split('T');
         const minutes = Math.round((Date.parse(session.endsUtc) - Date.parse(session.startsUtc)) / 60000);
         const deadline = session.deadlineUtc && Date.parse(session.deadlineUtc);
+        const [deadlineDate, deadlineTime] = deadline ? this.localInput(session.deadlineUtc, session.venue.timeZone).split('T') : ['', ''];
         this.form = {
-            ...emptyForm(), sport: session.sport, name: session.name, date, time,
+            ...emptyForm(), sport: session.sport, name: session.name, date, time: wallTime(time),
             duration: durations.includes(minutes) ? minutes : 0, customDuration: minutes,
             description: session.description ?? '', skill: session.skill ?? '', organizerNotes: session.organizerNotes ?? '',
             limitPlayers: session.capacity != null, capacity: session.capacity, visibility: session.visibility, approvalRequired: session.approvalRequired,
             deadlinePolicy: deadline > Date.parse(session.startsUtc) ? 'end' : deadline && deadline < Date.parse(session.startsUtc) ? 'custom' : 'start',
-            deadline: deadline ? this.localInput(session.deadlineUtc, session.venue.timeZone) : ''
+            deadlineDate, deadlineTime: wallTime(deadlineTime)
         };
         this.scheduleEdited = true;
         this.editing = true;
@@ -379,6 +379,7 @@ export class PickupComponent implements OnInit {
             [this.form.date, this.form.time] = this.localInput(new Date(instant.getTime() + 2 * 3600000).toISOString(),
                 this.venueTimeZone).split('T');
         }
+        this.form.time = wallTime(this.form.time);
     }
 
     async searchVenues(): Promise<void> {
@@ -435,9 +436,18 @@ export class PickupComponent implements OnInit {
     get venueTimeZone(): string { return this.selectedVenue?.timeZone ?? this.form.timeZone; }
     get capacityMax(): number { return Math.max(80, this.editing ? this.session?.capacity ?? 0 : 0); }
     get durationMinutes(): number { return this.form.duration || this.form.customDuration; }
-    get startLocal(): string { return this.form.date && this.form.time ? this.form.date + 'T' + this.form.time : ''; }
+    get startLocal(): string {
+        const time = parseWallTime(this.form.time);
+        return this.form.date && time ? this.form.date + 'T' + time : '';
+    }
+    private get deadlineLocal(): string {
+        const time = parseWallTime(this.form.deadlineTime);
+        return this.form.deadlineDate && time ? this.form.deadlineDate + 'T' + time : '';
+    }
 
-    zoneLabel(zone: string): string { return zone.replace(/_/g, ' ').split('/').reverse().join(' ? '); }
+    zoneLabel(zone: string): string {
+        return zone === easternTimeZone || zone === 'America/Detroit' ? 'Eastern Time' : zone.replace(/_/g, ' ');
+    }
     facilityLocation(venue: Venue): string {
         return [venue.displayCity || venue.city, [venue.displayRegion || venue.region, venue.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     }
@@ -446,7 +456,7 @@ export class PickupComponent implements OnInit {
         const start = this.form.startNow ? Date.now() : this.localInstant(this.startLocal, this.venueTimeZone);
         const end = new Date((start ?? NaN) + this.durationMinutes * 60000);
         if (!this.durationMinutes || Number.isNaN(end.getTime())) return '';
-        return this.format(end.toISOString(), this.venueTimeZone);
+        return this.format(end);
     }
 
     private validateCreation(): void {
@@ -463,9 +473,9 @@ export class PickupComponent implements OnInit {
         const start = this.form.startNow ? Date.now() : this.localInstant(this.startLocal, this.venueTimeZone);
         const unchanged = this.editing && this.startLocal === this.localInput(this.session.startsUtc, this.venueTimeZone);
         if (start == null || (start <= Date.now() && !this.form.startNow && !unchanged))
-            this.fieldErrors['start'] = 'Choose an unambiguous future start time, or use Start Now.';
+            this.fieldErrors['start'] = 'Choose an unambiguous future start time such as 7:00 PM, or use Start Now.';
         if (this.form.deadlinePolicy === 'custom') {
-            const deadline = this.localInstant(this.form.deadline, this.venueTimeZone);
+            const deadline = this.localInstant(this.deadlineLocal, this.venueTimeZone);
             if (deadline == null || (start != null && deadline > start)) {
                 this.advancedOpen = true;
                 this.fieldErrors['deadline'] = 'Choose a registration deadline no later than the start, or allow late joining.';
@@ -486,7 +496,7 @@ export class PickupComponent implements OnInit {
             description: form.description, skill: form.skill, organizerNotes: form.organizerNotes,
             visibility: form.visibility, approvalRequired: form.approvalRequired,
             lateJoinUntilEnd: form.deadlinePolicy === 'end',
-            deadline: form.deadlinePolicy === 'custom' ? form.deadline : null
+            deadline: form.deadlinePolicy === 'custom' ? this.deadlineLocal : null
         };
     }
 
@@ -550,9 +560,7 @@ export class PickupComponent implements OnInit {
     get sessionFull(): boolean { return this.session?.capacity != null && this.session.confirmed >= this.session.capacity; }
     get joinLabel(): string { return this.sessionFull ? 'Join Waitlist' : 'Join Session'; }
 
-    format(value: string, zone: string): string {
-        return new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
-    }
+    readonly format = easternTimestamp;
 
     private localInput(value: string, zone: string): string {
         const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {

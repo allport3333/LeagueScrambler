@@ -80,7 +80,7 @@
       <section>
         <h2>Upcoming Pickup Games</h2>
         @for (game of data.pickup; track game.id) {
-          <article><h3><a [routerLink]="['/pickup', game.id]">{{ game.name }}</a></h3><p>{{ game.sport }} · {{ pickupTime(game.startsUtc, data.facility.timeZone) }}</p></article>
+          <article><h3><a [routerLink]="['/pickup', game.id]">{{ game.name }}</a></h3><p>{{ game.sport }} · {{ pickupTime(game) }}</p></article>
         } @empty { <p>No public Pickup Games are scheduled here.</p> }
       </section>
     </div>
