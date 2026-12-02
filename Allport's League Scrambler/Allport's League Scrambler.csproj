@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <UserSecretsId>LeagueHub-Google-Local-Development</UserSecretsId>
+    <!-- Angular CLI compiles TypeScript. Skip the Web SDK's legacy Visual Studio TypeScript targets. -->
+    <EnableTypeScriptNuGetTarget>true</EnableTypeScriptNuGetTarget>
     <TypeScriptCompileBlocked>true</TypeScriptCompileBlocked>
     <IsPackable>false</IsPackable>
     <SpaRoot>ClientApp\</SpaRoot>
