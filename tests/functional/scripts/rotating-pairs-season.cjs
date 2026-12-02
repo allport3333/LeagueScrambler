@@ -121,11 +121,27 @@ module.exports = async function season({
       const first = await one.inputValue(), second = await two.inputValue();
       await one.selectOption(second);
       await expect(two).toHaveValue(first);
+      await button('View Encounter Matrix').click();
+      const report = page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
+      await expect(report.getByText('Weeks included',{exact:true}).locator('..').locator('dd')).toHaveText('0');
+      await report.getByLabel('Include Current Draft').check();
+      await expect(report.getByText('Total pair encounters',{exact:true}).locator('..').locator('dd')).toHaveText('42');
+      await expect(report.locator('tbody tr')).toHaveCount(28);
+      await expect(report.locator('td small')).toHaveCount(84);
+      await capture('encounter-draft');
+      await button('Close Encounter Matrix').click();
+      await expect(one).toHaveValue(second);
       await command('schedule-draft',()=>button('Save Draft').click());
       await page.reload();
       await expect(page.getByRole('heading',{name:/Step 5/})).toBeVisible();
       await expect(one).toHaveValue(second);
       await capture('scheduling-5-assignments');
+      const retained = (await read()).season.weeks.find(w=>w.date===date).courts;
+      await cards.nth(0).getByLabel('Select court to improve').check();
+      await cards.nth(1).getByLabel('Select court to improve').check();
+      await command('improve-encounters',()=>button('Save and improve selected courts').click());
+      const revised = (await read()).season.weeks.find(w=>w.date===date).courts;
+      for(const court of retained.slice(2)) assert.deepEqual(revised.find(c=>c.slot===court.slot && c.number===court.number),court);
       await command('schedule-draft',()=>button('Save and Continue').click());
       await capture('scheduling-6-publish');
       await command('publish',()=>button('Publish Schedule').click());
@@ -276,6 +292,12 @@ module.exports = async function season({
   const courts = await assigned();
   assert.equal(courts.length, 7);
   for (const c of courts) assert.equal(new Set(c.seats.map((s) => s.division)).size, 1);
+  await goto('management','Schedule',date);
+  const improve = page.locator('details').filter({has:page.getByText('Improve draft court encounters',{exact:true})});
+  await improve.locator('summary').click();
+  await improve.getByRole('checkbox').first().check();
+  await command('improve-encounters',()=>improve.getByRole('button',{name:'Improve selected courts',exact:true}).click());
+  assert.deepEqual(await assigned(),courts,'One selected court and no bench should preserve all assignments.');
   const c = courts[0],
     ids = c.seats.map((s) => s.pairId);
   const rejected = await post(endpoint, {
@@ -304,6 +326,14 @@ module.exports = async function season({
     (await assigned()).filter((x) => x.number !== c.number || x.slot !== c.slot),
     courts.slice(1),
   );
+  await button('View Encounter Matrix').click();
+  const matrix = page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
+  await expect(matrix.locator('tbody tr')).toHaveCount(28);
+  await matrix.getByLabel('Division',{exact:true}).selectOption('Gold');
+  await expect(matrix.locator('tbody tr')).toHaveCount(goldCount);
+  await matrix.getByLabel('Weeks',{exact:true}).selectOption('Completed');
+  await expect(matrix.getByText('Weeks included',{exact:true}).locator('..').locator('dd')).toHaveText('4');
+  await button('Close Encounter Matrix').click();
   await button('Share Schedule').click();
   await expect(page.getByRole('link',{name:'Download Image'})).toBeVisible();
   await button('Close').click();

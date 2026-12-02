@@ -78,12 +78,15 @@
                       </select>
                     </label>
                   }
+                  @if(purpose!=='Playoff' && row.ids.filter(positive).length===4){<label><input type="checkbox" aria-label="Select court to improve" [checked]="improveRows.has(row)" (change)="toggleImprove(row,$any($event.target).checked)"> Select for improvement</label>}
                   <button mat-button (click)="rows.splice($index,1);dirty=true">Remove court</button>
                   </fieldset>
                   @if(row.locked){<p>Protected assignment</p>}
                 </article>
               }</div>
               <button mat-stroked-button (click)="addCourt()">Add court</button>
+              @if(improveRows.size){<p>Selected courts may exchange pairs with each other and with available unscheduled pairs.</p>
+                <button mat-stroked-button (click)="improve()" [disabled]="issues.length>0">Save and improve selected courts</button>}
             }
             @case (6) {
               <h3>{{immutable ? week.status+' schedule' : 'Proposed schedule'}}</h3>
@@ -128,6 +131,7 @@
             }
           </div>
         </fieldset>
+        <app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="matrixDraft" [showImpact]="step>=5"/>
       </section>
     </div>
   </main>

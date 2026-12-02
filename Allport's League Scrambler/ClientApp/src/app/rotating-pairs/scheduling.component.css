@@ -1,3 +1,4 @@
+.night-workspace > .guided {width:100%;box-sizing:border-box}
 .roster {max-width: 42rem;table-layout:fixed}
 .roster th:first-child {text-align:left;width:55%}
 .roster input {width:1.1rem;height:1.1rem}

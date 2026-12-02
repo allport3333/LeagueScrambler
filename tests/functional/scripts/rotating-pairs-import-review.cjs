@@ -8,6 +8,7 @@ async function run() {
   const directory = path.resolve(process.argv[2]);
   const view = JSON.parse(fs.readFileSync(path.join(directory, 'development-view.json'), 'utf8'));
   const evidence = JSON.parse(fs.readFileSync(path.join(directory, 'development-readback.json'), 'utf8'));
+  const matrixEvidence = process.argv[3];
   const app = path.resolve(__dirname, "../../../Allport's League Scrambler/ClientApp/dist/browser");
   const origin = 'http://localhost:42189';
   const routeBase = '/rotating-pairs/' + evidence.leagueId + '/';
@@ -19,7 +20,15 @@ async function run() {
     // All requests are fulfilled from local files or in-memory read-only fixtures. No server receives any credentials or requests.
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
-      if (url.origin !== origin || req.method() !== 'GET') return route.abort();
+      if (url.origin !== origin) return route.abort();
+      if (matrixEvidence && req.method()==='POST' && url.pathname===('/api/leagues/'+evidence.leagueId+'/rotating-pairs/encounters')) {
+        const {scope,division,includeDraft,revision}=req.postDataJSON();
+        assert.equal(revision,evidence.revision);
+        assert.equal(includeDraft,false);
+        assert(['All','Completed','Through'].includes(scope) && ['All','Gold','Silver'].includes(division));
+        return route.fulfill({path:path.join(matrixEvidence,scope+'-'+division+'.json'),contentType:'application/json'});
+      }
+      if (req.method() !== 'GET') return route.abort();
       const key = url.pathname.toLowerCase();
       if (key.startsWith('/api/')) {
         const json = key === '/api/leagues/' + evidence.leagueId + '/rotating-pairs' ? view :
@@ -33,6 +42,7 @@ async function run() {
       if (req.isNavigationRequest()) return route.fulfill({ path: path.join(app, 'index.html') });
       return route.fulfill({ status: 404 });
     });
+    if (matrixEvidence) await context.addInitScript(() => { window.print = () => {}; });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -88,6 +98,36 @@ async function run() {
       }
       if (label === 'playoff-schedule') await expect(main.getByRole('heading', { name: /^Assignment \d/ })).toHaveCount(0);
       console.log(label + ': 7 widths');
+    }
+    if(matrixEvidence){
+      await page.goto(origin+routeBase+'management?date=2026-12-02&tab=Schedule');
+      await page.getByRole('button',{name:'View Encounter Matrix'}).click();
+      const m=page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
+      await expect(m.locator('tbody tr')).toHaveCount(28);
+      await expect(m.locator('tbody tr th').filter({hasText:'Matt/Casey'}).locator('..').locator('td').last()).toHaveText('33');
+      await expect(m.getByText('Total pair encounters',{exact:true}).locator('..').locator('dd')).toHaveText('462');
+      for(const width of [390,430,768,1024,1440,1920,2560]){
+        await page.setViewportSize({width,height:900});
+        await m.scrollIntoViewIfNeeded();
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        const scroll=m.getByRole('region',{name:'Scrollable court encounter counts'});
+        await scroll.evaluate(e=>{e.scrollTop=50;e.scrollLeft=80;});
+        await page.screenshot({path:path.join(matrixEvidence,'matrix-'+width+'.png')});
+        await scroll.evaluate(e=>{e.scrollTop=0;e.scrollLeft=0;});
+      }
+      for(const paper of ['Letter','Tabloid','A3']){
+        await m.getByLabel('Print paper').selectOption(paper);
+        const [print]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Print Encounter Matrix'}).click()]);
+        const sections=print.locator('section');
+        await expect(sections).toHaveCount(paper==='Letter'?4:1);
+        const cells=await print.locator('tbody tr').evaluateAll(rows=>rows.reduce((sum,tr)=>sum+tr.querySelectorAll('td').length-1,0));
+        assert.equal(cells,28*28);
+        await print.pdf({path:path.join(matrixEvidence,'pairs-matrix-'+paper+'.pdf'),printBackground:true,preferCSSPageSize:true});
+        await print.close();
+      }
+      await m.getByLabel('Weeks',{exact:true}).selectOption('Completed');
+      await expect(m.getByText('Weeks included',{exact:true}).locator('..').locator('dd')).toHaveText('10');
+      console.log('Fall matrix: 28 pairs, 462 encounters, seven Chrome widths, Letter/Tabloid/A3 PDFs.');
     }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

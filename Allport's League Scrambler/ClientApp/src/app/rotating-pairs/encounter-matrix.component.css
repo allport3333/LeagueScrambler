@@ -1,0 +1,16 @@
+:host{display:block;contain:inline-size;min-width:0;max-width:100%;color:var(--hub-ink,#203348)}
+section{min-width:0;max-width:100%;margin:.6rem auto;padding:.8rem;border:1px solid #c9d6e1;border-radius:.55rem;background:var(--hub-panel,#f8fafc)}
+h3,p{margin:.35rem auto;text-align:center}.actions,.filters,.legend,dl{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.45rem .8rem}
+.filters{margin:.7rem 0}.filters label{display:grid;min-width:0;gap:.15rem;text-align:left;font-size:.88rem}.filters select{min-width:0;max-width:100%;width:100%;box-sizing:border-box;padding:.3rem}.filters .check{display:flex;align-items:center}
+dl{margin:.6rem 0;gap:.5rem 1.15rem}dl div{text-align:center}dt{font-size:.85rem}dd{font-weight:700;margin:0;font-variant-numeric:tabular-nums}
+.legend{font-size:.84rem;margin:.5rem auto}.legend span{border:1px solid #b8c7d1;border-radius:.25rem;padding:.1rem .45rem}
+.scroll-grid{max-width:100%;max-height:65vh;overflow:auto;isolation:isolate;border:1px solid #a8b9c8}
+table{border-spacing:0;width:max-content;min-width:100%;font-variant-numeric:tabular-nums;font-size:.85rem}caption{text-align:left;padding:.3rem;font-weight:600}
+th,td{border-right:1px solid #bcc9d4;border-bottom:1px solid #bcc9d4;text-align:center;padding:.23rem .36rem;color:#1c3145}
+thead th{position:sticky;top:0;z-index:2;background:#e4ecf3;vertical-align:bottom}
+thead th span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:normal;max-height:11rem;text-align:left}
+th:first-child{position:sticky;left:0;text-align:left;min-width:8rem;max-width:12rem;overflow-wrap:anywhere;background:#eef3f7;z-index:1}
+thead th:first-child{z-index:3;background:#e4ecf3}td{min-width:1.75rem}.self,.total{background:#e7ecf1;font-weight:650}
+.none{background:#f1f5f2}.once{background:white}.twice{background:#dfedf9}.often{background:#fff0cd}.high{background:#f6d8d4}
+small{display:block;font-weight:700;font-size:.72rem}details{padding:.4rem;text-align:left}details ul{margin:.4rem 0}
+@media(max-width:550px){section{padding:.45rem}.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.scroll-grid th:first-child{min-width:6.2rem;max-width:7.6rem}.actions{gap:.2rem}}

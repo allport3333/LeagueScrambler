@@ -18,6 +18,8 @@ Require((int)LeagueFormat.Casual == 4, "Casual is the fifth format.");
 Require((int)LeagueFormat.RotatingPairs == 5, "Rotating Pairs must retain its saved format ID.");
 RotatingPairsChecks.Run();
 SharedPlayerSchedulingChecks.Run();
+EncounterChecks.Run();
+if (args is ["--fall-encounters", var reportDirectory]) await EncounterChecks.VerifyFall(reportDirectory);
 var random = new Random(217);
 for (var trial = 0; trial < 100; trial++)
 {

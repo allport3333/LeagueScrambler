@@ -29,6 +29,8 @@ public sealed class PairsCommand
     public Replacement Replacement { get; set; }
     public sealed record DraftCourt(int Number, string Slot, int[] Ids);
     public DraftCourt[] Assignments { get; set; }
+    public sealed record CourtKey(int Number, string Slot);
+    public CourtKey[] ImproveCourts { get; set; }
     public int? SchedulingStep { get; set; }
     public CourtScore[] Scores { get; set; }
     public bool Confirm { get; set; }
@@ -96,7 +98,7 @@ public static class RotatingPairsOperations
         var active = s.Pairs.Where(p => p.Active).Select(p => p.Id).ToArray();
         if (cmd.SchedulingStep.HasValue)
             Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action == "week") &&
-                cmd.Action is "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
+                cmd.Action is "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "improve-encounters" or "suggest",
                 "Select an editable schedule and a valid scheduling step.");
         switch (cmd.Action)
         {
@@ -175,6 +177,14 @@ public static class RotatingPairsOperations
                 break;
             case "schedule-progress":
                 Require(w?.Status == "Draft" && cmd.SchedulingStep.HasValue, "Select a draft schedule.");
+                break;
+            case "improve-encounters":
+                Require(w?.Status == "Draft" && cmd.ImproveCourts is { Length: > 0 } && cmd.ImproveCourts.All(c => c != null),
+                    "Select the draft courts to improve.");
+                Apply(s, new PairsCommand { Action="schedule-draft", Date=w.Date, Assignments=cmd.Assignments }, players);
+                var selected = cmd.ImproveCourts.Select(c => (c.Number,c.Slot)).ToHashSet();
+                var improved = s.ImproveSelected(w,selected).ToDictionary(c => (c.Number,c.Slot));
+                w.Courts = w.Courts.Select(c => improved.GetValueOrDefault((c.Number,c.Slot)) ?? c).ToList();
                 break;
             case "schedule-draft":
                 Require(w?.Status == "Draft" && cmd.Assignments != null, "Choose an editable draft schedule.");

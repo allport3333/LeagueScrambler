@@ -81,6 +81,17 @@ public sealed class RotatingPairsController : ControllerBase
             played = playerId.HasValue ? (int?)RotatingPairsStore.Played(s, playerId.Value) : null
         });
     }
+    [HttpPost("encounters"), SameOrigin]
+    public async Task<IActionResult> Encounters(int leagueId, RotatingPairsEncounters.Options options)
+    {
+        await using var db = new DataContext();
+        if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+        var (revision, season) = await RotatingPairsStore.Read(db, leagueId);
+        if (options.Revision != revision) return Conflict(new { message = "The schedule has changed. Reload the current week." });
+        try { return Ok(RotatingPairsEncounters.Report(season, options)); }
+        catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
+    }
+
     [HttpPost("schedule-preview"), SameOrigin]
     public async Task<IActionResult> PreviewSchedule(int leagueId, PairsCommand request)
     {

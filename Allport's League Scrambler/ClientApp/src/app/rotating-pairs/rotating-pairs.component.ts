@@ -16,6 +16,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
+import { EncounterMatrixComponent } from './encounter-matrix.component';
 import { ScheduleBookings } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { Router } from '@angular/router';
@@ -38,6 +39,7 @@ import {
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    EncounterMatrixComponent,
     WizardStepsComponent,
     CommonModule,
     FormsModule,
@@ -103,6 +105,17 @@ export class RotatingPairsComponent implements OnInit {
   tieOrder: number[] = [];
   tieKey = '';
   originCourt: Court;
+  improvementSelection = new Set<string>();
+  get eligibleDraftCourts() { return this.courts.filter(c => !c.protected && c.seats.length === 4); }
+  selectForImprovement(c: Court, on: boolean) {
+    if (on) this.improvementSelection.add(courtKey(c));
+    else this.improvementSelection.delete(courtKey(c));
+  }
+  improveDraftCourts() {
+    const improveCourts = this.eligibleDraftCourts.filter(c => this.improvementSelection.has(courtKey(c)))
+      .map(c => ({number:c.number,slot:c.slot}));
+    return this.save('improve-encounters',{assignments:[],improveCourts});
+  }
   destinationDate = '';
   skillException = false;
   splitPair = false;
@@ -419,6 +432,7 @@ export class RotatingPairsComponent implements OnInit {
         Object.fromEntries(this.data.season.settings.slots.map((t) => [t, this.courtNumbers])),
     );
     this.originCourt = null;
+    this.improvementSelection.clear();
     this.destinationDate = this.date;
     this.confirmed = false;
     this.selectedCourt = this.courts[0] ? courtKey(this.courts[0]) : '';
@@ -517,6 +531,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   resetCourt() {
     this.originCourt = null;
+    this.improvementSelection.clear();
     this.destinationDate = this.date;
     this.assignment = [0, 0, 0, 0];
   }
@@ -534,6 +549,14 @@ export class RotatingPairsComponent implements OnInit {
       },
       () => this.resetCourt(),
     );
+  }
+  get encounterDraft(): string {
+    if (!this.week || this.destinationDate && this.destinationDate !== this.date || !this.assignment.some(Boolean) && !this.originCourt) return '';
+    const old = this.originCourt ?? this.courts.find(c => c.number === this.number && c.slot === this.slot);
+    const ids = this.assignment.filter(Boolean);
+    if (old && old.slot === this.slot && old.number === this.number && ids.join() === old.seats.map(s=>s.pairId).join()) return '';
+    const others = this.courts.filter(c => c !== old).map(c => ({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
+    return JSON.stringify(ids.length ? [...others,{number:this.number,slot:this.slot,ids}] : others);
   }
   get assignmentConflicts(): string[] {
     const week = this.weeks.find(w => w.date === (this.destinationDate || this.date));

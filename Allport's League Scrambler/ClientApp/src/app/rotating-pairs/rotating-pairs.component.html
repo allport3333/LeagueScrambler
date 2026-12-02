@@ -252,6 +252,7 @@
           @if (tab === 'Schedule' && mode !== 'workspace') {
             <section #schedulePanel>
               <h2>Weekly schedule</h2>
+              @if(mode==='management' && data.canManage && !archived){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="encounterDraft"/>}
               <div class="toolbar">
                 <label><input type="checkbox" [(ngModel)]="showSeason" /> Season overview</label
                 ><button mat-button (click)="print(true)">Print Schedule</button>
@@ -368,6 +369,16 @@
                 <div class="toolbar">
                   <button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>
                 </div>
+                @if(week?.status==='Draft' && week?.purpose!=='Playoff' && eligibleDraftCourts.length){
+                  <details><summary>Improve draft court encounters</summary>
+                    <p>Select the courts that can exchange pairs. Available unscheduled pairs may also be considered.</p>
+                    <div class="toolbar">@for(c of eligibleDraftCourts;track key(c)){
+                      <label><input type="checkbox" [checked]="improvementSelection.has(key(c))" (change)="selectForImprovement(c,$any($event.target).checked)">{{c.slot}} · {{assignmentName(c)}}</label>
+                    }</div>
+                    @if(encounterDraft){<p>Save your pending court edit before comparing the saved assignments.</p>}
+                    <button mat-stroked-button [disabled]="!improvementSelection.size || !!encounterDraft" (click)="improveDraftCourts()">Improve selected courts</button>
+                  </details>
+                }
                 <details [open]="!!originCourt">
                   <summary>Manual court assignments</summary>
                   <div class="toolbar">

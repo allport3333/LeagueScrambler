@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Allport_s_League_Scrambler.Services;
 
-public sealed class RotatingPairsSeason
+public sealed partial class RotatingPairsSeason
 {
     public sealed record Rules(int Courts = 4, string[] Slots = null, int SeedingWeeks = 4, int Target = 21,
         bool SignIn = false, bool Substitutes = false, string Starts = null, string Ends = null, string Guidelines = null, bool ReportAvailability = false, int? SessionMinutes = null);
@@ -239,18 +239,17 @@ public sealed class RotatingPairsSeason
         public string Describe(string name) => $"{name} is already scheduled at {slot} with {existing} ({date}, court {court}). " +
             $"{proposed} on court {nextCourt} at {nextSlot} needs a nonoverlapping time.";
     }
-    public List<Court> Suggest(Week week)
+    private List<Court> BuildCandidate(Week week, RotatingPairsEncounters history, Dictionary<int,int> ranks,
+        Dictionary<int,int> tieOrder, string[] openSlots)
     {
         var planned = new Week { Date = week.Date, Purpose = week.Purpose, Availability = week.Availability, OpenCourts = week.OpenCourts, SessionMinutes = Duration(week), Courts = [.. week.Courts] };
         var added = new List<Court>();
-        var earlier = Weeks.Where(w => string.CompareOrdinal(w.Date, week.Date) < 0 && w.Status is "Published" or "Complete").SelectMany(w => w.Courts).ToArray();
-        var ranks = Standings(week.Date).ToDictionary(r => r.Id, r => r.Rank);
-        var openSlots = Settings.Slots.Where(time => week.OpenCourts == null || week.OpenCourts.GetValueOrDefault(time)?.Length > 0).ToArray();
         var slotCount = Pairs.ToDictionary(p => p.Id, p => openSlots.Count(t => Available(week, p, t)));
         foreach (var slot in openSlots)
             for (int n = 1; n <= Settings.Courts; n++)
             {
                 if (week.OpenCourts != null && !(week.OpenCourts.GetValueOrDefault(slot)?.Contains(n) ?? false)) continue;
+                if (Pairs.Count(p => p.Active) - planned.Courts.Sum(c => c.Seats.Length) < 4) return added;
                 var overlapping = OverlappingCourts(planned, slot).Select(entry => entry.Court).ToArray();
                 if (overlapping.Any(c => c.Number == n && (!c.ScheduleColumn || c.Slot == slot))) continue;
                 var used = planned.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).ToHashSet();
@@ -266,8 +265,9 @@ public sealed class RotatingPairsSeason
                         var next = division.Where(p => chosen.All(q => p.First != q.First && p.First != q.Second && p.Second != q.First && p.Second != q.Second))
                             .OrderBy(p => slotCount[p.Id])
                             .ThenBy(p => week.Purpose == "Position" ? ranks[p.Id] : 0)
-                            .ThenBy(p => earlier.Where(c => c.Seats.Any(s => s.PairId == p.Id)).Sum(c => 1 + c.Seats.Count(s => chosen.Any(q => q.Id == s.PairId))))
-                            .ThenBy(p => p.Id).FirstOrDefault();
+                            .ThenBy(p => chosen.Select(q => history.Count(p.Id,q.Id)).DefaultIfEmpty().Max())
+                            .ThenBy(p => chosen.Sum(q => history.Count(p.Id,q.Id)))
+                            .ThenBy(p => tieOrder[p.Id]).FirstOrDefault();
                         if (next == null) break;
                         chosen.Add(next);
                     }
