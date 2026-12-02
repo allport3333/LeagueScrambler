@@ -16,6 +16,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
+import {PlayoffBracketComponent} from './playoff-bracket.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
 import { availabilityConflicts, divisionConflict, effectiveSplit, ScheduleBookings, separateDivisions } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
@@ -38,7 +39,7 @@ import {
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [
+  imports: [PlayoffBracketComponent,
     EncounterMatrixComponent,
     WizardStepsComponent,
     CommonModule,
@@ -331,6 +332,10 @@ export class RotatingPairsComponent implements OnInit {
   get active() {
     return this.pairs.filter((p) => p.active);
   }
+  keepPlayoffScores:Court[] | null=null;
+  resetPlayoffScores: Court[] | null=null;
+  get publishedPlayoffs(){return this.weeks.filter(w=>w.bracket?.some(d=>d.published>=0));}
+  get playoffOwner(){return this.week?.playoffRoot ? this.weeks.find(w=>w.date===this.week.playoffRoot) : this.week?.bracket ? this.week : null;}
   get week() {
     return this.data?.season.weeks.find((w) => w.date === this.date);
   }
@@ -338,7 +343,13 @@ export class RotatingPairsComponent implements OnInit {
     return [...this.data.season.weeks].sort((a, b) => a.date.localeCompare(b.date));
   }
   get courts() {
-    return this.orderedCourts(this.week);
+    const courts=this.orderedCourts(this.week);
+    if(this.tab!=='Scores' || !this.playoffOwner)return courts;
+    const filter=this.route.snapshot.queryParamMap;
+    return courts.filter(c=>c.playoffStage==null || this.playoffOwner.bracket.some(d=>
+      d.format.division===c.seats[0]?.division && d.published>=c.playoffStage &&
+      (filter.get('print')!=='courts' || (!filter.has('division') || filter.get('division')===d.format.division) &&
+        (!filter.has('stage') || Number(filter.get('stage'))===c.playoffStage))));
   }
   orderedCourts(week?: Week) {
     return [...(week?.courts ?? [])].sort((a, b) => a.slot.localeCompare(b.slot) || a.number - b.number);
@@ -540,6 +551,11 @@ export class RotatingPairsComponent implements OnInit {
       else if (action === 'pair') this.error = 'Pair saved. Reload to see the current record. ' + this.error;
     } catch (e) {
       this.error = this.failure(e);
+      if(action==='scores'){
+        const attempted=this.courts.filter(c=>(fields['scores'] as {number:number;slot:string}[]).some(s=>s.number===c.number && s.slot===c.slot));
+        if(e?.error?.playoffReset)this.resetPlayoffScores=attempted;
+        if(e?.error?.keepPlayoffField)this.keepPlayoffScores=attempted;
+      }
     } finally {
       this.busy = false;
     }
@@ -662,6 +678,7 @@ export class RotatingPairsComponent implements OnInit {
     this.availability[id] = on ? [...slots, slot] : slots.filter((v) => v !== slot);
   }
   mark(c: Court) {
+    this.resetPlayoffScores=null; this.keepPlayoffScores=null;
     this.dirty.add(courtKey(c));
   }
   members(pairId: number, court?: Court) {
@@ -711,7 +728,8 @@ export class RotatingPairsComponent implements OnInit {
       this.courts.some(c => this.dirty.has(courtKey(c)) && (c.sourceSheet || this.scoreDrafts[courtKey(c)].some((g,i) =>
         g.kind !== 'Ordinary' && JSON.stringify(g) !== JSON.stringify(c.games[i]))));
   }
-  saveScores(courts: Court[], next = false) {
+  saveScores(courts: Court[], next = false, resetPlayoffAdvancement = false, keepPublishedPlayoffField=false) {
+    this.resetPlayoffScores=null; this.keepPlayoffScores=null;
     const changed = courts.filter((c) => this.dirty.has(courtKey(c)));
     if (!changed.length) {
       if (next) void this.save('progress', { step: 5 }, () => this.selectTab('Results'));
@@ -731,6 +749,7 @@ export class RotatingPairsComponent implements OnInit {
       'scores',
       {
         step: next && this.week.status === 'Published' ? 5 : 0,
+        resetPlayoffAdvancement,keepPublishedPlayoffField,
         scores: changed.map((c) => ({
           number: c.number,
           slot: c.slot,

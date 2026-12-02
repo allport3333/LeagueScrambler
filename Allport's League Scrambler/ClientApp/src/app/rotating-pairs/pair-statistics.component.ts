@@ -13,10 +13,12 @@ interface HistoryGame {
   opponentScore: number | null; points: number | null; won: boolean | null; status: string;
 }
 interface HistoryCourt {
+  playoff?:string;
   week: number; date: string; number: number; scheduleColumn: boolean; slot: string;
   sourceSheet: string | null; credit: Standing['history'][number] | null; games: HistoryGame[];
 }
 interface Statistics {
+  playoffFinishes?:{date:string;division:string;seed:number;place?:number}[];
   leagueName: string; isActive: boolean; starts: string; ends: string; pairs: {id:number;name:string}[];
   standing: Standing | null; members: {id:number | null; name:string | null}[]; linked:boolean;
   personalGames:number; attendanceKnown:number; courts: HistoryCourt[];

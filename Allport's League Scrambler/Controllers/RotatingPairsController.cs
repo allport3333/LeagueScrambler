@@ -44,9 +44,18 @@ public sealed class RotatingPairsController : ControllerBase
         {
             foreach (var w in s.Weeks)
             {
+                if (s.PlayoffOwner(w) is {} owner)
+                    w.Courts.RemoveAll(c=>c.PlayoffStage is int stage && owner.Bracket.Single(d=>d.Format.Division==c.Seats[0].Division).Published<stage);
                 if (w.Status == "Draft") w.Courts.RemoveAll(c => !c.HasResults);
                 w.Availability = w.Availability.Where(a => ownPairs.Contains(a.Key)).ToDictionary();
                 foreach (var c in w.Courts) c.Replacements = c.Replacements.Select(r => r with { Reason = null }).ToList();
+            }
+            foreach(var week in s.Weeks) {
+                week.PlayoffSeeds=null;
+                if (week.Bracket==null)continue;
+                week.Bracket=week.Bracket.Where(d=>d.Published>=0).ToArray();
+                foreach(var division in week.Bracket) division.Generated=division.Published;
+                if(week.Bracket.Length==0)week.Bracket=null;
             }
         }
         var audit = manager ? await db.Database.SqlQuery<RevisionRow>($@"SELECT Revision,Action,Reason,ChangedUtc,ActorId FROM dbo.RotatingPairsRevision
@@ -79,6 +88,10 @@ public sealed class RotatingPairsController : ControllerBase
             league.IsActive,
             revision = version,
             canManage = manager && !revision.HasValue,
+            playoffDefaults = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null && w.Bracket==null)
+                .ToDictionary(w=>w.Date,w=>s.PlayoffDefaults(w)) : null,
+            playoffSeedStandings = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null).ToDictionary(w=>w.Date,w=>s.Standings(w.Date).Select(p=>new { p.Id,p.Division,p.Points,p.DivisionRank })) : null,
+            playoffs = s.Weeks.Where(w=>w.Bracket!=null).ToDictionary(w=>w.Date,w=>w.Bracket.ToDictionary(d=>d.Format.Division,d=>s.PlayoffResults(w,d))),
             season = s,
             players = await Roster(db, leagueId),
             standings = s.Standings(),
@@ -116,6 +129,7 @@ public sealed class RotatingPairsController : ControllerBase
                 .Select(group => new { division = group.Key, rows = group.Select(s => new { s.Id, s.Name,
                     rank = s.History.Length > 0 ? s.DivisionRank ?? s.Rank : (int?)null, s.Points, s.Wins, s.Losses }) }),
             members = members.Select(m => new { m.Id, Name = m.Id is int id ? names.GetValueOrDefault(id) : m.Source }),
+            playoffFinishes=pair==null ? [] : season.PlayoffFinishes(pair.Id).ToArray(),
             linked, attendanceKnown = attendance.Known, personalGames = attendance.Played,
             courts = standing == null ? [] : season.PairCourts(pair.Id,standing).ToArray() });
     }
@@ -197,7 +211,7 @@ public sealed class RotatingPairsController : ControllerBase
         {
             var linked = await db.UsersPlayer.Where(x => x.UserId == actor).Select(x => x.PlayerId).ToArrayAsync();
             var own = s.Pairs.Where(p => p.Active && (p.First.HasValue && linked.Contains(p.First.Value) || p.Second.HasValue && linked.Contains(p.Second.Value))).Select(p => p.Id);
-            if (command.SchedulingStep.HasValue || !s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
+            if (command.PlayoffSeeds!=null || command.SchedulingStep.HasValue || !s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
         }
         if (version != command.Revision) return Conflict(new { message = "The league changed. Reload and review the latest revision." });
         var priorPair = command.Action == "pair" ? s.Pairs.Find(p => p.Id == command.Pair?.Id) : null;
@@ -205,7 +219,7 @@ public sealed class RotatingPairsController : ControllerBase
         try
         {
             var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
-            if (command.Action is "suggest" or "capacity") await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,version,s.Weeks.Find(w=>w.Date==command.Date));
+            if (command.Action is "suggest" or "capacity" or "playoff-format") await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,version,s.Weeks.Find(w=>w.Date==command.Date));
             RotatingPairsOperations.Apply(s, command, players);
             if (command.Action == "pair")
             {
@@ -219,6 +233,7 @@ public sealed class RotatingPairsController : ControllerBase
             var name = await db.Players.Where(p => p.Id == e.PlayerId).Select(p => p.FirstName + " " + p.LastName).FirstOrDefaultAsync();
             return BadRequest(new { message = e.Describe(name ?? $"Player #{e.PlayerId}") });
         }
+        catch (RotatingPairsSeason.AdvancementChange e) { return Conflict(new { message=e.Message, playoffReset=e.CanReset, keepPlayoffField=e.CanKeep }); }
         catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
         if (command.Action == "settings" && command.PlayDay != null)
         {

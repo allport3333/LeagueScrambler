@@ -163,7 +163,7 @@ internal static class RotatingPairsChecks
         Act("publish");
         Scores(week.Courts.Single(), sample);
         Act("complete");
-        Check(week.Status == "Complete" && season.Standings().Sum(r => r.Games) == baseline.Length * 4 * 6 + 24, "Explicit playoff results");
+        Check(week.Status == "Complete" && season.Standings().Sum(r => r.Games) == baseline.Length * 4 * 6 && week.Courts.Single().Games.All(g=>g?.Left.HasValue==true && g.Right.HasValue), "Playoff results stay separate from regular season standings");
         var archive = new RotatingPairsSeason { Settings = season.Settings };
         archive.Pairs = ids.Select(id => new Pair(id, "Source " + id, null, null, true)).ToList();
         var sheet = new Court { SourceSheet = "source/strip", ScheduleColumn = true, Slot = "", Number = 1,

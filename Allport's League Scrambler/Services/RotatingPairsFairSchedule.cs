@@ -47,7 +47,7 @@ public sealed partial class RotatingPairsSeason
     }
 
     private RotatingPairsEncounters PriorEncounters(Week week) =>
-        RotatingPairsEncounters.From(Weeks.Where(w => string.CompareOrdinal(w.Date,week.Date) < 0));
+        RotatingPairsEncounters.From(Weeks.Where(w => string.CompareOrdinal(w.Date,week.Date) < 0),PublishedCourt);
 
     public List<Court> Suggest(Week week, PairsCommand.CourtKey[] releaseDraftCourts = null)
     {

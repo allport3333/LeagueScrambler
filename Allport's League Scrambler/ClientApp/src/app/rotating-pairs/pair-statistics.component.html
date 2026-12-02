@@ -14,6 +14,7 @@
       <section aria-label="Season performance"><h2>{{s.name}}</h2>
         <p>@for(m of data.members;track $index){@if($index){ · }@if(m.id){<a [routerLink]="['/profile',m.id]">{{m.name}}</a>}@else{ {{m.name || 'Member unconfirmed'}} }}</p>
         @if(s.division){<p>{{s.division}} Division @if(s.divisionRank && s.history.length){ · {{data.isActive?'Current':'Recorded'}} rank {{s.divisionRank}} }</p>}
+        @for(f of data.playoffFinishes;track f.date){<p>{{f.division}} playoffs · Seed {{f.seed}}@if(f.place){ · {{f.place===1?'Champion':'Place '+f.place}}}</p>}
         <dl><div><dt>Pair points</dt><dd>{{s.points}}</dd></div><div><dt>Pair record</dt><dd>{{s.wins}} W / {{s.losses}} L</dd></div>
           <div><dt>Pair games recorded</dt><dd>{{s.games}}</dd></div>
           @if(s.winPercent!=null){<div><dt>Pair win percentage</dt><dd>{{s.winPercent | number:'1.0-1'}}%</dd></div>}
@@ -25,7 +26,7 @@
         @if(!data.courts.length){<p>No results recorded.</p>}@else{
           <div class="scroll"><table><thead><tr><th>Week</th><th>Date</th><th>Pair points</th><th>Wins</th><th>Losses</th><th>Games recorded</th><th>Result status</th></tr></thead>
           <tbody>@for(c of data.courts;track c.date+c.slot+c.number){<tr>
-            <th scope="row"><a [routerLink]="[]" [queryParams]="{view:'games',date:c.date}" queryParamsHandling="merge" fragment="games">Week {{c.week}}</a></th>
+            <th scope="row"><a [routerLink]="[]" [queryParams]="{view:'games',date:c.date}" queryParamsHandling="merge" fragment="games">{{c.playoff || ('Week '+c.week)}}</a></th>
             <td>{{c.date}}</td><td>{{c.credit?.points ?? '—'}}</td><td>{{c.credit && (c.credit.games || c.credit.outcomeSource) ? c.credit.wins : '—'}}</td>
             <td>{{c.credit && (c.credit.games || c.credit.outcomeSource) ? c.credit.losses : '—'}}</td><td>{{c.credit?.games ?? 0}}</td><td>{{status(c)}}</td>
           </tr>}</tbody></table></div>
@@ -33,7 +34,7 @@
       </section>
       <section #historyPanel aria-label="Game history" id="games"><h2>Game history</h2>
         @for(c of data.courts;track c.date+c.slot+c.number){<details [open]="selected===c.date">
-          <summary>Week {{c.week}} · {{c.date}} · {{c.scheduleColumn?'Assignment':'Court'}} {{c.number}} @if(c.slot){ · {{c.slot}} }</summary>
+          <summary>{{c.playoff || ('Week '+c.week)}} · {{c.date}} · {{c.scheduleColumn?'Assignment':'Court'}} {{c.number}} @if(c.slot){ · {{c.slot}} }</summary>
           @if(!c.games.length){<p>Official weekly credit. Individual game scores unavailable.</p>}
           @for(g of c.games;track g.number){
             @if(g.number%2===1){<h3>Rotation {{g.rotation}}</h3><p><strong>{{g.side.join(' + ')}}</strong> vs {{g.opponents.join(' + ')}}</p>}

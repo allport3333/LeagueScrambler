@@ -62,7 +62,7 @@ interface Activity {
     hasFixedTeams?: boolean;
 }
 
-interface PairsHistory { played: number; starts?: string; ends?: string; teams: {attendanceKnown: number; personalGames: number; partner?: string; id: number; name: string; division: string; divisionRank: number; rank: number; points: number; games: number; wins: number; losses: number; winPercent: number; average: number}[]; }
+interface PairsHistory { played: number; starts?: string; ends?: string; teams: {playoffFinishes?:{date:string;division:string;seed:number;place?:number}[];attendanceKnown: number; personalGames: number; partner?: string; id: number; name: string; division: string; divisionRank: number; rank: number; points: number; games: number; wins: number; losses: number; winPercent: number; average: number}[]; }
 interface ActivityHistory { pairs?: Record<number, PairsHistory>; activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
 
 interface PickupHistory {
@@ -187,6 +187,7 @@ interface PickupHistory {
                             @if(pair.average != null){ · {{pair.average | number:'1.0-1'}} points per scored game }
                           </p>
                           <p>{{pair.games}} pair games recorded</p>
+                          @for(f of pair.playoffFinishes;track f.date){<small>{{f.division}} playoffs · Seed {{f.seed}}@if(f.place){ · {{f.place===1?'Champion':'Place '+f.place}}}</small>}
                           @if (pair.attendanceKnown) {
                             <small>{{pair.personalGames}} personally verified games · attendance recorded for {{pair.attendanceKnown}} games</small>
                           } @else { <small>Personal attendance not recorded.</small> }

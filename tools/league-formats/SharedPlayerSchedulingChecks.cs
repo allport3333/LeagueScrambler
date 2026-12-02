@@ -98,7 +98,7 @@ internal static class SharedPlayerSchedulingChecks
         Check(season.Standings().Sum(r=>r.Games)==24,"Pair scoring lost games when roster identities were pending.");
         week.Status="Draft"; week.Purpose="Playoff"; week.Courts.Clear();
         Check(season.Suggest(week).Count==0,"Automatic regular-season groupings on a playoff date.");
-        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"playoff court assignments manually");
+        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"playoff scheduling workflow");
         Console.WriteLine("Shared roster checks passed for both time orders, overlapping durations, manual swaps, one slot, two divisions, unresolved members and personal games.");
     }
 }

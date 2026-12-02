@@ -76,7 +76,14 @@
             >
           </div>
         }
+        @if(keepPlayoffScores && tab==='Scores'){<button mat-stroked-button [disabled]="busy" (click)="saveScores(keepPlayoffScores,false,false,true)">Apply correction and retain the published qualifying field</button>}
+        @if(resetPlayoffScores && tab==='Scores'){
+          <button mat-stroked-button [disabled]="busy" (click)="saveScores(resetPlayoffScores,false,true)">Apply correction and withdraw affected unscored stages</button>}
         <fieldset [disabled]="busy">
+          @if(playoffOwner && ['Week','Overview','Schedule','Results','History','Complete'].includes(tab)){
+            <app-playoff-bracket [view]="data" [owner]="playoffOwner" [leagueId]="id" [manage]="manager && !archived && data.isActive" [operate]="true"
+              (command)="save($event.action,$event.fields)"/>
+          }
           @if (tab === 'Overview') {
             <section>
               <h2>Season overview</h2>
@@ -198,7 +205,7 @@
                 >
                 <button mat-flat-button (click)="createWeek()">Add Week</button>
               </div>
-              @if (week) {
+              @if (week && !playoffOwner) {
                 <details>
                   <summary>Reschedule or cancel {{ date }}</summary>
                   <div class="toolbar">
@@ -319,7 +326,7 @@
                 </button>
               </section>
             }
-            @if (manager && week && ['Draft', 'Published'].includes(week.status)) {
+            @if (manager && week && !playoffOwner && ['Draft', 'Published'].includes(week.status)) {
               <section>
                 <h2>Schedule Builder</h2>
                 @if(unavailableAssignments.length){<ul role="alert">@for(item of unavailableAssignments;track item){<li>{{item}}</li>}</ul>}
@@ -369,7 +376,7 @@
                   </button>
                 </details>
                 <div class="toolbar">
-                  @if(week.purpose==='Playoff'){<p>Choose the playoff assignments in the court editor.</p>}
+                  @if(week.purpose==='Playoff'){<a mat-stroked-button [routerLink]="['/rotating-pairs',id,'scheduling']" [queryParams]="{date}">Open playoff scheduling</a>}
                   @else{<button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>}
                 </div>
                 <details [open]="!!originCourt">
@@ -641,7 +648,7 @@
                 @if (!printCourt || printCourt === key(c)) {
                   <section>
                     <h2>{{ data.leagueName }}</h2>
-                    <p>{{ date }} · {{ week.purpose }} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
+                    <p>{{ date }} · {{ week.purpose }} @if(c.playoffStage!=null){ · {{c.seats[0].division}} · Stage {{c.playoffStage+1}}} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
                     <div class="rotations">
                       @for (r of rotations(c); track $index; let n = $index) {
                         <div>
@@ -713,9 +720,20 @@
               }
             </section>
           }
+          @if(tab==='Standings' && publishedPlayoffs.length){
+            <section><h2>Playoff results</h2>
+              @for(event of publishedPlayoffs;track event.date){
+                @for(d of event.bracket;track d.format.division){
+                  @if(d.published>=0){@let finalists=data.playoffs[event.date][d.format.division].at(-1).placements;
+                    <p><strong>{{d.format.division}}</strong> · {{finalists.length?'Champion · '+pairName(finalists[0]):'Championship pending'}}</p>}
+                }
+                <details><summary>View playoff bracket · {{event.date}}</summary>
+                  <app-playoff-bracket [view]="data" [owner]="event" [leagueId]="id"/></details>
+              }
+            </section>}
           @if (tab === 'Standings' || tab === 'Results') {
             <section>
-              <h2>Pair standings</h2>
+              <h2>{{publishedPlayoffs.length?'Regular-season pair standings':'Pair standings'}}</h2>
               @if (hasOfficialPoints) {
                 <p>Points include official weekly totals. Win–loss records include verified weekly outcomes. Per-game averages use detailed scores.</p>
               }

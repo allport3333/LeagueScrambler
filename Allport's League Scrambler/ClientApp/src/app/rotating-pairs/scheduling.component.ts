@@ -10,14 +10,16 @@ import { PageLoadingComponent } from '../page-loading.component';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
 import { availabilityConflicts, divisionConflict, effectiveSplit, pairDivision, ScheduleBookings, separateDivisions, sharedRoster } from './schedule-bookings';
-import { View } from './rotating-pairs';
+import { PlayoffFormat, View } from './rotating-pairs';
+import {PlayoffBracketComponent} from './playoff-bracket.component';
+import {PlayoffFormatComponent} from './playoff-format.component';
 
 interface DraftCourt { number: number; slot: string; ids: number[]; locked: boolean; column: boolean; }
 const key = (c: {slot: string; number: number}) => c.slot + '/' + c.number;
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [EncounterMatrixComponent, CommonModule, FormsModule, RouterLink, MatButtonModule, PageLoadingComponent, WizardStepsComponent],
+  imports: [PlayoffFormatComponent, PlayoffBracketComponent, EncounterMatrixComponent, CommonModule, FormsModule, RouterLink, MatButtonModule, PageLoadingComponent, WizardStepsComponent],
   templateUrl: './scheduling.component.html',
   styleUrls: ['./rotating-pairs.component.css', './scheduling.component.css'],
 })
@@ -38,12 +40,18 @@ export class SchedulingComponent {
   purpose = '';
   releaseDraftCourts = new Set<string>();
   get heldCourts() { return this.week?.courts.filter(c => !c.protected && c.generated !== true) ?? []; }
-  get canChangeRound() { return !this.immutable && !this.week?.previouslyPublished && !this.week?.courts.some(c => c.protected); }
+  get canChangeRound() { return !this.owner?.bracket && !this.immutable && !this.week?.previouslyPublished && !this.week?.courts.some(c => c.protected); }
   toggleRelease(court: {slot:string;number:number}, checked: boolean) {
     if (checked) this.releaseDraftCourts.add(key(court));
     else this.releaseDraftCourts.delete(key(court));
   }
+  formats:PlayoffFormat[]=[];
+  replaceOpening=false;
+  get owner(){return this.week?.playoffRoot ? this.weeks.find(w=>w.date===this.week.playoffRoot) : this.week;}
+  get playoff(){return this.purpose==='Playoff' && (!this.immutable || !!this.owner?.bracket);}
+  playoffCommand(c:{action:string;fields:Record<string,unknown>}){return this.save(c.action,c.fields,this.step);}
   generate() {
+    if(this.playoff)return this.save('playoff-generate',{playoffStage:0},5);
     const releaseDraftCourts = this.heldCourts.filter(court => this.releaseDraftCourts.has(key(court)))
       .map(({slot,number}) => ({slot,number}));
     return this.save('suggest', {releaseDraftCourts}, 5);
@@ -54,6 +62,7 @@ export class SchedulingComponent {
   private previewVersion = 0;
   async preview() {
     const version = ++this.previewVersion;
+    if(this.playoff)return;
     this.schedulable = null;
     this.confirmedAvailable = null;
     this.previewMessage = '';
@@ -75,7 +84,7 @@ export class SchedulingComponent {
   get matrixDraft() { return this.week?.status === 'Draft' ? JSON.stringify(this.rows.map(r => ({number:r.number,slot:r.slot,ids:r.ids}))) : ''; }
   positions = [0, 1, 2, 3];
   purposes = ['Seeding', 'Position', 'Split', 'Interdivision', 'Playoff'];
-  titles = ['Select League Week', 'Review Pair Availability', 'Review Courts and Round', 'Generate Suggested Schedule', 'Review Assignments', 'Review and Publish'];
+  get titles() { return this.playoff ? ['Select Playoff Week','Review Qualified Pairs','Configure Playoff Format','Generate Opening Courts','Review Seeding and Assignments','Review and Publish Playoffs'] : ['Select League Week', 'Review Pair Availability', 'Review Courts and Round', 'Generate Suggested Schedule', 'Review Assignments', 'Review and Publish']; }
   constructor() {
     this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(params => {
       this.id = Number(params.get('leagueId'));
@@ -115,7 +124,7 @@ export class SchedulingComponent {
   times(id: number) { return this.slots.filter(t => !this.availability[id] || this.availability[id].includes(t)); }
   why(id: number) {
     if (!this.times(id).length) return 'Unavailable';
-    if (this.purpose === 'Playoff') return 'Awaiting a manual playoff assignment';
+    if (this.purpose === 'Playoff') return 'Awaiting playoff seeding or qualification';
     if (this.divisionCourts && !this.division(id)) return 'Division unconfirmed';
     const bookings = this.bookings;
     const division = this.divisionCourts ? this.division(id) : '';
@@ -181,6 +190,8 @@ export class SchedulingComponent {
     this.capacity = Object.fromEntries(this.slots.map(t => [t,this.numbers.filter(n=>!openings || openings[t]?.includes(n))]));
     this.purpose = this.week?.purpose ?? this.data.calendar?.find(w => w.date === this.date)?.purpose ??
       (this.data.nextCalendarWeek?.date === this.date ? this.data.nextCalendarWeek.purpose : 'Seeding');
+    this.replaceOpening=false;
+    this.formats=structuredClone(this.owner?.bracket?.map(d=>d.format) ?? this.data.playoffDefaults?.[this.date] ?? []);
     this.rows = [...(this.week?.courts ?? [])].sort((a,b) => a.slot.localeCompare(b.slot) || a.number-b.number)
       .map(c => ({number:c.number, slot:c.slot, locked:c.protected, column:c.scheduleColumn, ids:c.draftPositions?.slice() ?? this.positions.map(i => c.seats[i]?.pairId || 0)}));
     this.dirty = false;
@@ -259,7 +270,7 @@ export class SchedulingComponent {
     this.error = this.message = '';
     const token = this.generation;
     try {
-      const progress = action === 'publish' ? {} : { schedulingStep: Math.max(this.week?.schedulingStep || 1, next) };
+      const progress = (action.startsWith('playoff-') && (!['playoff-format','playoff-edit','playoff-generate'].includes(action) || this.immutable) || action === 'publish') ? {} : { schedulingStep: Math.max(this.week?.schedulingStep || 1, next) };
       await firstValueFrom(this.http.post(this.endpoint, {action, revision:this.data.revision, date:this.date, ...progress, ...fields}));
       if (token !== this.generation) return;
       this.pendingReadback = {action,next};
@@ -279,7 +290,7 @@ export class SchedulingComponent {
       this.error = '';
       const stayed = this.step === pending.next;
       this.go(this.immutable ? 6 : pending.next);
-      this.message = pending.action === 'publish' ? 'Schedule published.' : pending.action === 'suggest' ?
+      this.message = ['publish','playoff-publish'].includes(pending.action) ? 'Schedule published.' : pending.action === 'playoff-generate' ? 'Playoff courts saved.' : pending.action === 'suggest' ?
         'Suggested schedule saved.' : stayed ? 'Draft saved.' : '';
       this.pendingReadback = null;
     } catch (e) {
@@ -290,7 +301,11 @@ export class SchedulingComponent {
     if (!this.date) { this.error = 'Choose a league date.'; return; }
     if (this.immutable) { this.go(6); return; }
     if (this.step === 1 && !this.week) return this.save('week', {purpose:this.purpose}, next);
-    if (this.step === 2) return this.save('availability', {availability:this.activeAvailability()}, next);
+    if (this.step === 2) return this.save('availability', {availability:this.activeAvailability(),
+      ...(this.playoff && !this.owner?.bracket ? {playoffSeeds:Object.fromEntries(this.formats.map(f=>[f.division,f.seeds]))} : {})}, next);
+    if (this.playoff && this.step === 3) return this.owner?.bracket?.some(d=>d.generated>=0)
+      ? this.save('schedule-progress',{},next) : this.save('playoff-format',{formats:this.formats.filter(f=>f.seeds.length),openCourts:this.capacity,confirm:this.replaceOpening},next);
+    if (this.playoff && this.step === 5) return this.save('schedule-progress',{},next);
     if (this.step === 3) return this.save('capacity', {openCourts:this.capacity, purpose:this.purpose}, next);
     if (this.step === 5) {
       if (new Set(this.rows.map(key)).size !== this.rows.length) { this.error = 'Choose a different court or time for each assignment.'; return; }

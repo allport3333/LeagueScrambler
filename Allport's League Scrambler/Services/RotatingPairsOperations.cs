@@ -8,6 +8,13 @@ namespace Allport_s_League_Scrambler.Services;
 
 public sealed class PairsCommand
 {
+    public PlayoffFormat[] Formats { get; set; }
+    public string Division { get; set; }
+    public Dictionary<string,int[]> PlayoffSeeds { get; set; }
+    public int PlayoffStage { get; set; }
+    public string[] StageSlots { get; set; }
+    public bool KeepPublishedPlayoffField { get; set; }
+    public bool ResetPlayoffAdvancement { get; set; }
     public int Revision { get; set; }
     public string Action { get; set; }
     public string Reason { get; set; }
@@ -97,10 +104,32 @@ public static class RotatingPairsOperations
         var active = s.Pairs.Where(p => p.Active).Select(p => p.Id).ToArray();
         if (cmd.SchedulingStep.HasValue)
             Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action == "week") &&
-                cmd.Action is "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
+                cmd.Action is "playoff-format" or "playoff-generate" or "playoff-edit" or "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
                 "Select an editable schedule and a valid scheduling step.");
+        var bracket = s.PlayoffOwner(w);
+        if (bracket != null && cmd.Action is "reschedule" or "cancel" or "capacity" or "assignment" or "schedule-draft" or "suggest" or "publish")
+            throw new ArgumentException("Use the playoff bracket to configure, adjust and publish these courts.");
+        if (cmd.FromDate != null && s.PlayoffOwner(s.Weeks.Find(day=>day.Date==cmd.FromDate))!=null && cmd.Action=="assignment")
+            throw new ArgumentException("Move this court through its playoff bracket.");
+        if (cmd.Action=="complete" && bracket!=null)
+            Require(bracket.Bracket.All(d=>s.PlayoffResults(bracket,d).Where(r=>d.Format.Rounds[r.Stage].Date==w.Date).All(r=>r.Ready)),
+                "Score all playoff stages scheduled on this date and resolve qualification ties first.");
+        if (cmd.Action=="substitute" && court?.PlayoffStage is int subStage)
+            Require(bracket.Bracket.Single(d=>d.Format.Division==court.Seats[0].Division).Published>=subStage,"Publish the stage before changing attendance.");
         switch (cmd.Action)
         {
+            case "playoff-format":
+            case "playoff-clear":
+            case "playoff-generate":
+            case "playoff-publish":
+            case "playoff-tie":
+            case "playoff-rules":
+            case "playoff-times":
+            case "playoff-withdraw":
+            case "playoff-edit":
+                if(cmd.Action=="playoff-format" && cmd.OpenCourts!=null && bracket==null)
+                    Apply(s,new PairsCommand { Action="capacity",Date=cmd.Date,OpenCourts=cmd.OpenCourts,Purpose="Playoff" },players);
+                s.ChangePlayoff(w,cmd);break;
             case "settings":
                 var r = cmd.Settings;
                 Require(r is { Courts: >= 1 and <= 40, Target: >= 1 and <= 99, SeedingWeeks: >= 1 and <= 52 } && r.Slots is { Length: >= 1 and <= 24 }
@@ -109,7 +138,7 @@ public static class RotatingPairsOperations
                     && (string.IsNullOrEmpty(r.Starts) || string.IsNullOrEmpty(r.Ends) || string.CompareOrdinal(r.Starts, r.Ends) <= 0), "Check the season dates.");
                 Require(r.Guidelines?.Length is null or <= 20000, "League rules may contain up to 20,000 characters.");
                 Require(!s.Weeks.Any(v => v.Status is "Published" or "Complete" || v.Courts.Any(c => c.HasResults)) || s.Settings.SeedingWeeks == r.SeedingWeeks, "Seeding length is locked once play is published.");
-                Require(s.Weeks.Where(v => v.Status is "Draft" or "Published").SelectMany(v => v.Courts).All(c => c.Number <= r.Courts && r.Slots.Contains(c.Slot)), "Reschedule affected open courts before removing their time or court.");
+                Require(s.Weeks.Where(v => v.Status is "Draft" or "Published").SelectMany(v => v.Courts).All(c => c.Number <= r.Courts && (c.PlayoffStage.HasValue || r.Slots.Contains(c.Slot))), "Reschedule affected open courts before removing their time or court.");
                 Require(r.SessionMinutes is null or >= 1 and <= 1440, "Choose a playing duration of 1 to 1440 minutes.");
                 if (r.SessionMinutes.HasValue && r.SessionMinutes != (s.Settings.SessionMinutes ?? 90))
                     foreach (var existingWeek in s.Weeks.Where(v => v.Courts.Count > 0))
@@ -167,7 +196,7 @@ public static class RotatingPairsOperations
                 Require(last.DayNumber - first.DayNumber <= 370, "A season calendar can span at most one year.");
                 foreach (var proposed in Calendar(s.Settings, cmd.PlayDay))
                 {
-                    if (s.Weeks.All(v => v.Date != proposed.Date)) s.Weeks.Add(new Week
+                    if (!s.ReservedForPlayoffs(proposed.Date) && s.Weeks.All(v => v.Date != proposed.Date)) s.Weeks.Add(new Week
                     {
                         Date = proposed.Date,
                         PreviouslyPublished = false,
@@ -180,7 +209,7 @@ public static class RotatingPairsOperations
                 Require(ValidDate(cmd.Date) && Purposes.Contains(cmd.Purpose), "Select a league date and round purpose.");
                 Require((string.IsNullOrEmpty(s.Settings.Starts) || string.CompareOrdinal(cmd.Date, s.Settings.Starts) >= 0) &&
                     (string.IsNullOrEmpty(s.Settings.Ends) || string.CompareOrdinal(cmd.Date, s.Settings.Ends) <= 0), "The week is outside the season dates.");
-                Require(w == null, "This week already exists.");
+                Require(w == null && !s.ReservedForPlayoffs(cmd.Date), "This week already exists or is reserved for a playoff stage.");
                 s.Weeks.Add(new Week { Date = cmd.Date, Purpose = cmd.Purpose, Target = s.Settings.Target, PreviouslyPublished = false });
                 break;
             case "reschedule":
@@ -190,7 +219,7 @@ public static class RotatingPairsOperations
                 if (cmd.Action == "cancel") w.Status = "Cancelled";
                 else
                 {
-                    Require(ValidDate(cmd.NewDate) && !s.Weeks.Any(v => v != w && v.Date == cmd.NewDate) && Purposes.Contains(cmd.Purpose), "Choose an unused date and round purpose.");
+                    Require(ValidDate(cmd.NewDate) && !s.ReservedForPlayoffs(cmd.NewDate) && !s.Weeks.Any(v => v != w && v.Date == cmd.NewDate) && Purposes.Contains(cmd.Purpose), "Choose an unused date and round purpose.");
                     if (w.Status == "Published") w.PreviouslyPublished = true;
                     w.Date = cmd.NewDate; w.Purpose = cmd.Purpose; w.Status = "Draft";
                     foreach (var c in w.Courts)
@@ -240,6 +269,12 @@ public static class RotatingPairsOperations
                 break;
             case "availability":
                 Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(s.Settings.Slots.Contains)), "Choose availability for active pairs and configured slots.");
+                if(cmd.PlayoffSeeds!=null) {
+                    Require(w.Purpose=="Playoff" && bracket==null && w.Status=="Draft" && cmd.PlayoffSeeds.All(d=>
+                        d.Key is "Gold" or "Silver" && d.Value!=null && d.Value.Distinct().Count()==d.Value.Length &&
+                        d.Value.All(id=>active.Contains(id) && s.Division(id,w.Date)==d.Key)), "Review the selected playoff qualifiers against the saved divisions.");
+                    w.PlayoffSeeds=cmd.PlayoffSeeds;
+                }
                 foreach (var a in cmd.Availability)
                 {
                     var conflict = w.Courts.Find(c => c.Seats.Any(x => x.PairId == a.Key) && !a.Value.Contains(c.Slot));
@@ -270,7 +305,7 @@ public static class RotatingPairsOperations
                 break;
             case "suggest":
                 Require(w?.Status == "Draft", "Only a draft schedule can be regenerated. Edit a published schedule through Management.");
-                Require(w.Purpose != "Playoff", "Choose the playoff court assignments manually.");
+                Require(w.Purpose != "Playoff", "Generate seeded courts through the playoff scheduling workflow.");
                 var proposal = s.Suggest(w, cmd.ReleaseDraftCourts);
                 Require(proposal.Any(c => c.Seats.Length == 4), "No four-pair courts fit the current availability and capacity. The previous draft has been kept.");
                 w.Courts=proposal; w.Status = "Draft";
@@ -328,11 +363,14 @@ public static class RotatingPairsOperations
             case "scores":
                 Require(w?.Status is "Published" or "Complete" or "Recorded" && cmd.Scores is { Length: > 0 }, "Choose a published court to save scores.");
                 Require(cmd.Scores.Select(x => (x.Number, x.Slot)).Distinct().Count() == cmd.Scores.Length, "Each court can be submitted once.");
+                var priorFields=bracket?.Bracket.Where(d=>d.Generated>0).ToDictionary(d=>d.Format.Division,d=>s.PlayoffResults(bracket,d));
                 var changedScorecards = new HashSet<Court>();
                 foreach (var input in cmd.Scores)
                 {
                     var c = w.Courts.Find(v => v.Number == input.Number && v.Slot == input.Slot);
                     Require(c?.Seats.Length == 4 && input.Games?.Length == 6, "A scorecard requires a published court and six game positions.");
+                    if (c.PlayoffStage is int scoredStage)
+                        Require(bracket.Bracket.Single(d=>d.Format.Division==c.Seats[0].Division).Published>=scoredStage,"Publish the playoff stage before entering scores.");
                     if (input.Attendance == null && input.UnlinkedAttendance == null) changedScorecards.Add(c);
                     if (input.Attendance != null)
                     {
@@ -396,11 +434,13 @@ public static class RotatingPairsOperations
                             foreach (var group in totals) w.OfficialPoints.Remove(group.Key);
                     }
                 }
-                else if (cmd.Step == 5) Advance(w, 5);
+                else if (cmd.Step == 5) Advance(s,w, 5);
+                s.CheckPlayoffCorrection(w,priorFields,cmd.ResetPlayoffAdvancement,cmd.KeepPublishedPlayoffField);
+                if(!cmd.ResetPlayoffAdvancement)s.AdvancePlayoffs(w);
                 break;
             case "progress":
                 Require(editable, "Choose an open week to continue.");
-                Advance(w, cmd.Step);
+                Advance(s,w, cmd.Step);
                 break;
             case "complete":
                 Require(w?.Status == "Published" && w.Courts.Count > 0 && w.Courts.All(c => c.Games.All(Complete)), "Complete all six results on each published court first.");
@@ -441,11 +481,12 @@ public static class RotatingPairsOperations
         if (cmd.SchedulingStep is int schedulingStep)
             s.Weeks.Single(week => week.Date == cmd.Date).SchedulingStep = schedulingStep;
     }
-    private static void Advance(Week week, int step)
+    private static void Advance(RotatingPairsSeason season,Week week, int step)
     {
         Require(step is >= 1 and <= 6, "Choose a valid workspace step.");
         Require(step <= 2 || week.Status == "Published", "Publish the court assignments before continuing.");
-        Require(step < 5 || week.Courts.Count > 0 && week.Courts.All(c => c.Games.All(Complete)),
+        var published=week.Courts.Where(c=>season.PublishedCourt(week,c)).ToArray();
+        Require(step < 5 || published.Length > 0 && published.All(c => c.Games.All(Complete)),
             "Finish all six games on each court before continuing. Partial scores can be saved individually or together.");
         week.Step = step;
     }

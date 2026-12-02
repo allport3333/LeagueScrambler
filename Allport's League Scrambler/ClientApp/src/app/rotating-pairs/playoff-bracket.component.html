@@ -1,0 +1,60 @@
+<div class="actions screen-only"><button mat-stroked-button (click)="print(report,true)">Print Playoff Schedule</button><button mat-stroked-button (click)="print(report,false)">Print Playoff Bracket</button></div>
+<div #report><h2>Playoff bracket</h2><p>{{view.leagueName}} · {{owner.date}}</p>
+@for(d of owner.bracket;track d.format.division){
+<section class="division"><h3>{{d.format.division}} playoffs</h3>
+<p>Playoff courts rank pairs by points, then wins. {{d.format.tieBreaker==='Seed'?'Season seed resolves remaining ties.':'The organizer resolves ties affecting advancement or final placement.'}}</p>
+@if(d.format.rounds.some(hasWildcards)){<p>Wildcards require six scored games on every qualifying court.</p>}
+@if(manage && operate && d.generated<d.format.rounds.length-1){<div class="screen-only actions">
+  <button mat-button (click)="editRules(d)">Adjust upcoming {{d.format.division}} stages</button></div>
+  @if(ruleEdit?.division===d.format.division){<div class="screen-only">
+    <app-playoff-format [view]="view" [formats]="[ruleEdit]" [firstEditableStage]="d.generated+1"/>
+    <div class="actions"><button (click)="send('playoff-rules',d,d.generated<0?0:d.generated,{formats:[ruleEdit]})">Save stage rules</button>
+    <button (click)="ruleEdit=null">Cancel changes</button></div></div>}}
+<div class="stage-grid">
+@for(rule of d.format.rounds;track $index;let i=$index;let final=$last){
+  @let s=results[d.format.division]?.[i];@let titleText=title(i,d.format.rounds.length);
+  <section class="stage"><h4>{{titleText}}</h4><p>{{rule.date}} · {{rule.slots.join(' / ')}}</p>
+  <p>{{s?.ready ? 'Scored' : d.published>=i ? 'Published' : d.generated>=i ? 'Proposed' : 'Awaiting qualifiers'}} · {{size(d.format,i).courts}} {{size(d.format,i).courts===1?'court':'courts'}}</p>
+  @if(d.fieldRulings?.[i];as ruling){<p class="qualification">Organizer retained this published field after a score correction.</p>}
+  @if(!final){<p class="qualification">Top {{rule.advance}} per court advance@if(rule.wildcards){ · {{rule.wildcards}} {{rule.wildcards===1?'wildcard':'wildcards'}}}</p>}
+  @if(rule.byes){<p class="qualification"><strong>{{rule.byes}} {{rule.byes===1?'bye':'byes'}}</strong> · {{s?.byes?.length && !s?.ties?.length ? names(s.byes) : d.format.byeOrder==='Seed'?'Highest eligible season seeds':d.format.byeOrder==='PlayoffSeed'?'Highest eligible playoff seeds':'Highest eligible previous-stage scores'}}</p>}
+  @if(i>0 && d.generated<i){@let prev=d.format.rounds[i-1];<p class="qualification">
+    {{prev.advance===1?'Winner':'Top '+prev.advance}} of each {{title(i-1,d.format.rounds.length).toLowerCase()}} court@if(prev.wildcards){, plus {{prev.wildcards}} wildcard(s)}@if(prev.byes){ and {{prev.byes}} bye recipient(s)}.
+  </p>}
+  @if(i>0 && d.generated<i){
+    <div class="court-set">@for(number of courtsExpected(d.format,i);track number){<article class="court placeholder"><strong>{{titleText}} court {{number}}</strong>
+      @if(final){<ul>@for(path of finalPaths(d,i);track path){<li>{{path}}</li>}</ul>}
+      @else{<p>Four qualifiers will be seeded here after the preceding stage.</p>}</article>}</div>}
+  @if(s){<div class="court-set">@for(c of s.courts;track c.slot+'/'+c.number){<article class="court"><strong>Court {{c.number}} · {{c.slot}}</strong>
+    <small>Average seed {{strength(d,c.places)}}</small>
+    <ul class="court-places">@for(p of c.places;track p.id){<li>@if(c.complete && p.rank){<b>{{p.tied?'Tied ':'Place '}}{{p.rank}} · </b>}<span>#{{seed(d,p.id)}} {{name(p.id)}}</span>
+      <small>Season rank {{d.seasonRanks[p.id]}} · {{d.seedPoints[p.id]}} season points@if(p.games){ · {{p.points}} playoff points · {{p.wins}} W · {{p.games}} games}</small></li>}</ul>
+    @if(c.complete){<span>Six games scored</span>}</article>}</div>
+    @if(s.automatic.length){<p class="qualification result-summary"><strong>{{s.ready?'Automatic qualifiers':'Provisional qualifiers'}}</strong><br>{{names(s.automatic)}}</p>}
+    @if(s.wildcards.length){<p class="qualification"><strong>Wildcard qualifiers</strong><br>{{names(s.wildcards)}}</p>}
+    @if(s.eliminated.length){<p class="qualification result-summary"><strong>Eliminated</strong><br>{{names(s.eliminated)}}</p>}
+    @if(s.placements.length){<h4>Championship placements</h4><ol>@for(id of s.placements;track id){<li>{{$index===0?'Champion':$index===1?'Runner-up':$index===2?'Third':'Fourth'}} · {{name(id)}}</li>}</ol>}
+    @for(t of s.ties;track t.key){<div class="qualification"><strong>Tie awaiting organizer decision</strong><p>{{names(t.ids)}}</p>
+      @if(manage && operate){<details><summary>Record finishing order</summary><ol>@for(id of order(t.key,t.ids);track id){<li>{{name(id)}} <button [disabled]="$first" (click)="promote(t.key,t.ids,$index)">Move up</button></li>}</ol>
+      <button (click)="send('playoff-tie',d,d.generated,{tie:t.key,ids:order(t.key,t.ids)})">Save tie resolution</button></details>}</div>}
+  }
+  @if(manage && d.generated===i && d.published<=i){
+    <div class="actions screen-only"><button mat-button (click)="edit(d,i)">Edit {{titleText.toLowerCase()}} courts</button>
+    @if(operate && canWithdraw(d,i)){<details><summary>Redraw this unscored stage</summary><p>Withdraw these {{d.format.division}} assignments, including manual edits, to generate new courts.</p>
+      <button (click)="send('playoff-withdraw',d,i,{confirm:true})">Withdraw {{titleText.toLowerCase()}}</button></details>}
+    @if(operate && d.published<i){<button mat-flat-button (click)="send('playoff-publish',d,i)">Publish {{titleText.toLowerCase()}}</button>}</div>
+    @if(editor===d.format.division+i){<div class="screen-only">
+      @for(row of edits;track row){<article class="court"><label>Court<input type="number" [(ngModel)]="row.number" min="1"></label>
+      <label>Start<select [(ngModel)]="row.slot">@for(t of rule.slots;track t){<option>{{t}}</option>}</select></label>
+      @for(id of row.ids;track $index;let pos=$index){<label>Position {{pos+1}}<select [ngModel]="id" (ngModelChange)="swap(row,pos,$event)">@for(entry of s.entrants;track entry){@if(!s.byes.includes(entry)){<option [ngValue]="entry">{{name(entry)}}</option>}}</select></label>}</article>}
+      <button (click)="send('playoff-edit',d,i,{assignments:edits})">Save playoff courts</button><button (click)="editor=''">Cancel edit</button></div>}
+  }
+  @if(manage && operate && d.generated===i-1){
+    @if(d.generationIssue){<p role="alert">{{d.generationIssue}}</p>}
+    <div class="screen-only"><button mat-flat-button [disabled]="i>0 && !results[d.format.division][i-1].ready" (click)="send('playoff-generate',d,i)">Generate {{titleText.toLowerCase()}}</button>
+    <button mat-button (click)="editingTimes=d.format.division+i;newDate=rule.date;times=rule.slots.join(', ')">Change stage times</button>
+    @if(editingTimes===d.format.division+i){<label>Date<input type="date" [(ngModel)]="newDate"></label><label>Start times<input [(ngModel)]="times"></label><button (click)="send('playoff-times',d,i,{newDate,stageSlots:times.split(',').map(trimTime)})">Save stage times</button>}</div>}
+  @if(d.published>=i && manage){<div class="actions screen-only"><a [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Scores',date:rule.date}">Enter court scores</a>
+    <a target="_blank" [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Scores',date:rule.date,print:'courts',stage:i,division:d.format.division}">Print Playoff Court Scorecards</a></div>}
+  </section>}</div></section>}
+</div>

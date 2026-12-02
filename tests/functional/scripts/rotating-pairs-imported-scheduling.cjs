@@ -31,11 +31,23 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
     Divisions:[{Effective:date,Gold:gold,Silver:pairs.filter(p=>!gold.includes(p.Id)).map(p=>p.Id)}],
     Weeks:[{Date:date,Purpose:'Split',Target:21,OpenCourts:courtTimes},{Date:playoff,Purpose:'Playoff',Target:21},
       {Date:legacyDate,Purpose:'Position',SchedulingStep:5,Target:21,OpenCourts:courtTimes,Courts:legacyCourts}]};
+  if(process.argv.includes('--playoffs')){
+    const names=['Todd/Crissey','Brett/Crissey','Matt/Casey','Hemory/Tara','Andrew/Andrea','Sean/Stephany',
+      'Chris/Erika','Nick/Jamie','Kabir/Katrina','Nick/Lauren','Mark/Danielle','Tom/Stefanie','James/Jenny',
+      'Ryan/Nicole','Alan/Ellen','Dave/Chloe','Zac/Sami','Mike S/Traci','Terry/Rebecca','Steve/Ashley',
+      'Brian/Sev','Aaron/Danielle','Mike T/Alana','Julian/Jenny','Flori/Lisa','Jeffrey/Donni','Connor/Alexis','Andrew/Claire'];
+    pairs.forEach((p,i)=>{p.Name=names[i];[source[p.Id].FirstName,source[p.Id].SecondName]=p.Name.split('/');});
+    season.Settings.Starts='2027-02-24';
+    season.Weeks.push({Date:season.Settings.Starts,Purpose:'Seeding',Status:'Complete',Target:21,
+      Courts:mixedGroups.map((group,i)=>({Number:i%4+1,Slot:slots[i<4?0:1],
+        Seats:group.map(id=>({PairId:id,First:pairs[id-1].First,Second:pairs[id-1].Second,Division:'',Name:pairs[id-1].Name})),
+        Games:Array.from({length:6},(_,n)=>({Kind:'Ordinary',Left:n%2?15-i:21,Right:n%2?21:i+9}))}))});
+  }
   const initial=await read();
   assert.equal(initial.season.pairs.length,0);
-  const document=Buffer.from(JSON.stringify(season),'utf16le').toString('hex');
+  const document=require('node:zlib').gzipSync(Buffer.from(JSON.stringify(season),'utf16le')).toString('hex');
   sql("IF DB_NAME()<>'LeagueScramblerPickupTest' OR NOT EXISTS(SELECT 1 FROM dbo.LeagueType WHERE ID="+id+" AND LeagueName='"+name+"' AND Format=5) THROW 51000,'Wrong fixture',1; "+
-    "INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Season) VALUES("+id+","+(initial.revision+1)+","+initial.viewerId+",'source-import',COMPRESS(0x"+document+"));");
+    "INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Season) VALUES("+id+","+(initial.revision+1)+","+initial.viewerId+",'source-import',0x"+document+");");
   const base=origin+'/rotating-pairs/'+id;
   const openWeek=day=>page.goto(base+'/scheduling?date='+day);
   const save=async(action,label='Save and Continue')=>{
@@ -44,6 +56,8 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
     await ok(response);
     await expect(page.locator('fieldset:disabled')).toHaveCount(0);
   };
+  const verifyPlayoffs=()=>require('./rotating-pairs-playoffs.cjs')({page,endpoint,post,read,ok,save,openWeek,playoff,base,capture,output});
+  if(process.argv.includes('--playoffs'))return await verifyPlayoffs();
   const available=n=>page.getByText(new RegExp('^'+n+' of 28 pairs available'));
   const box=(pair,slot)=>page.getByRole('checkbox',{name:pair+' at '+slot,exact:true});
   await openWeek(date);
@@ -208,13 +222,9 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   const published=await stored();divisionCourts(published);assert.equal(published.status,'Published');
   assert.deepEqual(published.courts.map(c=>[c.number,c.slot,c.seats.map(s=>s.pairId)]),reviewed);
   assert.deepEqual((await read()).season.weeks.find(w=>w.date===date),saved);
-  await openWeek(playoff);
-  await save('schedule-progress');
-  await expect(page.getByText('Playoff court assignments are chosen manually.')).toBeVisible();
-  await save('availability'); await save('capacity');
-  await expect(page.locator('.step-content').getByRole('button',{name:'Generate Suggested Schedule',exact:true})).toHaveCount(0);
+  await verifyPlayoffs();
   const denied=await post(endpoint,{revision:(await read()).revision,date:playoff,action:'suggest'});
   assert.equal(denied.status(),400);
   assert.deepEqual((await read()).season.weeks.find(w=>w.date===date),saved);
-  console.log('PASS seven mixed draft courts regenerated on desktop and mobile, 28 pairs, 3 Gold and 4 Silver courts, held court consent, separate shared-player times, explicit Interdivision, refresh, publish, Management and manual playoffs. '+output);
+  console.log('PASS seven mixed draft courts regenerated on desktop and mobile, 28 pairs, 3 Gold and 4 Silver courts, held court consent, separate shared-player times, explicit Interdivision, refresh, publish, Management and seeded playoffs. '+output);
 };

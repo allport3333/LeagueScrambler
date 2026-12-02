@@ -47,7 +47,7 @@ public sealed partial class PlayerActivityController : ControllerBase
                 teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => {
                     var attendance = season.PairAttendance(s.Id, playerId);
                     return new { personalGames = attendance.Played, attendanceKnown = attendance.Known,
-                    s.Id, s.Name, s.Division, s.DivisionRank, s.Rank, s.Points, s.Games, s.Wins, s.Losses, s.WinPercent, s.Average,
+                    playoffFinishes=season.PlayoffFinishes(s.Id), s.Id, s.Name, s.Division, s.DivisionRank, s.Rank, s.Points, s.Games, s.Wins, s.Losses, s.WinPercent, s.Average,
                     Partner = partners.GetValueOrDefault(s.Id) is int partnerId ? names.GetValueOrDefault(partnerId) : null
                 }; }).ToArray() };
         }

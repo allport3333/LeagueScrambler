@@ -1,0 +1,35 @@
+<div class="division-grid">
+@for(f of formats;track f.division){
+<section class="division"><h3>{{f.division}} Division</h3>
+@if(seedsOnly){
+  <p>{{f.seeds.length}} qualified pairs · season seed order</p>
+  @if(!locked){<p>The approved seed order breaks ties between equal regular-season ranks.</p>}
+  <ol class="seed-list">@for(id of f.seeds;track id;let i=$index){<li>
+    <span>{{player(id)}} <small>{{points(id)}} season points</small></span>
+    @if(!locked){<span class="actions"><button type="button" [disabled]="i===0" [attr.aria-label]="'Raise '+player(id)" (click)="move(f,i,i-1)">↑</button>
+    <button type="button" [disabled]="i===f.seeds.length-1" [attr.aria-label]="'Lower '+player(id)" (click)="move(f,i,i+1)">↓</button>
+    <button type="button" [attr.aria-label]="'Remove '+player(id)" (click)="f.seeds.splice(i,1);changed.emit()">Remove</button></span>}
+  </li>}</ol>
+  @if(!locked && available(f).length){<label>Add qualifier<select #extra (change)="f.seeds.push(+extra.value);extra.value='';changed.emit()"><option value="">Choose pair</option>@for(s of available(f);track s.id){<option [value]="s.id">{{player(s.id)}}</option>}</select></label>}
+} @else {
+  <fieldset [disabled]="locked" (change)="changed.emit()"><fieldset class="rule-grid" [disabled]="firstEditableStage>0">
+  <label>Tied points and wins<select [(ngModel)]="f.tieBreaker"><option value="Organizer">Organizer resolves</option><option value="Seed">Higher season seed</option></select></label>
+  <label>Wildcard ranking<select [(ngModel)]="f.wildcardOrder"><option value="Points">Points, then wins</option><option value="Placement">Court placement, then points and wins</option></select></label>
+  <label>Bye priority<select [(ngModel)]="f.byeOrder"><option value="Seed">Regular-season rank</option><option value="PlayoffSeed">Approved playoff seed order</option><option value="Points">Previous stage points and wins</option></select></label></fieldset>
+  @for(r of f.rounds;track r; let i=$index;let final=$last){
+    @let n=size(f,i);<section class="stage"><h4>{{title(i,f.rounds.length)}}</h4><fieldset class="rule-grid" [disabled]="i<firstEditableStage">
+    <label>Stage date<input type="date" [(ngModel)]="r.date" [disabled]="i===0"></label>
+    <label>Start times (24-hour)<input [value]="r.slots.join(', ')" (change)="r.slots=$any($event.target).value.split(',').map(trimTime)" /></label>
+    @if(!final){<label>Byes<input type="number" min="0" [(ngModel)]="r.byes"></label>
+    <label>Advance per court<input type="number" min="1" max="3" [(ngModel)]="r.advance"></label>
+    <label>Wildcards<input type="number" min="0" [(ngModel)]="r.wildcards"></label>}
+    </fieldset>
+    @if(n.courts>0 && n.courts%1===0 && (!final || n.field===4)){<p>{{n.field}} qualifiers · {{n.courts}} court(s)@if(!final){ · {{n.next}} advance}</p>}
+    @else{<p role="alert">{{n.field}} qualifiers cannot fill this stage. Review the byes and advancement counts.</p>}
+    @if(!locked && i>=firstEditableStage && i>0 && !final){<button (click)="f.rounds.splice(i,1);changed.emit()">Remove stage</button>}</section>
+  }
+  @if(!locked){<button (click)="addRound(f)">Add qualifying stage</button>}</fieldset>
+}
+</section>}
+@if(!formats.length){<p>Confirm Gold and Silver memberships in Management before setting up playoffs.</p>}
+</div>

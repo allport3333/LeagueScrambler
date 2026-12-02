@@ -230,6 +230,8 @@ async function run(origin, database) {
     await expect(memberPage.getByRole('heading',{name:'Pair standings'})).toBeVisible();
     await expect(memberPage.getByRole('link',{name:'Rotating Pairs Management',exact:true})).toHaveCount(0);
     assert.equal((await post(endpoint, race, member)).status(), 403);
+    assert.equal((await post(endpoint,{revision,date,action:'playoff-format',formats:[]},member)).status(),403);
+    assert.equal((await post(endpoint,{revision,date,action:'availability',availability:{},playoffSeeds:{Gold:[]}},member)).status(),403);
     assert.equal((await post(endpoint+'/encounters', {revision,date}, member)).status(),403);
     assert.equal((await post(endpoint, {revision,action:'improve-encounters',date,assignments:[],improveCourts:[]}, member)).status(),403);
     assert.equal(

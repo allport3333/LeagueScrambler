@@ -21,11 +21,11 @@ public sealed class RotatingPairsEncounters
                 yield return (ids[i], ids[j]);
     }
     public int Count(int a, int b) => counts.GetValueOrDefault((Math.Min(a,b), Math.Max(a,b)));
-    public static RotatingPairsEncounters From(IEnumerable<Week> weeks)
+    public static RotatingPairsEncounters From(IEnumerable<Week> weeks,Func<Week,Court,bool> includeCourt=null)
     {
         var history = new RotatingPairsEncounters();
         foreach (var week in weeks.Where(Scheduled))
-            history.Add(week.Date, week.Courts.Select(c => c.Seats.Select(s => s.PairId).ToArray()));
+            history.Add(week.Date, week.Courts.Where(c=>includeCourt==null || includeCourt(week,c)).Select(c => c.Seats.Select(s => s.PairId).ToArray()));
         return history;
     }
     private void Add(string date, IEnumerable<int[]> courts)
@@ -61,7 +61,7 @@ public sealed class RotatingPairsEncounters
         var eligible = season.Weeks.Where(Scheduled)
             .Where(w => options.Scope != "Completed" || w.Status is "Complete" or "Recorded")
             .Where(w => options.Scope != "Through" || string.CompareOrdinal(w.Date, options.Date) <= 0).ToArray();
-        var baseline = From(eligible);
+        var baseline = From(eligible,season.PublishedCourt);
         var include = options.IncludeDraft && (selected?.Status == "Draft" || selected?.Status == "Published" && options.Draft != null);
         var projection = baseline;
         var threshold=options.Threshold ?? Math.Max(4,2+(int)Math.Ceiling(baseline.counts.Values.Sum()/
@@ -76,7 +76,7 @@ public sealed class RotatingPairsEncounters
                 c.All(id => id == 0 || ids.Contains(id))), "Unknown pair or invalid court in draft preview.");
             var assigned = courts.SelectMany(c => c).Where(id => id != 0).ToArray();
             Require(assigned.Length == assigned.Distinct().Count(), "Resolve duplicate draft assignments to preview encounters.");
-            projection = From(eligible.Where(w => w.Date != selected.Date));
+            projection = From(eligible.Where(w => w.Date != selected.Date),season.PublishedCourt);
             projection.Add(selected.Date, courts);
             repeats=season.ExplainRepeats(selected,courts,options.DraftCourts,baseline,projection,threshold);
         }

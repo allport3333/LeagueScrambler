@@ -19,6 +19,7 @@ Require((int)LeagueFormat.RotatingPairs == 5, "Rotating Pairs must retain its sa
 RotatingPairsChecks.Run();
 SharedPlayerSchedulingChecks.Run();
 EncounterChecks.Run();
+PlayoffChecks.Run();
 if (args is ["--fall-encounters", var reportDirectory]) await EncounterChecks.VerifyFall(reportDirectory);
 var random = new Random(217);
 for (var trial = 0; trial < 100; trial++)

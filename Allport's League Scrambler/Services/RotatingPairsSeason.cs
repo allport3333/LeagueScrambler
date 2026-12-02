@@ -33,6 +33,8 @@ public sealed partial class RotatingPairsSeason
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,int[]> UnlinkedAttendance { get; set; }
         public List<Replacement> Replacements { get; set; } = [];
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? PlayoffStage { get; set; }
         public string SourceSheet { get; set; }
         public bool ScheduleColumn { get; set; }
         // Missing on older revisions. Only a proven automatic draft assignment may be regrouped.
@@ -56,6 +58,12 @@ public sealed partial class RotatingPairsSeason
         public int Target { get; set; }
         public int? SessionMinutes { get; set; }
         public Dictionary<int, OfficialTotal> OfficialPoints { get; set; } = [];
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PlayoffDivision[] Bracket { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,int[]> PlayoffSeeds { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string PlayoffRoot { get; set; }
         public List<Court> Courts { get; set; } = [];
         public Dictionary<int, string[]> Availability { get; set; } = [];
         public Dictionary<string, int[]> OpenCourts { get; set; }
@@ -141,7 +149,7 @@ public sealed partial class RotatingPairsSeason
     public Standing[] Standings(string through = "9999-12-31", bool seeding = false)
     {
         var history = Pairs.ToDictionary(p => p.Id, p => new List<Performance>());
-        foreach (var w in Weeks.Where(w => string.CompareOrdinal(w.Date, through) <= 0 && (!seeding || w.Purpose == "Seeding")).OrderBy(w => w.Date))
+        foreach (var w in Weeks.Where(w => w.Purpose != "Playoff" && string.CompareOrdinal(w.Date, through) <= 0 && (!seeding || w.Purpose == "Seeding")).OrderBy(w => w.Date))
         {
             foreach (var c in w.Courts.Where(c => c.Seats.Length == 4 && c.HasResults))
             {
@@ -193,7 +201,9 @@ public sealed partial class RotatingPairsSeason
         return result.Select(row => row with { DivisionRank = divisionRanks.TryGetValue(row.Id, out var place) ? place : null }).ToArray();
     }
     private static double? Ratio(int n, int d) => d == 0 ? null : (double)n / d;
-    public bool Available(Week w, Pair pair, string slot) => pair.Active && Settings.Slots.Contains(slot) &&
+    private bool ScheduledSlot(Week w,string slot) => Settings.Slots.Contains(slot) ||
+        PlayoffOwner(w)?.Bracket.Any(d=>d.Format.Rounds.Any(r=>r.Date==w.Date && r.Slots.Contains(slot)))==true;
+    public bool Available(Week w, Pair pair, string slot) => pair.Active && ScheduledSlot(w,slot) &&
         (!w.Availability.TryGetValue(pair.Id, out var available) || available.Contains(slot));
     private Pair SchedulingRoster(Pair pair)
     {
@@ -202,10 +212,10 @@ public sealed partial class RotatingPairsSeason
     }
     public bool FitsAvailability(Week w, Court court) => court.Seats.All(seat =>
         Pairs.Find(p => p.Id == seat.PairId) is { } pair && Available(w, pair, court.Slot));
-    public Court Assignment(Week week, int number, string slot, int[] ids)
+    public Court Assignment(Week week, int number, string slot, int[] ids, int? playoffStage=null)
     {
-        Require(number >= 1 && number <= Settings.Courts && Settings.Slots.Contains(slot), "Choose a configured court and time.");
-        Require(week.OpenCourts == null || week.OpenCourts.TryGetValue(slot, out var open) && open.Contains(number),
+        Require(number >= 1 && number <= Settings.Courts && ScheduledSlot(week,slot), "Choose a configured court and time.");
+        Require(week.OpenCourts == null || !Settings.Slots.Contains(slot) && !week.OpenCourts.ContainsKey(slot) || week.OpenCourts.TryGetValue(slot, out var open) && open.Contains(number),
             "This court is unavailable at that time during the selected week.");
         Require(ids != null && ids.Length <= 4, "Choose up to four different pairs.");
         var positions = ids.Contains(0) ? ids.ToArray() : null;
@@ -217,10 +227,12 @@ public sealed partial class RotatingPairsSeason
             Require(pair != null, "Choose an existing permanent pair.");
             Require(Available(week, pair, slot), $"{pair.Name} is unavailable at {slot}.");
             pair = SchedulingRoster(pair);
-            return new Seat(id, pair.First, pair.Second, Division(id, week.Date), pair.Name);
+            var division=playoffStage.HasValue ? PlayoffOwner(week)?.Bracket.SingleOrDefault(d=>d.Format.Seeds.Contains(id))?.Format.Division : Division(id,week.Date);
+            Require(!playoffStage.HasValue || division!=null,"The pair does not belong to this playoff field.");
+            return new Seat(id, pair.First, pair.Second, division, pair.Name);
         }).ToArray();
         ValidateCourtDivision(week.Purpose, week.Date, number, ids);
-        var court = new Court { Slot = slot, Number = number, Seats = seats, DraftPositions = positions };
+        var court = new Court { Slot = slot, Number = number, Seats = seats, DraftPositions = positions, PlayoffStage = playoffStage };
         ValidateCourtPlayers(week, court);
         return court;
     }
@@ -233,12 +245,15 @@ public sealed partial class RotatingPairsSeason
     public void ValidateBooking(Week week, Court court)
     {
         var other = week.Courts.Where(c => c.Number != court.Number || c.Slot != court.Slot);
-        Require(!other.SelectMany(c => c.Seats).Select(s => s.PairId).Intersect(court.Seats.Select(s => s.PairId)).Any(), "A pair is already scheduled this week.");
+        Require(!other.Where(c=>court.PlayoffStage==null || c.PlayoffStage==null || c.PlayoffStage==court.PlayoffStage ||
+                Overlaps(week,court.Slot,week,c.Slot)).SelectMany(c => c.Seats).Select(s => s.PairId).Intersect(court.Seats.Select(s => s.PairId)).Any(), "A pair is already scheduled this week.");
         ValidateCourtPlayers(week, court);
         var booked = PlayerBookings(court).ToArray();
         foreach (var (date, concurrent) in OverlappingCourts(week, court.Slot))
         {
             if (date == week.Date && concurrent.Number == court.Number && concurrent.Slot == court.Slot) continue;
+            Require(!court.Seats.Select(s=>s.PairId).Intersect(concurrent.Seats.Select(s=>s.PairId)).Any(),
+                "A permanent pair is booked in overlapping sessions.");
             foreach (var previous in PlayerBookings(concurrent))
             {
                 var match = booked.FirstOrDefault(entry => entry.Id == previous.Id);

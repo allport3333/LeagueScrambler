@@ -1,13 +1,9 @@
 param()
 $ErrorActionPreference='Stop'
 try {
-    $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 5001 })
-    if ($listeners.Count -eq 0) { throw 'No application is listening on localhost port 5001. Start the existing project profile in Visual Studio.' }
-    $pids=@($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
-    if ($pids.Count -ne 1) { throw 'Expected one localhost application process.' }
-    $appPid=[int]$pids[0]
-    $process=Get-CimInstance Win32_Process -Filter "ProcessId=$appPid"
-    if ($process.Name -ne 'dotnet.exe' -or $process.CommandLine -notlike '*ASP.NET Core 2.2 with Angular 7*') { throw 'Listener is not the expected application.' }
+    $identity=(& (Join-Path $PSScriptRoot 'process-identity.ps1') | ConvertFrom-Json)
+    if (!$identity.visualStudioDebug -or !$identity.loopbackOnly) { throw 'Debug identity is absent.' }
+    $appPid=[int]$identity.pid
     $connection=New-Object System.Data.SqlClient.SqlConnection('Server=localhost;Database=LeagueScramblerDev;Integrated Security=True;Application Name=LeagueScramblerIsolationCheck;Connect Timeout=10;')
     $connection.Open()
     $command=$connection.CreateCommand()

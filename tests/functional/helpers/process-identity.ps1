@@ -3,14 +3,20 @@ $ErrorActionPreference='Stop'
 try {
     $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
     $projectRoot=Join-Path $repoRoot "Allport's League Scrambler"
-    $expectedDll=Join-Path $projectRoot 'bin/Debug/netcoreapp2.2/ASP.NET Core 2.2 with Angular 7.dll'
+    $project=Get-Item -LiteralPath (Join-Path $projectRoot "Allport's League Scrambler.csproj")
+    $properties=(& dotnet msbuild $project.FullName -nologo -p:Configuration=Debug -getProperty:TargetPath,TargetFramework | Out-String | ConvertFrom-Json).Properties
+    $expectedDll=(Get-Item -LiteralPath $properties.TargetPath).FullName
+    $apphost=[IO.Path]::ChangeExtension($expectedDll,'.exe')
+    $debugRoot=[IO.Path]::GetFullPath((Join-Path $projectRoot 'bin/Debug')) + [IO.Path]::DirectorySeparatorChar
+    if (!$expectedDll.StartsWith($debugRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Debug output outside this project.' }
     $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 5001 })
     if ($listeners.Count -eq 0) { throw 'No application is listening on localhost port 5001.' }
     if (@($listeners | Where-Object { $_.LocalAddress -notin @('127.0.0.1','::1') }).Count -gt 0) { throw 'Application must listen on loopback addresses only.' }
     $pids=@($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
     if ($pids.Count -ne 1) { throw 'Expected exactly one localhost listener process.' }
     $appProcess=Get-CimInstance Win32_Process -Filter "ProcessId=$($pids[0])"
-    if ($appProcess.Name -ne 'dotnet.exe' -or $appProcess.CommandLine.IndexOf($expectedDll,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    $frameworkHosted=$appProcess.Name -ieq 'dotnet.exe' -and $appProcess.CommandLine -match ('(?i)^\s*(?:"[^"]+"|\S+)\s+(?:exec\s+)?"' + [Regex]::Escape($expectedDll) + '"(?:\s|$)')
+    if ($appProcess.ExecutablePath -ine $apphost -and !$frameworkHosted) {
         throw 'Listener does not use this repository Debug DLL.'
     }
     $parents=@(); $current=$appProcess
@@ -35,6 +41,8 @@ try {
     @{
         pid=[int]$appProcess.ProcessId
         processStartUtc=$appProcess.CreationDate.ToUniversalTime().ToString('o')
+        framework=$properties.TargetFramework
+        executable=$appProcess.ExecutablePath
         projectDll=[IO.Path]::GetFullPath($expectedDll)
         dllSha256=(Get-FileHash -LiteralPath $expectedDll -Algorithm SHA256).Hash
         envSha256=(Get-FileHash -LiteralPath $expectedEnv -Algorithm SHA256).Hash

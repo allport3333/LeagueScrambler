@@ -35,7 +35,7 @@ public sealed partial class RotatingPairsSeason
     public sealed record HistoryGame(int Number,int Rotation,string[] Side,string[] Opponents,int? Score,int? OpponentScore,
         int? Points,bool? Won,string Status);
     public sealed record HistoryCourt(int Week,string Date,int Number,bool ScheduleColumn,string Slot,string SourceSheet,
-        Performance Credit,HistoryGame[] Games);
+        Performance Credit,HistoryGame[] Games,string Playoff = null);
     public IEnumerable<HistoryCourt> PairCourts(int pairId, Standing standing)
     {
         int weekNumber = 0;
@@ -63,7 +63,18 @@ public sealed partial class RotatingPairsSeason
                             (left?rotation.Right:rotation.Left).Select(id=>names[id]).ToArray(),left?game?.Left:game?.Right,
                             left?game?.Right:game?.Left,result?.Points,result?.Won,status));
                     }
-                yield return new(weekNumber,week.Date,court.Number,court.ScheduleColumn,court.Slot,court.SourceSheet,credit,games.ToArray());
+                string playoff = null;
+                if (week.Purpose=="Playoff") {
+                    var stage=court.PlayoffStage;
+                    var format=PlayoffOwner(week)?.Bracket.FirstOrDefault(d=>d.Format.Division==court.Seats[0].Division)?.Format;
+                    playoff = stage==null || format==null ? "Playoff" : stage==format.Rounds.Length-1 ? "Championship" :
+                        stage==0 ? "Opening round" : stage==format.Rounds.Length-2 ? "Semifinals" : $"Playoff round {stage+1}";
+                    var detail=games.Where(g=>g.Points.HasValue).ToArray();
+                    int points=detail.Sum(g=>g.Points.Value);
+                    credit=new(week.Date,court.Number,court.Slot,points,detail.Count(g=>g.Won==true),detail.Count(g=>g.Won==false),
+                        detail.Length,points,"Playoff scorecard",court.ScheduleColumn);
+                }
+                yield return new(weekNumber,week.Date,court.Number,court.ScheduleColumn,court.Slot,court.SourceSheet,credit,games.ToArray(),playoff);
             }
         }
     }

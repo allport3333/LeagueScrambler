@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Allport_s_League_Scrambler.Services;
+
+public sealed partial class RotatingPairsSeason
+{
+    internal void ChangePlayoff(Week day, PairsCommand cmd)
+    {
+        Require(day?.Purpose == "Playoff", "Select a playoff date.");
+        var owner = PlayoffOwner(day) ?? day;
+        int stage = cmd.PlayoffStage;
+        if (cmd.Action == "playoff-format")
+        {
+            if (owner.Courts.Count > 0 && owner.Bracket == null)
+            {
+                Require(cmd.Confirm && owner.Status == "Draft" && owner.PreviouslyPublished != true && owner.Courts.All(c => !c.Protected),
+                    "Confirm replacement of the existing unscored draft courts to set up this playoff.");
+                owner.Courts.Clear();
+            }
+            ConfigurePlayoffs(owner, cmd.Formats);
+            return;
+        }
+        Require(owner.Bracket != null, "Save the playoff format and qualified pairs first.");
+        var divisions = owner.Bracket.Where(d => cmd.Division == null || d.Format.Division == cmd.Division).ToArray();
+        Require(divisions.Length > 0, "Choose a playoff division.");
+        if (cmd.Action == "playoff-clear")
+        {
+            Require(cmd.Confirm && owner.Bracket.All(d => d.Published < 0) && owner.Courts.All(c => !c.Protected), "Only an unpublished, unscored playoff can be cleared.");
+            owner.Courts.Clear(); owner.Bracket = null; owner.SchedulingStep = 2; return;
+        }
+        Require(divisions.All(d => stage >= 0 && stage < d.Format.Rounds.Length), "Choose a configured playoff stage.");
+        if (cmd.Action == "playoff-generate") { GeneratePlayoffs(owner, divisions, stage); return; }
+        if (cmd.Action == "playoff-rules")
+        {
+            Require(divisions.Length == 1 && cmd.Formats is { Length: 1 }, "Select a single division to adjust.");
+            var d = divisions[0]; var original = d.Format; var revised = cmd.Formats[0];
+            Require(revised != null && revised.Division == original.Division && revised.Seeds != null && revised.Seeds.SequenceEqual(original.Seeds) &&
+                revised.Rounds != null && revised.Rounds.Length > d.Generated, "Retain the qualified field and all existing stages.");
+            if (d.Generated >= 0)
+            {
+                Require(revised.ByeOrder == original.ByeOrder && revised.TieBreaker == original.TieBreaker && revised.WildcardOrder == original.WildcardOrder,
+                    "The saved tie, bye and wildcard policies apply to all generated stages.");
+                for (int i = 0; i <= d.Generated; i++)
+                {
+                    var a = original.Rounds[i]; var b = revised.Rounds[i];
+                    Require(b != null && a.Date == b.Date && a.Byes == b.Byes && a.Advance == b.Advance && a.Wildcards == b.Wildcards &&
+                        b.Slots != null && a.Slots.SequenceEqual(b.Slots), "Withdraw an unscored stage before changing its rules. Scored stages are protected.");
+                }
+            }
+            ValidatePlayoffFormat(owner, owner.Bracket.Select(other => other == d ? revised : other.Format).ToArray());
+            d.Format = revised; d.GenerationIssue = null; PruneEmptyPlayoffDates(owner); return;
+        }
+        if (cmd.Action == "playoff-times")
+        {
+            Require(divisions.Length == 1 && divisions[0].Generated < stage, "Change the time before generating that stage.");
+            var d = divisions[0]; var formats = owner.Bracket.Select(b => b.Format).ToArray();
+            var rounds = d.Format.Rounds.ToArray(); rounds[stage] = rounds[stage] with { Date = cmd.NewDate, Slots = cmd.StageSlots };
+            var updated = d.Format with { Rounds = rounds }; formats[Array.IndexOf(owner.Bracket, d)] = updated;
+            ValidatePlayoffFormat(owner, formats);
+            d.Format = updated; d.GenerationIssue = null; PruneEmptyPlayoffDates(owner); return;
+        }
+        Require(divisions.All(d => d.Generated == stage), "Select the current generated stage.");
+        if (cmd.Action == "playoff-publish")
+        {
+            ValidatePlayoffFormat(owner, owner.Bracket.Select(d => d.Format).ToArray());
+            foreach (var d in divisions)
+            {
+                Require(d.Published < stage, "This stage is already published.");
+                ValidatePlayoffStage(owner, d, stage);
+                var session = Weeks.Single(w => w.Date == d.Format.Rounds[stage].Date);
+                session.Status = "Published"; session.PreviouslyPublished = true; d.Published = stage;
+            }
+            return;
+        }
+        Require(divisions.Length == 1, "Choose one division.");
+        var div = divisions[0]; var round = div.Format.Rounds[stage];
+        if (cmd.Action == "playoff-withdraw")
+        {
+            var date = Weeks.Single(w => w.Date == round.Date);
+            var withdraw = date.Courts.Where(c => c.PlayoffStage == stage && c.Seats[0].Division == div.Format.Division).ToArray();
+            Require(cmd.Confirm && withdraw.Length > 0 && withdraw.All(c => !c.Protected), "Only an explicitly selected unscored stage can be withdrawn.");
+            date.Courts.RemoveAll(withdraw.Contains);
+            div.Generated = stage - 1; div.Published = Math.Min(div.Published, stage - 1);
+            if (date.Courts.Count == 0) date.Status = "Draft";
+            return;
+        }
+        if (cmd.Action == "playoff-tie")
+        {
+            var decision = PlayoffResults(owner, div).SelectMany(s => s.Ties).FirstOrDefault(t => t.Key == cmd.Tie);
+            Require(decision != null && cmd.Ids != null && decision.Ids.Order().SequenceEqual(cmd.Ids.Order()),
+                "Select the authorized finishing order for all tied pairs.");
+            div.Decisions[cmd.Tie] = cmd.Ids;
+            AdvancePlayoffs(Weeks.Single(w => w.Date == round.Date)); return;
+        }
+        Require(cmd.Action == "playoff-edit" && cmd.Assignments != null, "Choose a playoff assignment to edit.");
+        var week = Weeks.Single(w => w.Date == round.Date);
+        var old = week.Courts.Where(c => c.PlayoffStage == stage && c.Seats[0].Division == div.Format.Division).ToArray();
+        Require(cmd.Assignments.Length == old.Length && cmd.Assignments.All(a => a?.Ids?.Length == 4 && a.Ids.All(div.Format.Seeds.Contains) && round.Slots.Contains(a.Slot)),
+            "Keep four qualified pairs on every court and choose a stage start time.");
+        var retained = old.Where(c => cmd.Assignments.Any(a => a.Number == c.Number && a.Slot == c.Slot && a.Ids.SequenceEqual(c.Seats.Select(s => s.PairId)))).ToArray();
+        Require(old.Except(retained).All(c => !c.Protected), "A scored or protected playoff court cannot be moved.");
+        foreach (var c in old.Except(retained)) week.Courts.Remove(c);
+        foreach (var edit in cmd.Assignments.Where(a => !retained.Any(c => c.Number == a.Number && c.Slot == a.Slot && a.Ids.SequenceEqual(c.Seats.Select(s => s.PairId)))))
+        {
+            Require(!week.Courts.Any(c => c.Number == edit.Number && c.Slot == edit.Slot), "This court and time are already assigned.");
+            var court = Assignment(week, edit.Number, edit.Slot, edit.Ids, stage);
+            court.Generated = false;
+            ValidateBooking(week, court); week.Courts.Add(court);
+        }
+        ValidatePlayoffStage(owner, div, stage);
+    }
+
+    private void PruneEmptyPlayoffDates(Week owner)
+    {
+        foreach (var day in Weeks.Where(w => w.PlayoffRoot == owner.Date && w.Courts.Count == 0)) day.Status = "Draft";
+        Weeks.RemoveAll(w => w.PlayoffRoot == owner.Date && w.Courts.Count == 0 && w.OfficialPoints.Count == 0 &&
+            w.Availability.Count == 0 && w.OpenCourts == null && !owner.Bracket.Any(d => d.Format.Rounds.Any(r => r.Date == w.Date)));
+    }
+
+    public sealed class AdvancementChange(string message, bool canReset, bool canKeep = false) : ArgumentException(message)
+    {
+        public bool CanReset => canReset;
+        public bool CanKeep => canKeep;
+    }
+    internal void CheckPlayoffCorrection(Week day, Dictionary<string, PlayoffResult[]> before, bool reset, bool keep)
+    {
+        var owner = PlayoffOwner(day);
+        if (owner == null || before == null) return;
+        Require(!reset || !keep, "Choose a single resolution for the affected playoff courts.");
+        foreach (var div in owner.Bracket)
+        {
+            var results = PlayoffResults(owner, div);
+            for (int i = 1; i <= div.Generated; i++)
+            {
+                var result = results[i];
+                var courts = results.Skip(i).SelectMany(stage => stage.Courts.Select(c =>
+                    Weeks.Single(w => w.Date == div.Format.Rounds[stage.Stage].Date).Courts.Single(saved => saved.Number == c.Number && saved.Slot == c.Slot))).ToList();
+                var existing = result.Courts.SelectMany(c => c.Places.Select(p => p.Id)).Order().ToArray();
+                var eligible = result.Entrants.Except(result.Byes).Order().ToArray();
+                var former = before[div.Format.Division][i];
+                bool decided = results[i - 1].Ready && result.Ties.All(t => !t.Key.Contains("/byes/"));
+                if (decided && existing.SequenceEqual(eligible) && former.Byes.Order().SequenceEqual(result.Byes.Order())) continue;
+                bool protectedCourt = courts.Any(c => c.Protected);
+                string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(id => Pairs.Single(p => p.Id == id).Name));
+                var message = $"{div.Format.Division} stage {i + 1} qualification changes. Previously assigned: {Names(existing)}. " +
+                    (eligible.Length > 0 ? "Revised field: " + Names(eligible) + ". " : "Qualification needs completed results or a tie decision. ");
+                if (former.Byes.Length > 0 || result.Byes.Length > 0) message += "Prior byes: " + Names(former.Byes) + ". Revised byes: " + Names(result.Byes) + ". ";
+                bool canKeep = decided && div.Published >= i;
+                if (keep && canKeep)
+                {
+                    div.FieldRulings[i] = new(former.Entrants, former.Byes, result.Entrants, result.Byes);
+                    results = PlayoffResults(owner, div);
+                    continue;
+                }
+                if (protectedCourt || !reset) throw new AdvancementChange(message + (protectedCourt ?
+                    " A downstream court has scores or attendance. Its saved results are protected." :
+                    " Confirm to withdraw the affected unscored assignments before regenerating."), !protectedCourt, canKeep);
+                foreach (var week in Weeks) week.Courts.RemoveAll(c => courts.Contains(c));
+                foreach (var key in div.FieldRulings.Keys.Where(k => k >= i).ToArray()) div.FieldRulings.Remove(key);
+                PruneEmptyPlayoffDates(owner);
+                div.Generated = i - 1; div.Published = Math.Min(div.Published, i - 1);
+                foreach (var key in div.Decisions.Keys.Where(k => int.Parse(k.Split('/')[0]) >= i).ToArray()) div.Decisions.Remove(key);
+                break;
+            }
+        }
+    }
+}
+
