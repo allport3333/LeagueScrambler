@@ -9,7 +9,7 @@ import { firstValueFrom } from 'rxjs';
 import { PageLoadingComponent } from '../page-loading.component';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
-import { ScheduleBookings, sharedRoster } from './schedule-bookings';
+import { availabilityConflicts, ScheduleBookings, sharedRoster } from './schedule-bookings';
 import { View } from './rotating-pairs';
 
 interface DraftCourt { number: number; slot: string; ids: number[]; locked: boolean; column: boolean; }
@@ -36,16 +36,21 @@ export class SchedulingComponent {
   message = '';
   purpose = '';
   schedulable: number | null = null;
+  confirmedAvailable: number | null = null;
   previewMessage = '';
   private previewVersion = 0;
   async preview() {
     const version = ++this.previewVersion;
     this.schedulable = null;
+    this.confirmedAvailable = null;
     this.previewMessage = '';
     try {
-      const result = await firstValueFrom(this.http.post<{schedulable:number}>(this.endpoint+'/schedule-preview',
+      const result = await firstValueFrom(this.http.post<{available:number;schedulable:number}>(this.endpoint+'/schedule-preview',
         {date:this.date, revision:this.data.revision, availability:this.activeAvailability()}));
-      if (version === this.previewVersion) this.schedulable = result.schedulable;
+      if (version === this.previewVersion) {
+        this.confirmedAvailable = result.available;
+        this.schedulable = result.schedulable;
+      }
     } catch (e) { if (version === this.previewVersion) this.previewMessage = this.failure(e); }
   }
   activeAvailability() {
@@ -81,7 +86,7 @@ export class SchedulingComponent {
   get immutable() { return !!this.week && this.week.status !== 'Draft'; }
   get settings() { return this.data.season.settings; }
   get pairs() { return this.data.season.pairs.filter(p => p.active); }
-  get available() { return this.pairs.filter(p => p.first && p.second && this.times(p.id).length); }
+  get availableCount() { return this.confirmedAvailable ?? this.pairs.filter(p => this.times(p.id).length).length; }
   get numbers() { return Array.from({length: this.settings.courts}, (_, i) => i + 1); }
   get slots() { return this.settings.slots; }
   get capacityCount() { return Object.values(this.capacity).reduce((a,b) => a + b.length, 0); }
@@ -101,19 +106,25 @@ export class SchedulingComponent {
   slotCount(slot: string) { return this.rows.filter(r => r.slot === slot).length; }
   divisionCount(label: string) { return this.rows.filter(r => this.grouping(r) === label).length; }
   name(id: number) { return this.data.season.pairs.find(p => p.id === id)?.name; }
-  times(id: number) { return this.availability[id] ?? this.slots; }
+  times(id: number) { return this.slots.filter(t => !this.availability[id] || this.availability[id].includes(t)); }
   why(id: number) {
-    const pair = this.pairs.find(p => p.id === id);
-    if (!pair.first || !pair.second) return 'Roster incomplete';
     if (!this.times(id).length) return 'Unavailable';
+    if (this.purpose === 'Playoff') return 'Awaiting a manual playoff assignment';
     if (this.purpose === 'Split' && !this.division(id)) return 'Division unconfirmed';
-    const usable = this.times(id).filter(slot => (this.capacity[slot]?.length ?? 0) > 0);
-    if (!usable.length) return 'No open court at an available time';
-    const sharedConflicts = this.bookings.unavailableTimes(id,usable);
-    if (sharedConflicts.length === usable.length) return [...new Set(sharedConflicts)].join(' · ');
-    const full = usable.every(slot => this.rows.filter(r => r.slot === slot).length >= this.capacity[slot].length);
-    return (full ? 'Court capacity reached at ' : 'Outside the current four-pair groups at ') +
-      usable.join(' / ') + (this.purpose === 'Split' ? ' · ' + this.division(id) : '');
+    const bookings = this.bookings;
+    const division = this.purpose === 'Split' ? this.division(id) : '';
+    const bench = this.unscheduled.filter(p => !division || this.division(p.id) === division);
+    return this.times(id).map(slot => {
+      const capacity = this.capacity[slot]?.length ?? 0;
+      if (!capacity) return slot+' has no open courts.';
+      const [conflict] = bookings.unavailableTimes(id,[slot]);
+      if (conflict) return slot+' overlaps another booking. '+conflict+'.';
+      if (this.slotCount(slot)>=capacity) return 'All court openings at '+slot+' are assigned.';
+      const count = bench.filter(p => this.times(p.id).includes(slot) && !bookings.unavailableTimes(p.id,[slot]).length).length;
+      if (count<4) return slot+' has '+count+' unassigned '+(division ? division+' ' : '')+
+        (count===1?'pair':'pairs')+' available. A court needs four.';
+      return 'No compatible group of four found at '+slot+' with the existing assignments.';
+    }).join(' ');
   }
   get issues() {
     const used = new Set<number>(), courts = new Set<string>(), issues = new Set<string>();
@@ -125,15 +136,14 @@ export class SchedulingComponent {
       for (const id of ids) {
         if (used.has(id)) issues.add('A permanent pair appears twice.');
         used.add(id);
-        const pair = this.data.season.pairs.find(p => p.id === id);
-        if (!this.immutable && (!pair?.first || !pair.second)) issues.add(this.name(id) + ' needs two verified player identities before publishing.');
-        if (!this.immutable && !row.locked && !this.times(id).includes(row.slot)) issues.add(this.name(id) + ' is unavailable at ' + row.slot + '.');
       }
       if (!this.immutable && !row.locked && !this.capacity[row.slot]?.includes(row.number)) issues.add('An assignment uses a closed court.');
       if (!this.immutable && this.purpose === 'Split' && (!this.divisions || new Set(ids.map(id => this.division(id))).size > 1))
         issues.add('Split courts require pairs from one confirmed division.');
     }
-    return [...issues, ...this.bookings.conflicts()];
+    const unavailable = this.immutable ? [] : availabilityConflicts(this.rows.filter(r=>!r.locked),
+      (id,slot)=>this.times(id).includes(slot),id=>this.name(id));
+    return [...issues, ...unavailable, ...this.bookings.conflicts()];
   }
   async load() {
     const token = ++this.generation;
@@ -155,10 +165,15 @@ export class SchedulingComponent {
     finally { if (token === this.generation) this.loading = false; }
   }
   restore() {
+    ++this.previewVersion;
+    this.confirmedAvailable = this.schedulable = null;
+    this.previewMessage = '';
     this.improveRows.clear();
     this.availability = structuredClone(this.week?.availability ?? {});
-    this.capacity = structuredClone(this.week?.openCourts ?? Object.fromEntries(this.slots.map(t => [t, this.numbers])));
-    this.purpose = this.week?.purpose ?? this.data.nextCalendarWeek?.purpose ?? 'Seeding';
+    const openings = this.week?.openCourts;
+    this.capacity = Object.fromEntries(this.slots.map(t => [t,this.numbers.filter(n=>!openings || openings[t]?.includes(n))]));
+    this.purpose = this.week?.purpose ?? this.data.calendar?.find(w => w.date === this.date)?.purpose ??
+      (this.data.nextCalendarWeek?.date === this.date ? this.data.nextCalendarWeek.purpose : 'Seeding');
     this.rows = [...(this.week?.courts ?? [])].sort((a,b) => a.slot.localeCompare(b.slot) || a.number-b.number)
       .map(c => ({number:c.number, slot:c.slot, locked:c.protected, column:c.scheduleColumn, ids:c.draftPositions?.slice() ?? this.positions.map(i => c.seats[i]?.pairId || 0)}));
     this.dirty = false;

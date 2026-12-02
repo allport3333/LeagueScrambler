@@ -324,6 +324,10 @@
             @if (manager && week && ['Draft', 'Published'].includes(week.status)) {
               <section>
                 <h2>Schedule Builder</h2>
+                @if(unavailableAssignments.length){<ul role="alert">@for(item of unavailableAssignments;track item){<li>{{item}}</li>}</ul>}
+                @let review=scheduledIdentityReview;
+                @if(review.length){<details><summary>Review {{review.length}} possible shared-player overlaps</summary>
+                  <ul>@for(item of review;track item){<li>{{item}}</li>}</ul></details>}
                 <details>
                   <summary>Available courts and times</summary>
                   @for (t of data.season.settings.slots; track t) {
@@ -367,7 +371,8 @@
                   </button>
                 </details>
                 <div class="toolbar">
-                  <button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>
+                  @if(week.purpose==='Playoff'){<p>Choose the playoff assignments in the court editor.</p>}
+                  @else{<button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>}
                 </div>
                 @if(week?.status==='Draft' && week?.purpose!=='Playoff' && eligibleDraftCourts.length){
                   <details><summary>Improve draft court encounters</summary>

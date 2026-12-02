@@ -3,10 +3,17 @@ import { View, Week } from './rotating-pairs';
 export interface CourtSelection { number: number; slot: string; ids: number[]; }
 interface Booking { id: number; pairId: number; pair: string; date: string; slot: string; number: number; minutes: number; }
 
+export function availabilityConflicts(rows: CourtSelection[], available: (id:number,slot:string)=>boolean, name:(id:number)=>string) {
+  return rows.flatMap(row => row.ids.filter(id=>id && !available(id,row.slot)).map(id=>
+    name(id)+' is unavailable at '+row.slot+' on court '+row.number+'.'));
+}
+
 export function sharedRoster(view: View) {
   const owners = new Map<number,string[]>();
   for (const p of view.season.pairs.filter(pair => pair.active)) {
-    for (const id of [p.first,p.second].filter(Boolean)) owners.set(id,[...(owners.get(id) ?? []),p.name]);
+    const source=view.season.importedRoster?.[p.id];
+    for (const id of [p.first ?? source?.first,p.second ?? source?.second].filter(Boolean))
+      owners.set(id,[...(owners.get(id) ?? []),p.name]);
   }
   return [...owners].filter(([,pairs]) => pairs.length > 1).map(([id,pairs]) =>
     ({ id, player:view.players.find(p => p.id === id)?.name ?? 'Player #'+id, pairs }));
@@ -15,6 +22,7 @@ export function sharedRoster(view: View) {
 // Instant feedback while editing. Every save and publication also validates the authoritative snapshot.
 export class ScheduleBookings {
   private bookings: Booking[] = [];
+  private sourceMembers: (Booking & { sourceName: string })[] = [];
   private duration: number;
   private names = new Map<number,string>();
   constructor(private view: View, private week: Week, selections: CourtSelection[], removed?: {date:string; slot:string; number:number}) {
@@ -32,10 +40,15 @@ export class ScheduleBookings {
           const pair = view.season.pairs.find(p => p.id === pairId);
           const seat = court?.seats.find(s => s.pairId === pairId);
           const members = !current || court?.protected ? seat : pair;
-          const source = court?.sourceSheet ? view.season.importedRoster?.[pairId] : undefined;
-          for (const id of [members?.first ?? source?.first,members?.second ?? source?.second].filter(Boolean))
-            this.bookings.push({id,pairId,pair:seat?.name ?? pair?.name,date:other.date,slot:row.slot,number:row.number,
-              minutes:other.sessionMinutes ?? view.season.settings.sessionMinutes ?? 90});
+          const source = court?.sourceSheet || current && !court?.protected ? view.season.importedRoster?.[pairId] : undefined;
+          for (const position of ['first','second'] as const) {
+            const id = members?.[position] ?? source?.[position];
+            const entry = {id,pairId,pair:seat?.name ?? pair?.name,date:other.date,slot:row.slot,number:row.number,
+              minutes:other.sessionMinutes ?? view.season.settings.sessionMinutes ?? 90};
+            if (id) this.bookings.push(entry);
+            const sourceName = view.season.importedRoster?.[pairId]?.[position === 'first' ? 'firstName' : 'secondName']?.trim();
+            if (sourceName) this.sourceMembers.push({...entry,sourceName});
+          }
         }
       }
     }
@@ -57,9 +70,25 @@ export class ScheduleBookings {
     }
     return [...warnings];
   }
+  identityReview() {
+    const warnings = new Set<string>();
+    for (const [index,member] of this.sourceMembers.entries()) {
+      for (const other of this.sourceMembers.slice(0,index)) {
+        if (member.pairId === other.pairId || member.id && other.id ||
+            member.date !== this.week.date && other.date !== this.week.date ||
+            member.sourceName.toLowerCase() !== other.sourceName.toLowerCase()) continue;
+        if (this.overlaps(member.date,member.slot,member.minutes,other)) {
+          warnings.add(member.sourceName+' appears on '+other.pair+' ('+other.slot+') and '+member.pair+' ('+member.slot+
+            '). Confirm whether these overlapping assignments involve the same person.');
+        }
+      }
+    }
+    return [...warnings];
+  }
   unavailableTimes(pairId:number,slots:string[]) {
     const p = this.view.season.pairs.find(p => p.id === pairId);
-    return slots.map(slot => this.bookings.find(b => b.pairId !== pairId && (b.id === p?.first || b.id === p?.second) &&
+    const source=this.view.season.importedRoster?.[pairId];
+    return slots.map(slot => this.bookings.find(b => b.pairId !== pairId && (b.id === (p?.first ?? source?.first) || b.id === (p?.second ?? source?.second)) &&
       this.overlaps(this.week.date,slot,this.duration,b))).filter(Boolean).map(b => this.description(b));
   }
 }

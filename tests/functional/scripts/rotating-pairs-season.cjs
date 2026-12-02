@@ -300,15 +300,13 @@ module.exports = async function season({
   assert.deepEqual(await assigned(),courts,'One selected court and no bench should preserve all assignments.');
   const c = courts[0],
     ids = c.seats.map((s) => s.pairId);
-  const rejected = await post(endpoint, {
-    action: 'availability',
-    revision: (await read()).revision,
-    date,
-    availability: { [ids[3]]: [] },
-  });
+  await change('availability',{date,availability:{[ids[3]]:[]}});
+  const rejected = await post(endpoint, {action:'publish', revision:(await read()).revision, date});
   assert.equal(rejected.status(), 400);
-  assert.ok((await rejected.json()).message.includes('Court ' + c.number + ' at ' + c.slot));
+  assert.ok((await rejected.json()).message.includes('unavailable at ' + c.slot));
+  assert.deepEqual(await assigned(),courts);
   await goto('management', 'Schedule', date);
+  await expect(page.getByRole('alert')).toContainText('unavailable at '+c.slot+' on court '+c.number);
   const manual = page.locator('details').filter({has:page.getByText('Manual court assignments',{exact:true})});
   const editFourth = async (name) => {
     if (await manual.getAttribute('open') === null) await manual.locator('summary').click();
@@ -322,6 +320,8 @@ module.exports = async function season({
   await goto('management', 'Schedule', date);
   await editFourth((await read()).season.pairs.find(p=>p.id===ids[3]).name);
   await command('publish',()=>button('Publish Schedule').click());
+  const publishedConflict=await post(endpoint,{action:'availability',revision:(await read()).revision,date,availability:{[ids[3]]:[]}});
+  assert.equal(publishedConflict.status(),400);
   assert.deepEqual(
     (await assigned()).filter((x) => x.number !== c.number || x.slot !== c.slot),
     courts.slice(1),

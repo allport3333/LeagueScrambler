@@ -17,7 +17,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
-import { ScheduleBookings } from './schedule-bookings';
+import { availabilityConflicts, ScheduleBookings } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { Router } from '@angular/router';
 import { PageLoadingComponent } from '../page-loading.component';
@@ -567,6 +567,14 @@ export class RotatingPairsComponent implements OnInit {
     rows.push({number:this.number,slot:this.slot,ids:this.assignment});
     const removed = this.originCourt && { date: this.date, number: this.originCourt.number, slot: this.originCourt.slot };
     return new ScheduleBookings(this.data,week,rows,removed).conflicts();
+  }
+  get scheduledIdentityReview() {
+    const rows = this.courts.map(c => ({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
+    return new ScheduleBookings(this.data,this.week,rows).identityReview();
+  }
+  get unavailableAssignments() {
+    const rows = this.courts.filter(c=>!c.protected).map(c=>({slot:c.slot,number:c.number,ids:c.seats.map(s=>s.pairId)}));
+    return availabilityConflicts(rows,(id,slot)=>this.available(id,slot),id=>this.pairName(id));
   }
   editCourt(c: Court) {
     this.originCourt = c;

@@ -155,8 +155,15 @@ public sealed partial class RotatingPairsSeason
         return result.Select(row => row with { DivisionRank = divisionRanks.TryGetValue(row.Id, out var place) ? place : null }).ToArray();
     }
     private static double? Ratio(int n, int d) => d == 0 ? null : (double)n / d;
-    public bool Available(Week w, Pair pair, string slot) => pair.Active && pair.First.HasValue && pair.Second.HasValue &&
+    public bool Available(Week w, Pair pair, string slot) => pair.Active && Settings.Slots.Contains(slot) &&
         (!w.Availability.TryGetValue(pair.Id, out var available) || available.Contains(slot));
+    private Pair SchedulingRoster(Pair pair)
+    {
+        if (pair.First.HasValue && pair.Second.HasValue || !ImportedRoster.TryGetValue(pair.Id,out var source)) return pair;
+        return pair with {First=pair.First ?? source.First, Second=pair.Second ?? source.Second};
+    }
+    public bool FitsAvailability(Week w, Court court) => court.Seats.All(seat =>
+        Pairs.Find(p => p.Id == seat.PairId) is { } pair && Available(w, pair, court.Slot));
     public Court Assignment(Week week, int number, string slot, int[] ids)
     {
         Require(number >= 1 && number <= Settings.Courts && Settings.Slots.Contains(slot), "Choose a configured court and time.");
@@ -169,9 +176,9 @@ public sealed partial class RotatingPairsSeason
         var seats = ids.Select(id =>
         {
             var pair = Pairs.Find(p => p.Id == id);
-            Require(pair != null && pair.First.HasValue && pair.Second.HasValue,
-                $"Resolve both registered player identities for {pair?.Name ?? "this pair"} before scheduling.");
+            Require(pair != null, "Choose an existing permanent pair.");
             Require(Available(week, pair, slot), $"{pair.Name} is unavailable at {slot}.");
+            pair = SchedulingRoster(pair);
             return new Seat(id, pair.First, pair.Second, Division(id, week.Date), pair.Name);
         }).ToArray();
         Require(week.Purpose != "Split" || seats.All(s => s.Division != "") && seats.Select(s => s.Division).Distinct().Count() <= 1,
@@ -182,12 +189,7 @@ public sealed partial class RotatingPairsSeason
     }
     private void ValidateCourtPlayers(Week week, Court court)
     {
-        var seats = court.Seats.SelectMany(seat =>
-        {
-            var members = ScheduledMembers(court,seat);
-            return new[] { members.First,members.Second }.OfType<int>().Select(id => (Id:id, seat.Name));
-        });
-        var collision = seats.GroupBy(member => member.Id).FirstOrDefault(group => group.Count() > 1);
+        var collision = PlayerBookings(court, includeReplacements:false).GroupBy(member => member.Id).FirstOrDefault(group => group.Count() > 1);
         if (collision != null)
             throw new PlayerBookingConflict(collision.Key,collision.First().Name,collision.Last().Name,week.Date,court.Slot,court.Number,court.Number,court.Slot);
     }
@@ -222,12 +224,18 @@ public sealed partial class RotatingPairsSeason
     public IEnumerable<(string Date, Court Court)> OverlappingCourts(Week week, string slot) =>
         Weeks.Where(w => w.Date != week.Date && w.Status != "Cancelled").Append(week)
             .SelectMany(w => w.Courts.Where(c => Overlaps(week, slot, w, c.Slot)).Select(c => (w.Date, c)));
-    private IEnumerable<(int Id, string Name)> PlayerBookings(Court court)
+    private IEnumerable<(int Id, string Name)> PlayerBookings(Court court, bool includeReplacements=true)
     {
         foreach (var seat in court.Seats)
         {
             var m = ScheduledMembers(court, seat);
+            if (!court.Protected && Pairs.Find(p=>p.Id==seat.PairId) is {} current)
+            {
+                var roster = SchedulingRoster(current);
+                m = (roster.First,roster.Second);
+            }
             foreach (int id in new[] {m.First, m.Second}.OfType<int>()) yield return (id, seat.Name);
+            if (!includeReplacements) continue;
             foreach (var sub in court.Replacements.Where(r => r.Player.HasValue && (r.Original == m.First || r.Original == m.Second)))
                 yield return (sub.Player.Value, seat.Name);
         }
@@ -240,21 +248,22 @@ public sealed partial class RotatingPairsSeason
             $"{proposed} on court {nextCourt} at {nextSlot} needs a nonoverlapping time.";
     }
     private List<Court> BuildCandidate(Week week, RotatingPairsEncounters history, Dictionary<int,int> ranks,
-        Dictionary<int,int> tieOrder, string[] openSlots)
+        Dictionary<int,int> tieOrder, string[] openSlots, HashSet<int> sharedMembers = null)
     {
         var planned = new Week { Date = week.Date, Purpose = week.Purpose, Availability = week.Availability, OpenCourts = week.OpenCourts, SessionMinutes = Duration(week), Courts = [.. week.Courts] };
         var added = new List<Court>();
-        var slotCount = Pairs.ToDictionary(p => p.Id, p => openSlots.Count(t => Available(week, p, t)));
+        var roster = Pairs.Where(p=>p.Active).Select(SchedulingRoster).ToArray();
+        var slotCount = roster.ToDictionary(p => p.Id, p => openSlots.Count(t => Available(week, p, t)));
         foreach (var slot in openSlots)
             for (int n = 1; n <= Settings.Courts; n++)
             {
                 if (week.OpenCourts != null && !(week.OpenCourts.GetValueOrDefault(slot)?.Contains(n) ?? false)) continue;
-                if (Pairs.Count(p => p.Active) - planned.Courts.Sum(c => c.Seats.Length) < 4) return added;
+                if (roster.Length - planned.Courts.Sum(c => c.Seats.Length) < 4) return added;
                 var overlapping = OverlappingCourts(planned, slot).Select(entry => entry.Court).ToArray();
                 if (overlapping.Any(c => c.Number == n && (!c.ScheduleColumn || c.Slot == slot))) continue;
                 var used = planned.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).ToHashSet();
-                var booked = overlapping.SelectMany(PlayerBookings).Select(member => (int?)member.Id).ToHashSet();
-                var candidates = Pairs.Where(p => Available(week, p, slot) && !used.Contains(p.Id) && !booked.Contains(p.First) && !booked.Contains(p.Second));
+                var booked = overlapping.SelectMany(c=>PlayerBookings(c)).Select(member => (int?)member.Id).ToHashSet();
+                var candidates = roster.Where(p => Available(week, p, slot) && !used.Contains(p.Id) && !booked.Contains(p.First) && !booked.Contains(p.Second));
                 foreach (var division in candidates.GroupBy(p => week.Purpose == "Split" ? Division(p.Id, week.Date) : "All")
                     .OrderByDescending(group => group.Count(p => slotCount[p.Id] == 1)))
                 {
@@ -262,8 +271,12 @@ public sealed partial class RotatingPairsSeason
                     var chosen = new List<Pair>();
                     while (chosen.Count < 4)
                     {
-                        var next = division.Where(p => chosen.All(q => p.First != q.First && p.First != q.Second && p.Second != q.First && p.Second != q.Second))
+                        var next = division.Where(p => chosen.All(q => p.Id != q.Id &&
+                            !(p.First.HasValue && (p.First == q.First || p.First == q.Second)) &&
+                            !(p.Second.HasValue && (p.Second == q.First || p.Second == q.Second))))
                             .OrderBy(p => slotCount[p.Id])
+                            .ThenByDescending(p => sharedMembers != null && (p.First is int first && sharedMembers.Contains(first) ||
+                                p.Second is int second && sharedMembers.Contains(second)))
                             .ThenBy(p => week.Purpose == "Position" ? ranks[p.Id] : 0)
                             .ThenBy(p => chosen.Select(q => history.Count(p.Id,q.Id)).DefaultIfEmpty().Max())
                             .ThenBy(p => chosen.Sum(q => history.Count(p.Id,q.Id)))

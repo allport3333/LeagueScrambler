@@ -143,7 +143,8 @@ internal static class RotatingPairsChecks
         Check(season.Standings().Where(s => s.Tie == tie).Select(s => s.Id).SequenceEqual(ordered), "Physical roll-off order");
         week = season.Weeks.Last();
         Apply(new() { Action = "capacity", Date = week.Date, OpenCourts = new() { ["20:30"] = [2] } });
-        Act("suggest");
+        Reject(() => Act("suggest"));
+        Apply(new() { Action = "assignment", Date = week.Date, Court = 2, Slot = "20:30", Ids = ids });
         Check(week.Courts.Single().Number == 2 && week.Courts.Single().Slot == "20:30", "Week-specific court availability");
         var playoff = week.Courts.Single();
         var playoffIds = playoff.Seats.Select(s => s.PairId).ToArray();

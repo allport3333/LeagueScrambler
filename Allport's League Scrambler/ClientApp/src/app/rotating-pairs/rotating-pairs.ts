@@ -96,6 +96,7 @@ export interface Standing {
 export interface View {
   viewerId: number;
   nextCalendarWeek?: { date: string; purpose: string };
+  calendar?: { date: string; purpose: string }[];
   attendance: Record<string, number[]>;
   ownPairs: number[];
   playDay: string;

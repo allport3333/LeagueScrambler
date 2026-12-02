@@ -220,14 +220,14 @@ public static class RotatingPairsOperations
                         "Move mixed-division assignments before switching to a Split round.");
                     w.Purpose = cmd.Purpose;
                 }
-                w.OpenCourts = cmd.OpenCourts;
+                w.OpenCourts = cmd.OpenCourts.ToDictionary(t => t.Key, t => t.Value.Distinct().Order().ToArray());
                 break;
             case "availability":
                 Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(s.Settings.Slots.Contains)), "Choose availability for active pairs and configured slots.");
                 foreach (var a in cmd.Availability)
                 {
                     var conflict = w.Courts.Find(c => c.Seats.Any(x => x.PairId == a.Key) && !a.Value.Contains(c.Slot));
-                    if (conflict != null)
+                    if (conflict != null && (w.Status != "Draft" || conflict.Protected))
                         throw new ArgumentException($"Move {s.Pairs.First(p => p.Id == a.Key).Name} off Court {conflict.Number} at {conflict.Slot} before changing availability.");
                     w.Availability[a.Key] = a.Value.Distinct().ToArray();
                 }
@@ -251,22 +251,16 @@ public static class RotatingPairsOperations
                 break;
             case "suggest":
                 Require(editable, "Select an open week.");
+                Require(w.Purpose != "Playoff", "Choose the playoff court assignments manually.");
+                Require(w.Courts.All(c => c.Protected || s.FitsAvailability(w,c)), "Adjust the draft courts affected by changed availability before generating more courts.");
                 var additions = s.Suggest(w);
-                Require(additions.Count > 0, "No additional four-pair courts fit the available slots and pairs.");
+                Require(additions.Count > 0 || w.Status == "Draft" && cmd.SchedulingStep.HasValue, "No additional four-pair courts fit the available slots and pairs.");
                 w.Courts.AddRange(additions); w.Status = "Draft";
                 break;
             case "publish":
                 Require(editable && w.Courts.Count > 0 && w.Courts.All(c => c.Seats.Length == 4), "Every published court needs four pairs.");
                 foreach (var existingCourt in w.Courts)
-                {
-                    foreach (var position in existingCourt.Seats)
-                    {
-                        var members = s.ScheduledMembers(existingCourt, position);
-                        Require(members.First.HasValue && members.Second.HasValue,
-                            $"Resolve both registered player identities for {position.Name} before publishing.");
-                    }
                     s.ValidateBooking(w, existingCourt);
-                }
                 foreach (var c in w.Courts.Where(c => !c.Protected))
                 {
                     var current = s.Assignment(w, c.Number, c.Slot, c.Seats.Select(x => x.PairId).ToArray());
@@ -316,7 +310,6 @@ public static class RotatingPairsOperations
                     var c = w.Courts.Find(v => v.Number == input.Number && v.Slot == input.Slot);
                     Require(c?.Seats.Length == 4 && input.Games?.Length == 6, "A scorecard requires a published court and six game positions.");
                     if (w.Status == "Recorded") Require(reason, "Record the source and reason for the historical score correction.");
-                    else Require(c.Seats.All(seat => seat.First.HasValue && seat.Second.HasValue), "Confirm the scheduled player identities before entering new scores.");
                     if (input.Attendance == null) changedScorecards.Add(c);
                     if (input.Attendance != null)
                     {

@@ -23,6 +23,7 @@
                   @if (!week && date) { <option [value]="date">{{date}} · Unscheduled</option> }
                 </select></label>
                 <label>Schedule another date<input type="date" [min]="settings.starts" [max]="settings.ends" [ngModel]="date" (ngModelChange)="selectDate($event)" /></label>
+                @if(!week && date){<label>Round type<select [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for(type of purposes;track type){<option>{{type}}</option>}</select></label>}
               </div>
               @if (data.nextCalendarWeek && data.nextCalendarWeek.date !== date) {
                 <button mat-stroked-button (click)="selectDate(data.nextCalendarWeek.date)">Schedule next week · {{data.nextCalendarWeek.date}}</button>
@@ -30,8 +31,9 @@
               <p>{{rows.length}} existing court assignments</p>
             }
             @case (2) {
-              <p>{{available.length}} of {{pairs.length}} pairs available · {{capacityCount*4}} court positions</p>
-              @if(schedulable != null){<p role="status">{{schedulable}} pairs fit on full courts with this availability.</p>}
+              <p>{{availableCount}} of {{pairs.length}} pairs available · {{capacityCount}} court openings ({{capacityCount*4}} pair positions)</p>
+              @if(purpose==='Playoff'){<p>Playoff court assignments are chosen manually.</p>}
+              @else if(schedulable != null){<p role="status">{{schedulable}} pairs fit on full courts with this availability.</p>}
               @if(previewMessage){<p role="alert">{{previewMessage}} <button mat-button (click)="preview()">Retry preview</button></p>}
               @if(sharedPlayers.length){<details open><summary>Shared players</summary><ul>
                 @for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}} need separate playing times.</li>}
@@ -42,11 +44,11 @@
                   @for (slot of slots; track slot) {<td><input type="checkbox" [attr.aria-label]="p.name+' at '+slot" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
                 </tr>}</tbody>
               </table>
-              @if (schedulable != null && available.length > schedulable) { <p>Some available pairs will need to sit out. You can continue with full four-pair courts.</p> }
+              @if (purpose!=='Playoff' && schedulable != null && availableCount > schedulable) { <p>The current proposal leaves {{availableCount-schedulable}} available pairs outside full courts.</p> }
             }
             @case (3) {
               <div class="toolbar"><label>Round type<select [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
-              <p>{{available.length}} available pairs · capacity for {{capacityCount*4}} pairs</p>
+              <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
                 <article><h3>{{slot}}</h3><div class="toolbar">@for (n of numbers; track n) {
                   <label><input type="checkbox" [checked]="capacity[slot]?.includes(n)" (change)="toggleCourt(slot,n,$any($event.target).checked)" />Court {{n}}</label>
@@ -54,13 +56,14 @@
               }
             }
             @case (4) {
-              <p>{{available.length}} available pairs · {{rows.length}} existing courts</p>
+              <p>{{availableCount}} available pairs · {{rows.length}} existing courts</p>
               @if(sharedPlayers.length){<details><summary>Shared players need separate {{week.sessionMinutes ?? settings.sessionMinutes ?? 90}}-minute sessions</summary>
                 <ul>@for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}}</li>}</ul>
               </details>}
+              @if(purpose==='Playoff'){<p>Continue to choose the playoff court assignments.</p>} @else{
               <p>Fill open courts using weekly availability, round rules and previous groupings. Existing court assignments stay in place.</p>
               <button mat-flat-button (click)="save('suggest',{},5)" [disabled]="purpose==='Split' && !divisions">Generate Suggested Schedule</button>
-              <p>Continue to review or assign courts manually.</p>
+              <p>Continue to review or assign courts manually.</p>}
             }
             @case (5) {
               <p>Choose a scheduled pair to swap positions. The order sets the six game rotations.</p>
@@ -112,7 +115,10 @@
               <a routerLink="/league-management" [queryParams]="{leagueId:id,view:'settings'}">Manage time slots in League Settings</a>
             }
           }
-          @if(step>=5 && issues.length){<ul role="alert">@for(issue of issues;track issue){<li>{{issue}}</li>}</ul>}
+          @if(step>=2 && issues.length){<ul role="alert">@for(issue of issues;track issue){<li>{{issue}}</li>}</ul>}
+          @if(week && step>=2 && !immutable){@let review=bookings.identityReview();
+            @if(review.length){<details><summary>Review {{review.length}} possible shared-player overlaps</summary>
+              <ul>@for(item of review;track item){<li>{{item}}</li>}</ul></details>}}
           <div class="toolbar">
             @if(step>1){<button mat-button (click)="navigate(immutable ? 1 : step-1)">Back</button>}
             @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}

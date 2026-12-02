@@ -51,22 +51,24 @@ public sealed partial class RotatingPairsSeason
 
     public List<Court> Suggest(Week week)
     {
+        if (week.Purpose == "Playoff") return [];
         var history = PriorEncounters(week);
         var ranks = Standings(week.Date).ToDictionary(r => r.Id, r => r.Rank);
         var fairness = new Fairness(week,history,ranks);
         var slots = Settings.Slots.Where(t => week.OpenCourts == null || week.OpenCourts.GetValueOrDefault(t)?.Length > 0).ToArray();
         var canonical = Pairs.ToDictionary(p => p.Id, p => p.Id);
         var best = BuildCandidate(week,history,ranks,canonical,slots);
-        // Playoff courts may have explicit purposes. Only fill open places using the existing order.
-        if (week.Purpose == "Playoff" || best.Count == 0 && Pairs.Count < 4) return best;
+        if (Pairs.Count < 4) return best;
         var quality = fairness.Evaluate(best);
+        var shared = Pairs.Where(p => p.Active).Select(SchedulingRoster).SelectMany(p => new[] {p.First,p.Second}).OfType<int>()
+            .GroupBy(id => id).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
         var trials = Math.Clamp(420 / Math.Max(1,Pairs.Count), 2, 16);
         for (int attempt = 1; attempt < trials; attempt++)
         {
             var random = new Random(113 * attempt);
             var priorities = Pairs.OrderBy(p => p.Id).ToDictionary(p => p.Id, p => random.Next());
             var order = slots.OrderBy(_ => random.Next()).ToArray();
-            var candidate = BuildCandidate(week,history,ranks,priorities,order);
+            var candidate = BuildCandidate(week,history,ranks,priorities,order,attempt % 2 == 1 ? shared : null);
             var score = fairness.Evaluate(candidate);
             if (score.CompareTo(quality) < 0) { best = candidate; quality = score; }
         }

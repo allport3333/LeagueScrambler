@@ -118,10 +118,22 @@ internal static class EncounterChecks
             }
             File.WriteAllText(Path.Combine(output,scope+"-"+division+".json"),JsonSerializer.Serialize(filtered,json));
         }
-        // Weekly simulations run entirely on a clone. Unresolved roster positions get unique synthetic
-        // identifiers only for these what-if tests; the actual shared player retains both memberships.
+        // Exercise the imported memberships as saved, including unresolved and shared members.
         var sim=JsonSerializer.Deserialize<RotatingPairsSeason>(raw)!;
-        sim.Pairs=sim.Pairs.Select(p=>p with {First=p.First??100000+p.Id*2,Second=p.Second??100001+p.Id*2}).ToList();
+        var december=sim.Weeks.Single(w=>w.Date=="2026-12-09");
+        if (december.Status=="Draft" && december.Purpose=="Position" && december.Availability.Count==0 &&
+            december.OpenCourts?.Values.Sum(c=>c.Length)==11 && december.Courts.Count==1 && december.Courts[0].Seats.Length==4)
+        {
+            var retained=JsonSerializer.Serialize(december.Courts[0]);
+            december.Courts.AddRange(sim.Suggest(december));
+            Check(december.Courts.Count==7 && december.Courts.SelectMany(c=>c.Seats).Select(s=>s.PairId).Distinct().Count()==28,
+                "Imported week lost eligible pairs with unresolved roster positions.");
+            foreach(var c in december.Courts)sim.ValidateBooking(december,c);
+            RotatingPairsOperations.Apply(sim,new(){Action="publish",Date=december.Date},[]);
+            Check(JsonSerializer.Serialize(december.Courts[0])==retained,"Generation changed the saved draft court.");
+            Console.WriteLine($"December 9 saved {december.Purpose} draft replay: 28 pairs published in memory with existing assignments retained.");
+            sim=JsonSerializer.Deserialize<RotatingPairsSeason>(raw)!;
+        }
         foreach (var mode in new[]{"Seeding","Split","Position","Interdivision"})
         {
             var wk=new Week{Date="2026-12-16",Purpose=mode,OpenCourts=new(){["19:00"]=[1,2,3,4],["20:30"]=[5,6,7]}};
@@ -129,6 +141,8 @@ internal static class EncounterChecks
             var clock=Stopwatch.StartNew(); wk.Courts=sim.Suggest(wk);
             Check(wk.Courts.Count==7,"Coverage decreased with equivalent openings.");
             foreach(var c in wk.Courts)sim.ValidateBooking(wk,c);
+            string Slot(string name)=>wk.Courts.Single(c=>c.Seats.Any(s=>s.Name==name)).Slot;
+            Check(Slot("Todd/Crissey")!=Slot("Brett/Crissey"),"Generated overlapping Crissey assignments.");
             var elapsed=clock.ElapsedMilliseconds;
             var history=From(sim.Weeks.Where(w=>string.CompareOrdinal(w.Date,wk.Date)<0));
             int High(IEnumerable<Court> courts) => courts.SelectMany(c=>Combinations(c.Seats.Select(s=>s.PairId))).Count(k=>history.Count(k.First,k.Second)>=3);

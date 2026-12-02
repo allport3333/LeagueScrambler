@@ -67,7 +67,37 @@ internal static class SharedPlayerSchedulingChecks
         Check(season.Suggest(week).Count==1,"One time slot double booked a shared member.");
         week.Courts.Add(season.Assignment(week,1,"19:00",silver));
         week.Courts[0].Seats[0]=week.Courts[0].Seats[0] with {Second=null};
-        Reject(Publish,"identities");
+        Reject(Publish,"roster or division changed");
+        season.Pairs[0]=season.Pairs[0] with {Second=null};
+        Publish();
+        week.Status="Draft";
+        week.Courts.Clear();
+        week.OpenCourts=null;
+        season.Pairs=season.Pairs.Select(p=>p with {First=null}).ToList();
+        season.ImportedRoster[1]=new("Todd","Crissey",null,2);
+        week.Availability[1]=[];
+        Check(!season.Available(week,season.Pairs[0],"19:00") && season.Available(week,season.Pairs[1],"19:00") &&
+            !season.Available(week,season.Pairs[1],"23:00"),"Missing, empty and unconfigured availability were conflated.");
+        week.Availability.Clear();
+        week.Courts=season.Suggest(week);
+        Check(week.Courts.Count==2,"Unresolved player IDs excluded eligible pairs.");
+        Check(week.Courts.Single(c=>c.Seats.Any(s=>s.PairId==1)).Slot!=week.Courts.Single(c=>c.Seats.Any(s=>s.PairId==5)).Slot,
+            "Ignored the confirmed imported Crissey mapping.");
+        var original=System.Text.Json.JsonSerializer.Serialize(week.Courts);
+        var entry=week.Courts[0].Seats[0].PairId;
+        Apply(new(){Action="availability",Date=week.Date,Availability=new(){[entry]=[]}});
+        Check(!season.FitsAvailability(week,week.Courts[0]),"Affected draft court was counted as schedulable.");
+        Reject(Publish,"unavailable");
+        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"changed availability");
+        Check(System.Text.Json.JsonSerializer.Serialize(week.Courts)==original,"A checkbox moved an existing assignment.");
+        Apply(new(){Action="availability",Date=week.Date,Availability=new(){[entry]=[week.Courts[0].Slot]}});
+        Publish();
+        var c=week.Courts[0];
+        Apply(new(){Action="scores",Date=week.Date,Confirm=true,Scores=[new(c.Number,c.Slot,Enumerable.Repeat(new Game(21,11),6).ToArray())]});
+        Check(season.Standings().Sum(r=>r.Games)==24,"Pair scoring lost games when roster identities were pending.");
+        week.Status="Draft"; week.Purpose="Playoff"; week.Courts.Clear();
+        Check(season.Suggest(week).Count==0,"Automatic regular-season groupings on a playoff date.");
+        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"playoff court assignments manually");
         Console.WriteLine("Shared roster checks passed for both time orders, overlapping durations, manual swaps, one slot, two divisions, unresolved members and personal games.");
     }
 }

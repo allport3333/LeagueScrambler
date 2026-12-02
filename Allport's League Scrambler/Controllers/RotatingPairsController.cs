@@ -61,13 +61,15 @@ public sealed class RotatingPairsController : ControllerBase
                 .Select(x => new { Date = x.DateTime.Date, x.PlayerId }).Distinct().ToListAsync())
                 .GroupBy(x => x.Date.ToString("yyyy-MM-dd")).ToDictionary(g => g.Key, g => g.Select(x => x.PlayerId).ToArray())
             : new();
+        var calendar = RotatingPairsOperations.Calendar(s.Settings, playDay);
         return Ok(new
         {
             attendance,
             ownPairs,
             viewerId = viewer,
             playDay,
-            nextCalendarWeek = RotatingPairsOperations.Calendar(s.Settings, playDay)
+            calendar,
+            nextCalendarWeek = calendar
                 .FirstOrDefault(candidate => s.Weeks.All(week => string.CompareOrdinal(week.Date, candidate.Date) < 0)),
             league.LeagueName,
             revision = version,
@@ -106,7 +108,10 @@ public sealed class RotatingPairsController : ControllerBase
             // The preview uses a deserialized snapshot and never appends a revision.
             RotatingPairsOperations.Apply(season, new PairsCommand { Action = "availability", Date = week.Date, Availability = request.Availability }, new());
             var courts = week.Courts.Concat(season.Suggest(week)).ToArray();
-            return Ok(new { schedulable = courts.Where(c => c.Seats.Length == 4).Sum(c => c.Seats.Length) });
+            return Ok(new {
+                available = season.Pairs.Count(p => season.Settings.Slots.Any(slot => season.Available(week, p, slot))),
+                schedulable = courts.Where(c => c.Seats.Length == 4 && season.FitsAvailability(week,c)).Sum(c => c.Seats.Length)
+            });
         }
         catch (RotatingPairsSeason.PlayerBookingConflict e)
         {
