@@ -255,6 +255,14 @@ export class RotatingPairsComponent implements OnInit {
   get scored() {
     return this.courts.reduce((sum,c)=>sum+this.scoredGames(c),0);
   }
+  get seasonScored() {
+    return this.weeks.reduce((sum, week) => week.status === 'Cancelled'
+      ? sum
+      : week.courts.reduce((total, court) => total + this.scoredGames(court), sum), 0);
+  }
+  get latestScoredWeek() {
+    return this.weeks.reverse().find(week => week.status !== 'Cancelled' && week.courts.some(court => this.scoredGames(court) > 0));
+  }
   get totalGames() {
     return this.courts.length * 6;
   }
@@ -471,6 +479,7 @@ export class RotatingPairsComponent implements OnInit {
         const open = this.weeks.filter((w) => !['Complete', 'Recorded', 'Cancelled'].includes(w.status));
         const remembered = this.mode === 'workspace' && !this.date && sessionStorage.getItem(this.resumeKey);
         this.date =
+          (this.tab === 'Results' ? this.latestScoredWeek?.date : undefined) ??
           open.find((w) => w.date === remembered)?.date ??
           open.find((w) => w.status === 'Published' && w.date <= today)?.date ??
           open.find((w) => w.date >= today)?.date ??

@@ -402,6 +402,11 @@ async function run(origin, database) {
     }
     await change('complete', { date });
     const originalRevision = revision;
+    await page.goto(origin + '/rotating-pairs/' + id + '/workspace?tab=Week&date=' + date);
+    await expect(page.getByText('6 games scored this season', {exact:true})).toBeVisible();
+    await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Results');
+    await expect(page.getByLabel('League week')).toHaveValue(date);
+    await expect(page.locator('#court-results')).toContainText('6 of 6 games scored for this week');
     await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Scores&date=' + date);
     await button('Edit Scores').click();
     await page.getByText('Player Attendance / Subs',{exact:true}).click();
