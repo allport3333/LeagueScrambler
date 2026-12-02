@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $testDir=Join-Path ([IO.Path]::GetTempPath()) ('RotatingPairsDateTest-'+[guid]::NewGuid())
 [IO.Directory]::CreateDirectory($testDir) | Out-Null
 try {
-    foreach($file in 'calendar.json','official-pairs.json','score-transcription.json'){
+    foreach($file in 'calendar.json','official-pairs.json','score-transcription.json','RotatingPairsNovember18CourtScores.csv'){
         Copy-Item -LiteralPath (Join-Path $Directory $file) -Destination $testDir
     }
     $published=[IO.File]::ReadAllText((Resolve-Path (Join-Path $Directory 'published-assignments.json')))

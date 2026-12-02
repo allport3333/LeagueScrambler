@@ -16,6 +16,8 @@ foreach($file in $manifest){
     Check ((Get-FileHash -LiteralPath $path).Hash -ceq $file.SHA256) "Original checksum mismatch: $($file.OriginalFile)"
 }
 Check ($official.Count -eq 28 -and $detailed.Count -eq 63 -and $additional.Count -eq 14) 'Unexpected source row counts.'
+$supplement='RotatingPairsNovember18CourtScores.csv'
+$supplementHash=(Get-FileHash -LiteralPath (Join-Path $Directory $supplement)).Hash
 $names=@{};$ids=@{}
 foreach($p in $photoPairs){ $names.Add([int]$p.key,$p.label);$ids.Add($p.label,[int]$p.key) }
 foreach($p in $official){
@@ -72,8 +74,9 @@ $assignments | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 -LiteralPath
 & dotnet run --project (Join-Path $PSScriptRoot ScoreSheetReview.csproj) -c Release -- $Directory
 if($LASTEXITCODE -ne 0){throw 'Workspace scoring review failed.'}
 $courts=@(ReadJson court-review.json)
+Check ($courts.Count -eq 70 -and @($courts | Where-Object {!$_.match}).Count -eq 0) 'All 70 original four-pair groups must match uniquely.'
 $outcomes=ReadJson historical-outcomes.json
-$winRows=@($outcomes.rows | Sort-Object Division,@{Expression='officialSeasonPoints';Descending=$true},@{Expression='officialSeasonWins';Descending=$true} | Select-Object *,@{n='PossibleWeek10Wins';e={$_.week10CandidateWins -join ' | '}} -ExcludeProperty week10CandidateWins)
+$winRows=@($outcomes.rows | Sort-Object Division,@{Expression='officialSeasonPoints';Descending=$true},@{Expression='officialSeasonWins';Descending=$true})
 SaveRows RotatingPairsWinLossReview.csv $winRows
 SaveRows RotatingPairsWinCheckpoints.csv $outcomes.checkpoints
 $held=@{}
@@ -95,15 +98,15 @@ foreach($batch in $courts | Group-Object source){
 }
 $inventory=foreach($c in $courts){
     $matched=$c.match
-    [pscustomobject]@{SourceId=$c.source;PhotoStrip=$c.strip;PrintedDate=$c.printedDate;MatchedDate=$matched.date;ScheduleColumn=$matched.column;
-        PrintedTime=$c.time;ScheduledTime=$matched.time;TimeConflict=$c.timeConflict;CandidateAssignments=(($c.candidates | ForEach-Object {"$($_.date)/$($_.column)"}) -join ' | ');BatchPrintedDate=$batchDates[$c.source];Filename=($manifest | Where-Object SourceId -ceq $c.source).OriginalFile;SHA256=($manifest | Where-Object SourceId -ceq $c.source).SHA256;HandwrittenCourtMark=$c.courtMark;
+    [pscustomobject]@{SourceId=$c.source;PhotoStrip=if(!$c.supplemental){$c.strip};SourceRow=$c.strip;EvidenceType=if($c.supplemental){'Organizer score-sheet transcription'}else{'Archived photograph'};PrintedDate=$c.printedDate;MatchedDate=$matched.date;ScheduleColumn=$matched.column;
+        PrintedTime=$c.time;ScheduledTime=$matched.time;TimeConflict=$c.timeConflict;CandidateAssignments=(($c.candidates | ForEach-Object {"$($_.date)/$($_.column)"}) -join ' | ');BatchPrintedDate=$batchDates[$c.source];Filename=if($c.supplemental){$supplement}else{($manifest | Where-Object SourceId -ceq $c.source).OriginalFile};SHA256=if($c.supplemental){$supplementHash}else{($manifest | Where-Object SourceId -ceq $c.source).SHA256};HandwrittenCourtMark=$c.courtMark;
         GroupMatch=$c.pairingStatus;CandidateCount=@($c.candidates).Count;DateCorrection=$c.proposedDateCorrection;PairOrder=($c.pairOrder | ForEach-Object {$names[[int]$_]}) -join ' | ';
         ExpectedGames=6;ReadableNormalGames=@($c.games | Where-Object status -eq 'Readable').Count;Notes=$c.note}
 }
 SaveRows RotatingPairsScoreSheetInventory.csv $inventory
 $dateReview=foreach($c in $inventory){
     $ref=$reference | Where-Object {$_.date -ceq $c.MatchedDate -and $_.source_schedule_column -eq $c.ScheduleColumn}
-    [pscustomobject]@{SourceId=$c.SourceId;Strip=$c.PhotoStrip;Filename=$c.Filename;SHA256=$c.SHA256;
+    [pscustomobject]@{SourceId=$c.SourceId;Strip=$c.PhotoStrip;SourceRow=$c.SourceRow;EvidenceType=$c.EvidenceType;Filename=$c.Filename;SHA256=$c.SHA256;
         PrintedDate=$c.PrintedDate;BatchPrintedDate=$c.BatchPrintedDate;ScheduledDate=$c.MatchedDate;ScheduleColumn=$c.ScheduleColumn;
         PrintedOrder=$c.PairOrder;PublishedOrder=@($ref.pair1,$ref.pair2,$ref.pair3,$ref.pair4) -join ' | ';
         MatchCount=$c.CandidateCount;Candidates=$c.CandidateAssignments;DateFinding=if(!$ref){$c.GroupMatch}elseif($c.BatchPrintedDate -and $c.BatchPrintedDate -cne $c.MatchedDate){'Template date corrected by unique group'}else{'Unique scheduled group'};
@@ -122,14 +125,14 @@ $games=foreach($c in $courts){ foreach($g in $c.games){
         $winnerIds=$pending.outcomeOnSheet
         $loserIds=@($c.pairOrder | Where-Object {$_ -notin $winnerIds})
     }
-    $photoConflict=($g.leftScore -ne $g.photoLeft -or $g.rightScore -ne $g.photoRight)
+    $photoConflict=!$c.supplemental -and ($g.leftScore -ne $g.photoLeft -or $g.rightScore -ne $g.photoRight)
     [pscustomobject]@{SourceKey="Fall2026/$($r.Date)/$($r.ScheduleColumn)/$($g.game)";Week=$r.Week;Date=$r.Date;ScheduleColumn=$r.ScheduleColumn;ScheduledTime=$r.Time;
-        SourceId=$c.source;PhotoStrip=$c.strip;PrintedDate=$c.printedDate;PrintedTime=$c.time;Rotation=$g.rotation;Game=$g.game;
+        SourceId=$c.source;PhotoStrip=if(!$c.supplemental){$c.strip};SourceRow=$c.strip;EvidenceType=if($c.supplemental){'Organizer score-sheet transcription'}else{'Archived photograph'};PrintedDate=$c.printedDate;PrintedTime=$c.time;Rotation=$g.rotation;Game=$g.game;
         SideA1=$names[[int]$g.left[0]];SideA2=$names[[int]$g.left[1]];SideB1=$names[[int]$g.right[0]];SideB2=$names[[int]$g.right[1]];
         ScoreA=$g.leftScore;ScoreB=$g.rightScore;PhotoA=$g.photoLeft;PhotoB=$g.photoRight;
         VerifiedWinningPairs=($winnerIds | ForEach-Object {$names[[int]$_]}) -join ' + ';
         VerifiedLosingPairs=($loserIds | ForEach-Object {$names[[int]$_]}) -join ' + ';
-        Validation=$g.status;PhotoReview=$photoConflict;StageGame=$g.verified;ScoreConfidence=if($g.verified){'Verified From Score Sheet'}else{$pending.classification};CourtConfidence=$c.pairingStatus;ProposedA=$pending.proposedLeft;ProposedB=$pending.proposedRight;TimeReview=($c.timeConflict -or !$r.Time)}
+        Validation=$g.status;PhotoReview=$photoConflict;StageGame=$g.verified;ScoreConfidence=if($g.verified -and $c.supplemental){'Organizer-confirmed transcription, reconciled to official totals'}elseif($g.verified){'Verified From Score Sheet'}else{$pending.classification};CourtConfidence=$c.pairingStatus;ProposedA=$pending.proposedLeft;ProposedB=$pending.proposedRight;TimeReview=($c.timeConflict -or !$r.Time)}
 }}
 SaveRows RotatingPairsIndividualGames.csv $games
 $staged=ReadJson development-season.json
@@ -168,7 +171,7 @@ $totals=foreach($p in $official){
     [pscustomobject]@{Pair=$p.pair;Division=$p.division;OfficialPoints=$p.official_season_points;OfficialCumulativeWins=$p.official_season_wins;
         RawDetailSubtotal=($data | Measure-Object TranscribedPoints -Sum).Sum;NormalGamePoints=($data | Measure-Object OrdinaryGamePoints -Sum).Sum;
         NormalGameWins=($data | Measure-Object OrdinaryWins -Sum).Sum;NormalGames=($data | Measure-Object RecordedOrdinaryGames -Sum).Sum;
-        VerifiedDetailedWins=($data | Measure-Object StagedWins -Sum).Sum;VerifiedDetailedGames=($data | Measure-Object StagedGames -Sum).Sum;ProposedTotal=($data | Measure-Object ProposedStandingPoints -Sum).Sum;PointDifference=($data | Measure-Object ProposedStandingPoints -Sum).Sum-[int]$p.official_season_points;VerifiedGameWins=$win.verifiedGameWins;WinPendingApproval=$win.reconstructedWinsPendingApproval;Week10Wins=$win.aggregateWinsWithoutGameDetail;OutstandingOfficialWins=$win.reconstructedWinsPendingApproval+$win.remainingUnresolvedWins;Ready='Needs identity approval and import review'}
+        VerifiedDetailedWins=($data | Measure-Object StagedWins -Sum).Sum;VerifiedDetailedGames=($data | Measure-Object StagedGames -Sum).Sum;ProposedTotal=($data | Measure-Object ProposedStandingPoints -Sum).Sum;PointDifference=($data | Measure-Object ProposedStandingPoints -Sum).Sum-[int]$p.official_season_points;VerifiedGameWins=$win.verifiedGameWins;WinPendingApproval=$win.reconstructedWinsPendingApproval;Week10Wins=$win.week10DetailedWins;Week10Losses=$win.week10DetailedLosses;OutstandingOfficialWins=$win.reconstructedWinsPendingApproval+$win.remainingUnresolvedWins;Ready='Needs identity approval and import review'}
 }
 SaveRows RotatingPairsSeasonComparison.csv $totals
 $issues=@(foreach($g in $games | Where-Object {$_.Validation -ne 'Readable' -or $_.PhotoReview}){
@@ -180,15 +183,15 @@ $issues+=foreach($c in $inventory | Where-Object {$_.TimeConflict -or !$_.Schedu
 $issues+=foreach($r in $weekly | Where-Object Comparison -eq 'DIFFERENCE'){
     [pscustomobject]@{Kind='Point discrepancy';Key="$($r.Date)/$($r.ScheduleColumn)/$($r.Pair)";Detail="Transcribed $($r.TranscribedPoints), official $($r.OfficialWeeklyPoints)";Source='CourtScores and OfficialPoints'}
 }
-$issues+=@([pscustomobject]@{Kind='Missing sheets';Key='2026-11-18';Detail='All seven court sheets missing. See the verified weekly aggregate records. Individual outcomes and scores are unknown.';Source='OfficialPoints'},
+$issues+=@([pscustomobject]@{Kind='Source provenance';Key='2026-11-18';Detail='Seven scorecards supplied as organizer transcriptions. The archived source for these rows is the CSV. The original image file for this batch has not been independently located.';Source=$supplement},
     [pscustomobject]@{Kind='Court identity';Key='All weeks';Detail='Schedule columns are assignment positions. Physical courts require confirmation.';Source='Organizer'},
-    [pscustomobject]@{Kind='Player identities';Key='All pairs';Detail='Resolve roster positions before linking profiles.';Source='IdentityReview'})
+    [pscustomobject]@{Kind='Player identities';Key='Unresolved positions';Detail='Review the candidate names and IDs in the organizer questions file for remaining positions.';Source='IdentityReview'})
 SaveRows RotatingPairsImportIssues.csv $issues
 $previousRoster=if(Test-Path -LiteralPath (Join-Path $Directory RotatingPairsRoster.csv)){@(ReadRows RotatingPairsRoster.csv)}
 $roster=foreach($p in $official){$index=0;foreach($name in $p.pair.Split('/')){$index++;
     $previous=@($previousRoster | Where-Object {$_.Pair -ceq $p.pair -and $_.Position -eq $index -and $_.Name -ceq $name})
     Check ($previous.Count -le 1) 'Duplicate saved roster position.'
-    [pscustomobject]@{Name=$name;Division=$p.division;SourcePairId=$ids[$p.pair];Pair=$p.pair;Position=$index;Season='Fall 2026';SeasonStart=$calendar[0].date;ConfirmedPlayerId=$previous.ConfirmedPlayerId;ConfirmedFullName=$previous.ConfirmedFullName;Ready=if($previous.ConfirmedPlayerId -and $previous.ConfirmedFullName){'Review confirmed identity'}else{'Needs confirmation'}}
+    [pscustomobject]@{Name=$name;Division=$p.division;SourcePairId=$ids[$p.pair];Pair=$p.pair;Position=$index;Season='Fall 2026';SeasonStart=$calendar[0].date;ConfirmedPlayerId=$previous.ConfirmedPlayerId;ConfirmedFullName=$previous.ConfirmedFullName;Ready=if($previous.ConfirmedPlayerId -and $previous.ConfirmedFullName){'Existing player selected'}else{'Needs confirmation'}}
 }}
 SaveRows RotatingPairsRoster.csv $roster
 $weekly | Group-Object Comparison | Select-Object Name,Count

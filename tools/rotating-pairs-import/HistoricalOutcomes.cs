@@ -44,37 +44,6 @@ internal static class HistoricalOutcomes
         return results;
     }
 
-    // For two games per rotation a side that wins k times scores between k*target
-    // and 2*target-(2-k). Every integer between those bounds is attainable.
-    // Pair totals also fix the difference of the opposing sides' two-game sums.
-    internal static bool FeasibleCourt(int[] ids, Dictionary<int, int> wins, Dictionary<int, int> points, int target)
-    {
-        var rotations = Rotations(ids);
-        for (var one = 0; one <= 2; one++)
-        for (var two = 0; two <= 2; two++)
-        {
-            int[] leftWins = [one, two, wins[ids[0]] - one - two];
-            if (leftWins[2] is < 0 or > 2 || ids.Any(id => rotations.Select((r, i) =>
-                r.Left.Contains(id) ? leftWins[i] : 2 - leftWins[i]).Sum() != wins[id])) continue;
-            int minimum = 0, maximum = 0;
-            bool valid = true;
-            for (var i = 0; i < rotations.Length; i++)
-            {
-                var r = rotations[i];
-                var difference = r.Left.Sum(id => points[id]) - r.Right.Sum(id => points[id]);
-                if (difference % 2 != 0) { valid = false; break; }
-                var k = leftWins[i];
-                var low = Math.Max(k * target, (2-k) * target + difference / 2);
-                var high = Math.Min(2 * target - (2-k), 2 * target - k + difference / 2);
-                if (low > high) { valid = false; break; }
-                minimum += low;
-                maximum += high;
-            }
-            if (valid && points[ids[0]] >= minimum && points[ids[0]] <= maximum) return true;
-        }
-        return false;
-    }
-
     internal static void Reconcile(string directory, Season season, Sheet[] sheets, Assignment[] assignments,
         Dictionary<int, global::Pair> pairs, Dictionary<int, CalendarWeek> calendar, JsonSerializerOptions json)
     {
@@ -144,44 +113,13 @@ internal static class HistoricalOutcomes
                 week.Courts.Single(c => c.Seats.Any(s => s.PairId == key.Id)).SourceSheet + "; losing score under review") };
         }
 
-        // Use the independently published Week 6 and Week 10 checkpoints. Try either winner for
-        // every unresolved photographed outcome after Week 6, without using its proposed score.
         var finalWeek = season.Weeks.Single(w => w.Date == calendar[10].Date);
         var finalCheckpoint = pairs.ToDictionary(x => x.Key, x => x.Value.Checkpoints.Single(c => c.Week == 10));
-        var earlier = pairs.ToDictionary(x => x.Key, x => x.Value.Checkpoints.Single(c => c.Week == 6));
-        var tail = evidence.Where(g => g.Week > 6 && g.OutcomeOnSheet == null).ToArray();
-        if (tail.Length > 12) throw new InvalidDataException("Too many open outcomes for bounded checkpoint verification.");
-        int capacity = finalWeek.Courts.Count * 6 * 2;
-        if (finalCheckpoint.Values.Sum(c => c.Wins) != capacity * 10 || earlier.Values.Sum(c => c.Wins) != capacity * 6 ||
-            finalWeek.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).Distinct().Count() != pairs.Count)
-            throw new InvalidDataException("Full scheduled pair-level participation cannot be established from the win checkpoints.");
-        var baseline = pairs.Keys.ToDictionary(id => id, id => finalCheckpoint[id].Wins - earlier[id].Wins -
-            detailed[id].History.Where(h => string.CompareOrdinal(h.Date, calendar[6].Date) > 0).Sum(h => h.Wins) -
-            outcomeWins.Where(x => x.Key.Id == id && x.Key.Week > 6).Sum(x => x.Value));
-        var possibilities = pairs.Keys.ToDictionary(id => id, _ => new SortedSet<int>());
-        var weekPoints = finalWeek.OfficialPoints.ToDictionary(x => x.Key, x => x.Value.Points);
-        var feasible = 0;
-        for (var mask = 0; mask < (1 << tail.Length); mask++)
-        {
-            var residual = new Dictionary<int, int>(baseline);
-            for (var i = 0; i < tail.Length; ++i)
-                foreach (var id in (mask & (1 << i)) != 0 ? tail[i].LeftPairs : tail[i].RightPairs) residual[id]--;
-            // Test existence without materializing any Week 10 games or individual appearances.
-            if (finalWeek.Courts.Any(c => !FeasibleCourt(c.Seats.Select(s => s.PairId).ToArray(),
-                residual, weekPoints, finalWeek.Target))) continue;
-            feasible++;
-            foreach (var (id, wins) in residual) possibilities[id].Add(wins);
-        }
-        if (feasible == 0) throw new InvalidDataException("The Week 10 totals contradict the schedule or win checkpoints.");
-        foreach (var (id, options) in possibilities.Where(x => x.Value.Count == 1))
-        {
-            var wins = options.Single();
-            finalWeek.OfficialPoints[id] = finalWeek.OfficialPoints[id] with { Outcomes = new(wins, 6 - wins,
-                $"Official wins {earlier[id].Source} through week 6 and {finalCheckpoint[id].Source} through week 10; photographed weeks 7–9 and published court capacities") };
-        }
+        if (finalWeek.OfficialPoints.Count != 0 || finalWeek.Courts.Count != 7)
+            throw new InvalidDataException("November 18 must be backed entirely by seven detailed scorecards.");
         var checkpoints = new List<object>();
         foreach (var pair in pairs.Values)
-        foreach (var checkpoint in pair.Checkpoints.Where(c => c.Week <= 9))
+        foreach (var checkpoint in pair.Checkpoints)
         {
             var date = calendar[checkpoint.Week].Date;
             var verified = detailed[pair.Key].History.Where(h => string.CompareOrdinal(h.Date, date) <= 0).Sum(h => h.Wins);
@@ -202,19 +140,19 @@ internal static class HistoricalOutcomes
             var raw = detailed[r.Id];
             var extra = outcomeGames.Where(x => x.Key.Id == r.Id).Sum(x => x.Value);
             var extraWins = outcomeWins.Where(x => x.Key.Id == r.Id).Sum(x => x.Value);
-            var aggregate = finalWeek.OfficialPoints[r.Id].Outcomes;
+            var november = raw.History.Single(h => h.Date == finalWeek.Date);
             var wins = raw.Wins + extraWins;
             var losses = raw.Losses + extra - extraWins;
             var official = finalCheckpoint[r.Id];
             return new { pair = pair.Label, pair.Division, officialSeasonPoints = official.Points, calculatedSeasonPoints = r.Points,
                 officialSeasonWins = official.Wins, scoredGameWins = raw.Wins, scoreSheetOutcomeOnlyWins = extraWins,
-                verifiedGameWins = wins, reconstructedWinsPendingApproval = pendingWins[r.Id], aggregateWinsWithoutGameDetail = aggregate?.Wins,
-                remainingUnresolvedWins = official.Wins - wins - pendingWins[r.Id] - (aggregate?.Wins ?? 0),
-                verifiedLosses = losses, reconstructedLossesPendingApproval = pendingGames[r.Id] - pendingWins[r.Id], aggregateLosses = aggregate?.Losses,
-                verifiedScoredGames = raw.Games, outcomeOnlyGames = extra, totalGamesAccountedFor = raw.Games + extra + (aggregate?.Wins + aggregate?.Losses ?? 0),
-                gamesIncludingPending = raw.Games + extra + pendingGames[r.Id] + (aggregate?.Wins + aggregate?.Losses ?? 0),
-                week10CandidateWins = possibilities[r.Id], officialThroughWeek6 = earlier[r.Id].Wins };
+                verifiedGameWins = wins, reconstructedWinsPendingApproval = pendingWins[r.Id], aggregateWinsWithoutGameDetail = 0,
+                remainingUnresolvedWins = official.Wins - wins - pendingWins[r.Id],
+                verifiedLosses = losses, reconstructedLossesPendingApproval = pendingGames[r.Id] - pendingWins[r.Id], aggregateLosses = 0,
+                verifiedScoredGames = raw.Games, outcomeOnlyGames = extra, totalGamesAccountedFor = raw.Games + extra,
+                gamesIncludingPending = raw.Games + extra + pendingGames[r.Id],
+                week10DetailedWins = november.Wins, week10DetailedLosses = november.Losses, averagePointsPerScoredGame = r.Average };
         });
-        File.WriteAllText(Path.Combine(directory, "historical-outcomes.json"), JsonSerializer.Serialize(new { evidence, feasible, checkpoints, rows }, json));
+        File.WriteAllText(Path.Combine(directory, "historical-outcomes.json"), JsonSerializer.Serialize(new { evidence, checkpoints, rows }, json));
     }
 }

@@ -6,8 +6,8 @@ var directory = Path.GetFullPath(args[0]);
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
 T Read<T>(string file) => JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(directory, file)), json)
     ?? throw new InvalidDataException(file);
-var sheets = Read<Sheet[]>("score-transcription.json");
 var pairs = Read<Pair[]>("official-pairs.json").ToDictionary(p => p.Key);
+var sheets = Read<Sheet[]>("score-transcription.json").Concat(NovemberScorecards.Read(directory, pairs.Values)).ToArray();
 var weeks = Read<CalendarWeek[]>("calendar.json").ToDictionary(w => w.Week);
 var schedule = Read<Assignment[]>("published-assignments.json");
 var seen = new HashSet<(string, int)>();
@@ -49,6 +49,10 @@ foreach (var sheet in sheets)
     var matches = schedule.Where(a => group.SetEquals(a.PairOrder)).ToArray();
     // Match across the entire season. A schedule column is not a physical court number.
     var match = matches.Length == 1 ? matches[0] : null;
+    var supplemental = sheet.DeclaredColumn.HasValue;
+    if (supplemental && match != null && (match.Date != NovemberScorecards.ScheduledDate || match.Column != sheet.DeclaredColumn ||
+        match.Time != sheet.DeclaredTime))
+        throw new InvalidDataException($"Scorecard row {sheet.Strip} conflicts with its unique published assignment.");
     var pairingStatus = match != null ? "Unique four-pair group"
         : matches.Length == 0 ? "No scheduled group" : "Multiple scheduled groups";
     var timeConflict = match?.Time != null && sheet.Time != null && match.Time != sheet.Time;
@@ -62,7 +66,7 @@ foreach (var sheet in sheets)
     var submitted = match?.Scores;
     if (submitted != null && (submitted.Length != 6 || submitted.Any(g => g.Length != 2)))
         throw new InvalidDataException("The schedule transcription must contain six games with two score cells.");
-    bool sameOrder = match != null && match.ScoreOrder.SequenceEqual(sheet.PairOrder);
+    bool sameOrder = match != null && (supplemental || match.ScoreOrder.SequenceEqual(sheet.PairOrder));
     // Each source's first game means its own first rotation. Never move a score between rotations
     // based on the order of the independent schedule. Hold differing transcriptions for review.
     if (!sameOrder) submitted = null;
@@ -88,7 +92,7 @@ foreach (var sheet in sheets)
         var result = Season.Credits(approved[index], rotation);
         return new { winningPairs = result.Where(x => x.Value.Won == true).Select(x => x.Key),
             losingPairs = result.Where(x => x.Value.Won == false).Select(x => x.Key), game = index + 1, rotation = index / 2 + 1, rotation.Left, rotation.Right,
-            leftScore = cells[0], rightScore = cells[1], photoLeft = photograph[0], photoRight = photograph[1], status, verified = approved[index] != null };
+            leftScore = cells[0], rightScore = cells[1], photoLeft = supplemental ? null : photograph[0], photoRight = supplemental ? null : photograph[1], status, verified = approved[index] != null };
     }).ToArray();
     var credits = season.Standings();
     scoringCourt.Games = approved;
@@ -99,7 +103,7 @@ foreach (var sheet in sheets)
         week.Courts.Add(new Season.Court
         {
             Number = match.Column, ScheduleColumn = true, Slot = match.Time ?? "",
-            SourceSheet = sheet.Source + "/" + sheet.Strip, Games = approved,
+            SourceSheet = sheet.Source + "/" + sheet.Strip + (supplemental ? " (printed " + sheet.PrintedDate + ")" : ""), Games = approved,
             Seats = sheet.PairOrder.Select(id => new Season.Seat(id, null, null, staged.Division(id, match.Date), pairs[id].Label)).ToArray()
         });
     }
@@ -107,7 +111,7 @@ foreach (var sheet in sheets)
     scoringCourt.Games = rawGames;
     var rawPoints = season.Standings().ToDictionary(s => s.Id, s => s.Points);
     reviews.Add(new { sheet.Source, sheet.Strip, sheet.CandidateWeek, sheet.PrintedDate, sheet.Time, sheet.CourtMark,
-        sheet.PairOrder, sheet.Note, pairingStatus, timeConflict, match, candidates = matches.Select(a => new { a.Date, a.Column }),
+        sheet.PairOrder, sheet.Note, supplemental, pairingStatus, timeConflict, match, candidates = matches.Select(a => new { a.Date, a.Column }),
         proposedDateCorrection = match != null && sheet.PrintedDate != null && sheet.PrintedDate != match.Date,
         scoreOrderConflict = !sameOrder, orderDiffers = match != null && !match.PairOrder.SequenceEqual(sheet.PairOrder),
         games, credits = credits.Select(s => new { rawPoints = rawPoints[s.Id], s.Id, s.Points, s.Wins, s.Losses, s.Games, s.Average, stagedPoints = verified[s.Id].Points, stagedGames = verified[s.Id].Games, stagedWins = verified[s.Id].Wins, stagedLosses = verified[s.Id].Losses }) });
@@ -116,16 +120,15 @@ var output = Path.Combine(directory, "court-review.json");
 File.WriteAllText(output, JsonSerializer.Serialize(reviews, json));
 Console.WriteLine($"Reviewed {reviews.Count} court sheets using the Workspace scoring service. Output: {output}");
 
-if (reviews.Count == 63 && reviewed.Count == 63)
+if (reviews.Count == 70 && reviewed.Count == 70)
 {
     foreach (var assignment in schedule.Where(a => !reviewed.Contains((a.Date, a.Column))))
     {
         var week = staged.Weeks.Single(w => w.Date == assignment.Date);
-        if (string.CompareOrdinal(week.Date, weeks[9].Date) <= 0) throw new InvalidDataException("Missing source court in Weeks 1?9.");
+        if (string.CompareOrdinal(week.Date, weeks[10].Date) <= 0) throw new InvalidDataException("Missing source court in the ten scored weeks.");
         week.Courts.Add(new Season.Court
         {
             Number = assignment.Column, Slot = assignment.Time ?? "", ScheduleColumn = true,
-            SourceSheet = week.Date == weeks[10].Date ? "Official weekly standings only" : null,
             Seats = assignment.PairOrder.Select(id => new Season.Seat(id, null, null, staged.Division(id, week.Date), pairs[id].Label)).ToArray()
         });
     }
@@ -137,6 +140,8 @@ if (reviews.Count == 63 && reviewed.Count == 63)
         {
             var row = details.Single(d => d.Id == pair.Key).History.SingleOrDefault(h => h.Date == week.Date);
             var official = pair.WeeklyPoints[week.Week - 1];
+            if (week.Week == 10 && (row?.Games != 6 || row.Points != official))
+                throw new InvalidDataException($"November 18 detail for {pair.Label}: {row?.Points} points in {row?.Games} games, expected {official} in six.");
             if (row == null || row.Games != 6 || row.Points != official)
                 target.OfficialPoints.Add(pair.Key, new(official, "RotatingPairsOfficialPoints.csv/week" + week.Week));
         }
@@ -157,7 +162,7 @@ else if (args.Length >= 4)
 }
 
 record Sheet(string Source, int Strip, int CandidateWeek, string? PrintedDate, string? Time, int? CourtMark,
-    int[] PairOrder, int?[][] Scores, string? Note);
+    int[] PairOrder, int?[][] Scores, string? Note, int? DeclaredColumn = null, string? DeclaredTime = null);
 record Pair(int Key, string Label, string Division, int[] WeeklyPoints, Checkpoint[] Checkpoints);
 record Checkpoint(int Week, int Points, int Wins, string Source);
 record CalendarWeek(int Week, string Date, string Purpose);

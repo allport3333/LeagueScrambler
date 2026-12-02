@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { PageReadiness } from './page-readiness';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -61,7 +62,7 @@ interface Activity {
     hasFixedTeams?: boolean;
 }
 
-interface PairsHistory { played: number; teams: {name: string; rank: number; points: number; games: number}[]; }
+interface PairsHistory { played: number; starts?: string; ends?: string; teams: {partner?: string; id: number; name: string; division: string; divisionRank: number; rank: number; points: number; games: number; wins: number; losses: number; winPercent: number; average: number}[]; }
 interface ActivityHistory { pairs?: Record<number, PairsHistory>; activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
 
 interface PickupHistory {
@@ -79,7 +80,7 @@ interface PickupHistory {
 }
 
 @Component({
-    imports: [CareerPerformanceComponent, MatButtonModule, RouterLink],
+    imports: [DecimalPipe, CareerPerformanceComponent, MatButtonModule, RouterLink],
     styleUrl: './historical-seasons.component.css',
     styles: [`
         .profile-navigation, .account-settings { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
@@ -177,9 +178,17 @@ interface PickupHistory {
                     }
                     @if (league.format === rotating) {
                       @if (pairsHistory()[league.id]; as result) {
-                        @for (pair of result.teams; track $index) { <p>{{ pair.name }} · {{ pair.points }} pair points @if (pair.games) { · Rank {{ pair.rank }} }</p> }
-                        <p>{{ result.played }} verified individual games</p>
-                        <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'standings']" [queryParams]="{player: playerId()}">View Rotating Pairs Results</a>
+                        @if(result.starts && result.ends){<p>{{result.starts}} – {{result.ends}}</p>}
+                        @for (pair of result.teams; track pair.id) {
+                          @if(pair.partner){<p>Permanent partner · {{pair.partner}}</p>}
+                          <p><strong>{{pair.name}}</strong> · {{pair.division}} @if(pair.games){ · Rank {{pair.divisionRank ?? pair.rank}} }</p>
+                          <p>{{pair.points}} pair points · {{pair.wins}} W / {{pair.losses}} L
+                            @if(pair.winPercent != null){ · {{pair.winPercent | number:'1.0-1'}}% wins }
+                            @if(pair.average != null){ · {{pair.average | number:'1.0-1'}} points per scored game }
+                          </p>
+                          <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'standings']" [queryParams]="{player: playerId(), pair: pair.id}">View Rotating Pairs Results</a>
+                        }
+                        <p>{{result.played}} verified individual games</p>
                       }
                     } @else {
                       <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId()]" [queryParams]="{seasonLeague: league.id}">View Season Stats</a>

@@ -42,7 +42,9 @@ module.exports = async function season({
       waitUntil: 'domcontentloaded',
     });
   const next = () => command('progress', () => button('Save and Continue').click());
-  await page.goto(origin + '/league-management?leagueId=' + id + '&view=settings');
+  await button('Overview').click();
+  await page.getByRole('link',{name:'League Settings',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'League Settings',exact:true})).toHaveAttribute('aria-selected','true');
   await expect(page.locator('.route-content')).not.toHaveClass(/route-content-pending/);
   await page.getByLabel('Courts per time slot').fill('7');
   await page.getByLabel('Seeding weeks').fill('4');
@@ -92,16 +94,47 @@ module.exports = async function season({
   for (let index = 0; index < 4; index++) {
     const date = dates[index];
     if (!index) {
-      await goto('workspace','Week', '');
-      await command('week',()=>button('Start Week · '+date).click());
+      await page.goto(base + '/scheduling?date=' + date);
+      await capture('scheduling-1-select-week');
+      await command('week',()=>button('Save and Continue').click());
     }
     assert.equal((await read()).season.weeks.find(w=>w.date===date).purpose,'Seeding');
     await change('capacity', { date, openCourts: { '19:00': [1, 2, 3, 4], '20:30': [5, 6, 7] } });
     const availability = { [1 + index]: [slots[0]], [24 + index]: [slots[1]] };
     if (index > 0) availability[28 - index] = [];
     await change('availability', { date, availability });
-    await goto('management', 'Schedule', date);
-    await command('suggest', () => button('Generate Suggested Schedule').click());
+    if (!index) {
+      await page.goto(base + '/scheduling?date=' + date);
+      await expect(page.getByRole('heading',{name:/Step 2/})).toBeVisible();
+      const limited = page.getByRole('checkbox',{name:'Pair 2 at 20:30',exact:true});
+      await limited.uncheck();
+      await capture('scheduling-2-availability');
+      await command('availability',()=>button('Save and Continue').click());
+      await capture('scheduling-3-courts');
+      await command('capacity',()=>button('Save and Continue').click());
+      await capture('scheduling-4-generate');
+      await command('suggest',()=>page.locator('.step-content').getByRole('button',{name:'Generate Suggested Schedule',exact:true}).click());
+      const cards = page.locator('.court-grid article');
+      await expect(cards).toHaveCount(7);
+      const one = cards.nth(0).locator('.position select').nth(3);
+      const two = cards.nth(1).locator('.position select').nth(3);
+      const first = await one.inputValue(), second = await two.inputValue();
+      await one.selectOption(second);
+      await expect(two).toHaveValue(first);
+      await command('schedule-draft',()=>button('Save Draft').click());
+      await page.reload();
+      await expect(page.getByRole('heading',{name:/Step 5/})).toBeVisible();
+      await expect(one).toHaveValue(second);
+      await capture('scheduling-5-assignments');
+      await command('schedule-draft',()=>button('Save and Continue').click());
+      await capture('scheduling-6-publish');
+      await command('publish',()=>button('Publish Schedule').click());
+      await page.getByRole('link',{name:'View Published Schedule'}).click();
+      await expect(page.getByRole('heading',{name:name,exact:true})).toBeVisible();
+    } else {
+      await goto('management', 'Schedule', date);
+      await command('suggest', () => button('Generate Suggested Schedule').click());
+    }
     const week = async () => (await read()).season.weeks.find((w) => w.date === date);
     let courts = (await week()).courts;
     if (index === 0) {
@@ -278,9 +311,62 @@ module.exports = async function season({
   await expect(schedulePrint.locator('tbody tr')).toHaveCount(7);
   await schedulePrint.pdf({path:path.join(output,'published-schedule.pdf'),preferCSSPageSize:true});
   await schedulePrint.close();
+  await page.goto(base+'/scheduling?date='+date);
+  await expect(page.getByRole('heading',{name:'Published schedule'})).toBeVisible();
+  await expect(page.locator('.court-grid article')).toHaveCount(7);
+  await page.getByRole('link',{name:'Open Rotating Pairs Workspace'}).click();
+  await expect(page.getByRole('navigation',{name:'Rotating Pairs steps'})).toBeVisible();
   await goto('management', 'History', date);
   await expect(page.getByRole('heading',{name:'Season history'})).toBeVisible();
   await capture('history');
+  if (withSubs) {
+    // Add a future isolated split week with an organizer-authorized shared member.
+    const sharedDate = '2027-02-08', original = await read();
+    const silver = split.silver.slice(0,4), gold = split.gold.slice(0,4);
+    const member = original.season.pairs.find(p=>p.id===silver[0]).second;
+    const sharedName = original.players.find(p=>p.id===member).name;
+    const secondPair = original.season.pairs.find(p=>p.id===gold[0]);
+    await change('pair',{pair:{...secondPair,second:member},reason:'Approved shared player for future weeks'});
+    await change('settings',{settings:{...original.season.settings,ends:sharedDate,slots:['19:00','19:45','20:30'],sessionMinutes:90}});
+    await change('week',{date:sharedDate,purpose:'Split'});
+    await change('capacity',{date:sharedDate,openCourts:{'19:00':[1,2],'19:45':[2],'20:30':[2]}});
+    await change('availability',{date:sharedDate,availability:Object.fromEntries(original.season.pairs
+      .filter(p=>![...silver,...gold].includes(p.id)).map(p=>[p.id,[]]))});
+    await page.goto(base+'/scheduling?date='+sharedDate);
+    await command('schedule-progress',()=>button('Save and Continue').click());
+    await expect(page.getByText('Shared players',{exact:true})).toBeVisible();
+    await expect(page.locator('details').filter({hasText:'Shared players'})).toContainText(sharedName);
+    await command('availability',()=>button('Save and Continue').click());
+    await command('capacity',()=>button('Save and Continue').click());
+    await command('suggest',()=>page.locator('fieldset').getByRole('button',{name:'Generate Suggested Schedule',exact:true}).click());
+    const sharedCourts = (await read()).season.weeks.find(w=>w.date===sharedDate).courts;
+    assert.deepEqual(sharedCourts.map(c=>c.slot).sort(),['19:00','20:30']);
+    const secondCourt = page.locator('.court-grid article').nth(1);
+    await secondCourt.getByLabel('Time',{exact:true}).selectOption('19:45');
+    await expect(page.getByRole('alert')).toContainText(sharedName);
+    await capture('shared-player-conflict');
+    const failure = page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
+    await button('Save Draft').click();
+    assert.equal((await failure).status(),400);
+    await expect(page.locator('p[role=alert]')).toContainText(sharedName);
+    await secondCourt.getByLabel('Time',{exact:true}).selectOption('20:30');
+    await command('schedule-draft',()=>button('Save and Continue').click());
+    await command('publish',()=>button('Publish Schedule').click());
+    await goto('management','Schedule',sharedDate);
+    const editor = page.locator('details').filter({has:page.getByText('Manual court assignments',{exact:true})});
+    await editor.locator('summary').click();
+    const laterCourt = sharedCourts.find(c=>c.slot==='20:30');
+    await editor.getByRole('button',{name:'20:30 · Court '+laterCourt.number,exact:true}).click();
+    const time = editor.getByRole('combobox',{name:/^Time/});
+    await time.selectOption('19:45');
+    await expect(editor.getByRole('alert').first()).toContainText(sharedName);
+    await expect(editor.getByRole('button',{name:'Save Draft Court'})).toBeDisabled();
+    await time.selectOption('20:30');
+    await expect(editor.getByRole('button',{name:'Save Draft Court'})).toBeEnabled();
+    const finalView = await read();
+    assert.deepEqual(finalView.season.weeks.filter(w=>w.date!==sharedDate).map(w=>w.courts.map(c=>[c.seats,c.games])),
+      original.season.weeks.map(w=>w.courts.map(c=>[c.seats,c.games])));
+  }
   console.log(
     'PASS 28 pairs, four seeding weeks, ' +
       goldCount +

@@ -16,6 +16,7 @@
           >Courts per time slot<input type="number" min="1" max="40" [(ngModel)]="settings.courts"
         /></label>
         <label>Time slots (24-hour, comma separated)<input [(ngModel)]="slots" /></label>
+        <label>Playing time per court (minutes)<input type="number" min="1" max="1440" [(ngModel)]="settings.sessionMinutes" /></label>
         <label>Seeding weeks<input type="number" min="1" [(ngModel)]="settings.seedingWeeks" /></label>
         <label
           >Winning score and cap<input type="number" min="1" max="99" [(ngModel)]="settings.target"

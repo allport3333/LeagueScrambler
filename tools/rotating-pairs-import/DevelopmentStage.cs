@@ -11,6 +11,56 @@ using Microsoft.EntityFrameworkCore;
 
 internal static class DevelopmentStage
 {
+    internal static PairsCommand ReplaceNovemberAggregates(RotatingPairsSeason saved, RotatingPairsSeason proposed,
+        string directory, string audit)
+    {
+        var date = NovemberScorecards.ScheduledDate;
+        var before = saved.Weeks.Single(w => w.Date == date);
+        var after = proposed.Weeks.Single(w => w.Date == date);
+        if (before.Status != "Recorded" || before.OfficialPoints.Count != 28 || after.OfficialPoints.Count != 0 ||
+            before.Courts.Count != 7 || after.Courts.Count != 7)
+            throw new InvalidOperationException("Expected seven aggregate-only assignments with 28 official credits.");
+
+        var standings = proposed.Standings(date).ToDictionary(r => r.Id);
+        foreach (var court in before.Courts)
+        {
+            var source = after.Courts.Single(c => c.Number == court.Number && c.Slot == court.Slot);
+            if (court.SourceSheet != "Official weekly standings only" || court.Games.Any(g => g != null) ||
+                court.Replacements.Count != 0 || !court.ScheduleColumn || !source.ScheduleColumn ||
+                !court.Seats.OrderBy(s => s.PairId).SequenceEqual(source.Seats.OrderBy(s => s.PairId)) ||
+                source.SourceSheet?.StartsWith(NovemberScorecards.FileName + "/", StringComparison.Ordinal) != true ||
+                source.Games.Length != 6 || source.Games.Any(g => g?.Left == null || g.Right == null))
+                throw new InvalidOperationException($"Assignment {court.Number} conflicts with the source or already has results.");
+            foreach (var seat in court.Seats)
+            {
+                var row = standings[seat.PairId].History.Single(h => h.Date == date);
+                var official = before.OfficialPoints[seat.PairId];
+                if (row.Games != 6 || row.Points != official.Points || row.Wins != official.Outcomes?.Wins ||
+                    row.Losses != official.Outcomes?.Losses)
+                    throw new InvalidOperationException($"Detailed results disagree with the prior credits for {seat.Name}.");
+            }
+            court.Seats = source.Seats;
+            court.SourceSheet = source.SourceSheet;
+        }
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(directory, NovemberScorecards.FileName))));
+        var command = new PairsCommand { Action = "scores", Date = date, Confirm = true,
+            Scores = after.Courts.Select(c => new PairsCommand.CourtScore(c.Number, c.Slot, c.Games)).ToArray(),
+            Reason = $"7 sheets printed {NovemberScorecards.PrintedDate} matched to {date}. CSV SHA256 {hash}. {audit}" };
+        RotatingPairsOperations.Apply(saved, command, []);
+        return command;
+    }
+
+    // Compare the live revision, including any organizer-created drafts, with the same
+    // revision after linking. Only the reviewed identity fields can change.
+    private static string CompetitionSnapshot(RotatingPairsSeason season)
+    {
+        var copy = JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season))!;
+        copy.ImportedRoster.Clear();
+        copy.Pairs = copy.Pairs.Select(pair => pair with { First = null, Second = null }).ToList();
+        foreach (var court in copy.Weeks.Where(w => w.Status is "Draft" or "Published").SelectMany(w => w.Courts).Where(c => !c.Protected))
+            court.Seats = court.Seats.Select(seat => seat with { First = null, Second = null }).ToArray();
+        return JsonSerializer.Serialize(copy);
+    }
     private const string LeagueName = "Fall 2026 Rotating Pairs Wallyball (Import Review)";
     internal static async Task Save(string directory, RotatingPairsSeason season, string backup, int debugPid, string? releaseAssignment)
     {
@@ -50,28 +100,53 @@ internal static class DevelopmentStage
         var sourceIds = await db.Database.SqlQuery<int>($@"SELECT LeagueId AS Value FROM dbo.RotatingPairsRevision
             WHERE Revision=1 AND Action='source-import' AND Reason LIKE {"Source manifest and inputs " + digest + ".%"}").ToListAsync();
         var league = await db.Leagues.SingleOrDefaultAsync(l => l.LeagueName == LeagueName || sourceIds.Contains(l.ID));
-        var created = league == null;
-        if (created)
-        {
-            league = new LeagueType { LeagueName = LeagueName, Format = LeagueFormat.RotatingPairs, IsActive = true, EventTypeId = 1 };
-            db.Leagues.Add(league);
-            await db.SaveChangesAsync();
-            db.LeagueSettings.Add(new LeagueSettings { LeagueId = league.ID, SettingName = "dayOfLeague", SettingValue = "Wednesday" });
-            await db.SaveChangesAsync();
-            // The Windows operator is recorded in Reason. Zero marks an offline import without an application account.
-            await RotatingPairsStore.Append(db, league.ID, 0, 1, new PairsCommand { Action = "source-import", Reason = audit }, season);
-        }
-        if (league!.Format != LeagueFormat.RotatingPairs || !league.IsActive) throw new InvalidOperationException("Existing league conflicts with the import.");
+        if (league?.ID != 521 || league.Format != LeagueFormat.RotatingPairs || !league.IsActive || !sourceIds.Contains(league.ID))
+            throw new InvalidOperationException("The verified, active Development source-import league 521 is required.");
         var resource = "LeagueScrambler:MatchupScores:" + league.ID;
         await db.Database.ExecuteSqlInterpolatedAsync($@"DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={resource},
             @LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=5000; IF @r<0 THROW 51010,'League is busy',1;");
         var (revision, saved) = await RotatingPairsStore.Read(db, league.ID);
         var original = await db.Database.SqlQuery<int>($@"SELECT COUNT(*) AS Value FROM dbo.RotatingPairsRevision
             WHERE LeagueId={league.ID} AND Revision=1 AND Action='source-import' AND Reason LIKE {"Source manifest and inputs " + digest + ".%"}").SingleAsync();
-        if (original == 1 && releaseAssignment != null && JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
+        if (original == 1 && (releaseAssignment == "link-identities" || saved.ImportedRoster.Count > 0))
+        {
+            var plan = ReviewedRoster.Read(directory);
+            var ids = plan.SelectMany(r => r.Members).Where(m => m.DevelopmentId.HasValue).Select(m => m.DevelopmentId!.Value).ToArray();
+            var players = await db.Players.Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+            var memberships = await db.PlayersLeagues.Where(m => m.LeagueID == league.ID).ToDictionaryAsync(m => m.PlayerID);
+            var expectedMemberships = memberships.Keys.Concat(ids).ToHashSet();
+            ReviewedRoster.Apply(season, plan, players);
+            if (releaseAssignment == "link-identities")
+            {
+                var before = JsonSerializer.Serialize(saved.Standings());
+                var old = JsonSerializer.Serialize(saved);
+                var competition = CompetitionSnapshot(saved);
+                ReviewedRoster.Apply(saved, plan, players);
+                if (before != JsonSerializer.Serialize(saved.Standings()) || ids.Any(id => RotatingPairsStore.Played(saved, id) != 0) ||
+                    CompetitionSnapshot(saved) != competition)
+                    throw new InvalidOperationException("Unexpected change to scores, attendance or unrelated memberships.");
+                foreach (var id in ids.Distinct()) Allport_s_League_Scrambler.Controllers.ScrambleDataController.EnsureExistingMembership(db, memberships, league.ID, id, 0);
+                await db.SaveChangesAsync();
+                if (old != JsonSerializer.Serialize(saved))
+                {
+                    var proof = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(directory, "identity-mapping.json"))));
+                    await RotatingPairsStore.Append(db, league.ID, 0, ++revision, new PairsCommand { Action = "link-roster", Reason = $"{ids.Length} reviewed Development roster positions. Mapping SHA256 {proof}. {audit}" }, saved);
+                }
+            }
+            if (!(await db.PlayersLeagues.Where(m => m.LeagueID == league.ID).Select(m => m.PlayerID).ToListAsync()).ToHashSet().SetEquals(expectedMemberships)) throw new InvalidOperationException("Development membership mismatch.");
+        }
+        if (original == 1 && releaseAssignment != null && releaseAssignment != "link-identities" && JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
         {
             foreach (var key in releaseAssignment.Split(',').Distinct(StringComparer.Ordinal))
             {
+                if (key == "november-18-scorecards")
+                {
+                    var recovered = ReplaceNovemberAggregates(saved, season, directory, audit);
+                    if (JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
+                        throw new InvalidOperationException("The supplement would affect data outside the seven approved scorecards.");
+                    await RotatingPairsStore.Append(db, league.ID, 0, ++revision, recovered, saved);
+                    continue;
+                }
                 if (key == "verified-weekly-outcomes")
                 {
                     // Only add supported outcome metadata to an existing official point reference.
@@ -114,16 +189,16 @@ internal static class DevelopmentStage
             }
             (revision, saved) = await RotatingPairsStore.Read(db, league.ID);
         }
-        if (original != 1 || JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
+        if (original != 1 || (releaseAssignment != "link-identities" && JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved)))
             throw new InvalidOperationException("Existing source or saved results differ. Review an audited correction. No data was replaced.");
         var standings = saved.Standings();
         if (RotatingPairsStore.Played(saved, 0) != 0 || standings.Length != 28 ||
-            saved.Pairs.Any(p => p.First.HasValue || p.Second.HasValue) || await db.PlayersLeagues.AnyAsync(m => m.LeagueID == league.ID))
+            saved.Pairs.SelectMany(p => new[] {p.First,p.Second}).OfType<int>().Except(await db.PlayersLeagues.Where(m => m.LeagueID == league.ID).Select(m => m.PlayerID).ToListAsync()).Any())
             throw new InvalidOperationException("Unexpected player association in isolated Development review.");
         await tx.CommitAsync();
         File.WriteAllText(Path.Combine(directory, "development-readback.json"), JsonSerializer.Serialize(new {
             database = target, leagueId = league.ID, league.LeagueName, league.IsActive, revision, sourceDigest = digest,
-            assignments = saved.Weeks.Sum(w => w.Courts.Count), games = saved.Weeks.SelectMany(w => w.Courts).Sum(c => c.Games.Count(g => g != null)),
+            assignments = saved.Weeks.Sum(w => w.Courts.Count), sourceAssignments = season.Weeks.Sum(w => w.Courts.Count), games = saved.Weeks.SelectMany(w => w.Courts).Sum(c => c.Games.Count(g => g != null)),
             weeklyAggregates = saved.Weeks.Sum(w => w.OfficialPoints.Count), standings
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
         // In-process readback exercises the normal controller using a test principal; no sign-in or account is created.
@@ -137,6 +212,27 @@ internal static class DevelopmentStage
             throw new InvalidOperationException("Cannot read the Development review league through the season controller.");
         File.WriteAllText(Path.Combine(directory, "development-view.json"),
             JsonSerializer.Serialize(view.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        Console.WriteLine($"{(created ? "Created" : "Verified")} isolated Development league {league.ID}, revision {revision}; backup verified.");
+        if (saved.ImportedRoster.Count > 0)
+        {
+            var history = new Allport_s_League_Scrambler.Controllers.PlayerActivityController { ControllerContext = controller.ControllerContext };
+            var checks = new List<object>();
+            foreach (var pair in saved.Pairs)
+            foreach (int id in new[] {pair.First, pair.Second}.OfType<int>())
+            {
+                if (await history.History(id, 1, league.ID, true) is not Microsoft.AspNetCore.Mvc.OkObjectResult profile)
+                    throw new InvalidOperationException("Linked profile history failed.");
+                var json = JsonSerializer.SerializeToElement(profile.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var result = json.GetProperty("pairs").GetProperty(league.ID.ToString());
+                var team = result.GetProperty("teams").EnumerateArray().Single(t => t.GetProperty("id").GetInt32() == pair.Id);
+                var standing = standings.Single(s => s.Id == pair.Id);
+                if (result.GetProperty("played").GetInt32() != 0 || team.GetProperty("points").GetInt32() != standing.Points ||
+                    team.GetProperty("wins").GetInt32() != standing.Wins || team.GetProperty("losses").GetInt32() != standing.Losses ||
+                    team.GetProperty("divisionRank").GetInt32() != standing.DivisionRank)
+                    throw new InvalidOperationException("Profile did not preserve the pair record and historical attendance.");
+                checks.Add(new { playerId = id, pairId = pair.Id, pair.Name, standing.Division, standing.DivisionRank, standing.Points, standing.Wins, standing.Losses, personalGames = 0 });
+            }
+            File.WriteAllText(Path.Combine(directory,"RotatingPairsProfileVerification.json"), JsonSerializer.Serialize(checks,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        }
+        Console.WriteLine($"Verified isolated Development league {league.ID}, revision {revision}; backup verified.");
     }
 }

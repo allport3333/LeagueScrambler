@@ -20,6 +20,11 @@ public static class RotatingPairsStore
         db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Reason,Season)
             VALUES ({leagueId},{revision},{actor},{cmd.Action},{cmd.Reason},COMPRESS(CONVERT(nvarchar(max),{JsonSerializer.Serialize(season)})))");
     public static int Played(RotatingPairsSeason season, int playerId) => season.Weeks.SelectMany(w => w.Courts)
-        .Where(c => c.SourceSheet == null).Sum(c => c.Games.Where((g, i) => g?.Kind is "Ordinary" or "Award" && g.Left.HasValue && g.Right.HasValue &&
-            RotatingPairsOperations.Participants(c, i + 1).Contains(playerId)).Count());
+        .Where(c => c.Seats.Any(seat =>
+        {
+            var members = season.ScheduledMembers(c, seat);
+            return members.First == playerId || members.Second == playerId;
+        })).Sum(c => c.Games.Where((game, index) => game?.Kind is "Ordinary" or "Award" && game.Left.HasValue && game.Right.HasValue &&
+            (c.MissedGames.TryGetValue(playerId, out var missed) ? !missed.Contains(index + 1) :
+                c.SourceSheet == null && !c.Replacements.Any(r => r.Original == playerId && r.FromGame <= index + 1 && r.ThroughGame >= index + 1))).Count());
 }

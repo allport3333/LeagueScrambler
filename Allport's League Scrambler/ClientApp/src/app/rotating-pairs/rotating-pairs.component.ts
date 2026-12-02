@@ -16,6 +16,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
+import { ScheduleBookings } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { Router } from '@angular/router';
 import { PageLoadingComponent } from '../page-loading.component';
@@ -53,7 +54,12 @@ export class RotatingPairsComponent implements OnInit {
   private http = inject(HttpClient);
   private dialog = inject(MatDialog);
   private destroy = inject(DestroyRef);
-  @ViewChild('sheets') sheets?: ElementRef<HTMLElement>;
+  @ViewChild('sheets') set printSheet(element: ElementRef<HTMLElement> | undefined) {
+    this.sheets = element;
+    if (element && this.route.snapshot.queryParamMap.get('print') === 'courts')
+      requestAnimationFrame(() => { if (this.sheets === element) this.print(false, window); });
+  }
+  sheets?: ElementRef<HTMLElement>;
   @ViewChild('scheduleSheet') scheduleSheet?: ElementRef<HTMLElement>;
   id: number;
   mode: string;
@@ -69,6 +75,9 @@ export class RotatingPairsComponent implements OnInit {
   reason = '';
   search = '';
   pair = blankPair();
+  attendanceChanges: Record<string, Record<number, number[] | null>> = {};
+  partialMode = new Set<string>();
+  readonly gameNumbers = [1,2,3,4,5,6];
   scoreDrafts: Record<string, Game[]> = {};
   dirty = new Set<string>();
   confirmed = false;
@@ -319,6 +328,7 @@ export class RotatingPairsComponent implements OnInit {
       if (this.mode === 'management' && this.tab === 'Standings') this.tab = 'Results';
       if (this.mode === 'management' && this.tab === 'Participants') this.tab = 'Schedule';
       if (!this.tabs.includes(this.tab)) this.tab = this.tabs[0];
+      this.selectedStats = Number(this.route.snapshot.queryParamMap.get('pair')) || 0;
       this.date = this.route.snapshot.queryParamMap.get('date') ?? '';
       this.dirty.clear();
       this.data = null;
@@ -415,6 +425,8 @@ export class RotatingPairsComponent implements OnInit {
     this.splitPair = false;
     this.skillException = false;
     if (!preserve) {
+      this.attendanceChanges = {};
+      this.partialMode.clear();
       this.scoreEdit = false;
       this.scoreDrafts = {};
       this.dirty.clear();
@@ -514,7 +526,7 @@ export class RotatingPairsComponent implements OnInit {
       {
         court: this.number,
         slot: this.slot,
-        ids: this.assignment.filter(this.nonzero),
+        ids: this.assignment,
         date: this.originCourt ? this.destinationDate : this.date,
         fromCourt: this.originCourt?.number ?? 0,
         fromSlot: this.originCourt?.slot,
@@ -523,12 +535,22 @@ export class RotatingPairsComponent implements OnInit {
       () => this.resetCourt(),
     );
   }
+  get assignmentConflicts(): string[] {
+    const week = this.weeks.find(w => w.date === (this.destinationDate || this.date));
+    if (!week || !this.assignment.some(id => id > 0)) return [];
+    const rows = week.courts.filter(c => !(c.slot === this.slot && c.number === this.number) &&
+      !(this.originCourt && week.date === this.date && c.slot === this.originCourt.slot && c.number === this.originCourt.number))
+      .map(c => ({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
+    rows.push({number:this.number,slot:this.slot,ids:this.assignment});
+    const removed = this.originCourt && { date: this.date, number: this.originCourt.number, slot: this.originCourt.slot };
+    return new ScheduleBookings(this.data,week,rows,removed).conflicts();
+  }
   editCourt(c: Court) {
     this.originCourt = c;
     this.destinationDate = this.date;
     this.slot = c.slot;
     this.number = c.number;
-    this.assignment = this.seats.map((i) => c.seats[i]?.pairId ?? 0);
+    this.assignment = c.draftPositions?.slice() ?? this.seats.map((i) => c.seats[i]?.pairId ?? 0);
   }
   available(id: number, slot: string) {
     return (this.availability[id] ?? this.settings.slots).includes(slot);
@@ -539,6 +561,37 @@ export class RotatingPairsComponent implements OnInit {
   }
   mark(c: Court) {
     this.dirty.add(courtKey(c));
+  }
+  members(pairId: number, court?: Court) {
+    const pair = court ? court.seats.find(seat => seat.pairId === pairId) : this.pairs.find(pair => pair.id === pairId);
+    const imported = this.data.season.importedRoster?.[pairId];
+    return (['first','second'] as const).map((pos,index) => {
+      const id = pair?.[pos] ?? (court?.sourceSheet ? imported?.[pos] : null);
+      return {id, name: id ? this.playerName(id) : (imported?.[index === 0 ? 'firstName':'secondName'] ?? 'Unlinked member')};
+    });
+  }
+  missed(c: Court, id: number): number[] | null {
+    const changes = this.attendanceChanges[courtKey(c)];
+    if (changes && Object.hasOwn(changes,id)) return changes[id];
+    return c.missedGames?.[id] ?? (c.sourceSheet ? null : this.gameNumbers.filter(n => c.replacements.some(r => r.original === id && r.fromGame <= n && r.throughGame >= n)));
+  }
+  attendanceStatus(c: Court, id: number) {
+    const missed = this.missed(c,id);
+    if (this.partialMode.has(courtKey(c)+'/'+id)) return 'Some games';
+    return missed == null ? 'Unknown' : missed.length === 6 ? 'Subbed Out' : missed.length ? 'Some games' : 'Played';
+  }
+  setAttendance(c: Court,id: number, status: string) {
+    const k = courtKey(c)+'/'+id;
+    if (status === 'Some games') this.partialMode.add(k); else this.partialMode.delete(k);
+    this.changeMissed(c,id,status === 'Unknown' ? null : status === 'Subbed Out' ? [...this.gameNumbers] : status === 'Some games' ? this.missed(c,id) ?? [] : []);
+  }
+  changeMissed(c: Court,id: number,missed: number[] | null) {
+    (this.attendanceChanges[courtKey(c)] ??= {})[id] = missed;
+    this.mark(c);
+  }
+  toggleMissed(c: Court,id: number,game: number,on:boolean) {
+    const current = this.missed(c,id) || [];
+    this.changeMissed(c,id,on ? [...current,game] : current.filter(g => g !== game));
   }
   gameKind(c: Court, g: Game) {
     if (g.kind === 'Ordinary') delete g.awards;
@@ -573,11 +626,16 @@ export class RotatingPairsComponent implements OnInit {
           number: c.number,
           slot: c.slot,
           games: this.scoreDrafts[courtKey(c)],
+          attendance: this.attendanceChanges[courtKey(c)],
         })),
         confirm: true,
       },
       () => {
-        changed.forEach((c) => this.dirty.delete(courtKey(c)));
+        changed.forEach(c => {
+          this.dirty.delete(courtKey(c));
+          delete this.attendanceChanges[courtKey(c)];
+          for (const seat of c.seats) for (const member of this.members(seat.pairId,c)) this.partialMode.delete(courtKey(c)+'/'+member.id);
+        });
         if (next) this.selectTab('Results');
       },
     );
@@ -682,7 +740,7 @@ export class RotatingPairsComponent implements OnInit {
       : this.groups
           .flatMap((group) => this.rows(group))
           .map((s) => [
-            s.games ? s.rank : null,
+            s.games ? s.divisionRank ?? s.rank : null,
             s.name,
             s.division,
             s.points,
@@ -708,10 +766,10 @@ export class RotatingPairsComponent implements OnInit {
       },
     });
   }
-  print(schedule = false) {
+  print(schedule = false, destination?: Window) {
     const source = schedule ? this.scheduleSheet : this.sheets;
     if (!source) return;
-    const popup = window.open('', '_blank');
+    const popup = destination ?? window.open('', '_blank');
     if (!popup) {
       this.error = 'Allow the print preview window to open.';
       return;

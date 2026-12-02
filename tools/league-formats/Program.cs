@@ -17,6 +17,7 @@ Require(new LeagueType().Format == LeagueFormat.TeamPlayAndKingQueen, "Legacy de
 Require((int)LeagueFormat.Casual == 4, "Casual is the fifth format.");
 Require((int)LeagueFormat.RotatingPairs == 5, "Rotating Pairs must retain its saved format ID.");
 RotatingPairsChecks.Run();
+SharedPlayerSchedulingChecks.Run();
 var random = new Random(217);
 for (var trial = 0; trial < 100; trial++)
 {

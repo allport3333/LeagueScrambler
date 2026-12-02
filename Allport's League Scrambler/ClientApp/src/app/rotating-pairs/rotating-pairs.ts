@@ -14,6 +14,7 @@ export interface Settings {
   courts: number;
   slots: string[];
   seedingWeeks: number;
+  sessionMinutes?: number;
   target: number;
   signIn: boolean;
   substitutes: boolean;
@@ -37,6 +38,7 @@ export interface Game {
 }
 export interface Court {
   scheduleColumn?: boolean;
+  draftPositions?: number[];
   sourceSheet?: string;
   hasResults: boolean;
   number: number;
@@ -44,9 +46,12 @@ export interface Court {
   seats: Seat[];
   games: (Game | null)[];
   protected: boolean;
+  missedGames?: Record<number, number[]>;
   replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
 }
 export interface Week {
+  schedulingStep?: number;
+  sessionMinutes?: number;
   step: number;
   date: string;
   purpose: string;
@@ -64,6 +69,7 @@ export interface Standing {
   id: number;
   name: string;
   rank: number;
+  divisionRank?: number;
   tie: string;
   division: string;
   points: number;
@@ -99,6 +105,7 @@ export interface View {
   players: Player[];
   played: number | null;
   season: {
+    importedRoster?: Record<number,{firstName: string; secondName: string; first: number; second: number}>;
     settings: Settings;
     pairs: Pair[];
     weeks: Week[];

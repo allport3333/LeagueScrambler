@@ -28,6 +28,25 @@ internal static class RotatingPairsChecks
         Apply(new() { Action = "availability", Date = week.Date, Availability = new() { [25] = ["20:30"], [26] = ["20:30"], [27] = ["20:30"], [28] = ["20:30"] } });
         Act("suggest");
         Check(week.Courts.Count == 7 && week.Courts.Single(c => c.Slot == "20:30").Seats.All(s => s.PairId >= 25), "Time slot restriction");
+        var leftDraft = week.Courts[0]; var rightDraft = week.Courts[1];
+        var leftOrder = leftDraft.Seats.Select(seat => seat.PairId).ToArray();
+        var rightOrder = rightDraft.Seats.Select(seat => seat.PairId).ToArray();
+        var untouched = week.Courts.Skip(2).ToArray();
+        void Draft(params PairsCommand.DraftCourt[] changes) => Apply(new() { Action = "schedule-draft", Date = week.Date,
+            SchedulingStep = 5, Assignments = changes });
+        Draft(new PairsCommand.DraftCourt(leftDraft.Number, leftDraft.Slot, [leftOrder[0], 0, leftOrder[2], leftOrder[3]]));
+        Check(week.Courts.Single(c => c.Number == leftDraft.Number && c.Slot == leftDraft.Slot).DraftPositions[1] == 0,
+            "Opening position B shifted the saved rotation order");
+        Reject(() => Act("publish"));
+        Draft(new(leftDraft.Number, leftDraft.Slot, [leftOrder[0], rightOrder[1], leftOrder[2], leftOrder[3]]),
+            new(rightDraft.Number, rightDraft.Slot, [rightOrder[0], leftOrder[1], rightOrder[2], rightOrder[3]]));
+        Check(untouched.All(week.Courts.Contains) && week.SchedulingStep == 5 && week.Step == 1,
+            "Scheduling progress or a two-court swap disturbed the league night");
+        var savedDraft = System.Text.Json.JsonSerializer.Serialize(week.Courts);
+        Reject(() => Draft(new PairsCommand.DraftCourt(leftDraft.Number,leftDraft.Slot,rightOrder)));
+        Check(savedDraft == System.Text.Json.JsonSerializer.Serialize(week.Courts), "Invalid swap damaged the draft");
+        Draft(new(leftDraft.Number,leftDraft.Slot,leftOrder),new(rightDraft.Number,rightDraft.Slot,rightOrder));
+        week.Courts = week.Courts.OrderBy(c => c.Slot).ThenBy(c => c.Number).ToList();
         Act("publish");
         var court = week.Courts[0];
         var ids = court.Seats.Select(s => s.PairId).ToArray();
@@ -42,6 +61,22 @@ internal static class RotatingPairsChecks
         var expected = new[] { (100, 2, 4), (126, 6, 0), (99, 2, 4), (85, 2, 4) };
         foreach (var row in season.Standings().Where(s => ids.Contains(s.Id)))
             Check((row.Points, row.Wins, row.Losses) == expected[Array.IndexOf(ids, row.Id)] && row.Games == 6, "Supplied scorecard");
+        var memberA = court.Seats[0].First.Value;
+        var memberB = court.Seats[0].Second.Value;
+        var untouchedStandings = System.Text.Json.JsonSerializer.Serialize(season.Standings());
+        void Attendance(Dictionary<int,int[]> updates, string reason) => Apply(new() { Action = "scores", Date = week.Date, Confirm = true,
+            Reason = reason, Scores = [new(court.Number, court.Slot, sample, updates)] });
+        Check(RotatingPairsStore.Played(season, memberA) == 6, "Ordinary attendance default");
+        Reject(() => Attendance(new(){[memberB]=[5,6]}, null));
+        Attendance(new(){[memberB]=[5,6]}, "Confirmed games missed");
+        Check(RotatingPairsStore.Played(season, memberB) == 4, "Partial absence");
+        Attendance(new(){[memberA]=[1,2,3,4,5,6],[memberB]=[1,2,3,4,5,6]}, "Both regular members subbed out");
+        Check(RotatingPairsStore.Played(season, memberA) == 0 && RotatingPairsStore.Played(season, memberB) == 0, "Full court absence");
+        Attendance(new(){[memberA]=[],[memberB]=[]}, "Confirmed participation correction");
+        Reject(() => Attendance(new(){[9999]=[]}, "Nonmember"));
+        Reject(() => Attendance(new(){[memberA]=[7]}, "Invalid game"));
+        Check(untouchedStandings == System.Text.Json.JsonSerializer.Serialize(season.Standings()) && !court.Replacements.Any(),
+            "Attendance changed standings or created substitute identities");
         var correction = sample.ToArray();
         correction[0] = new(21, 0);
         Reject(() => Scores(court, correction));
@@ -162,6 +197,12 @@ internal static class RotatingPairsChecks
         Check(RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) &&
             !RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) && upcoming.Seats[0].First == 71 &&
             sheet.Seats[0].First == null && RotatingPairsStore.Played(archive, 71) == 0, "Historical roster linking changed participation or duplicated membership.");
+        archive.ImportedRoster[sourcePair.Id] = new("Roster One", "Roster Two", 71, 72);
+        Check(RotatingPairsStore.Played(archive,71) == 0, "Linking a historic player inferred attendance");
+        RotatingPairsOperations.Apply(archive, new PairsCommand { Action = "scores", Date = recorded.Date, Confirm = true,
+            Scores = [new(sheet.Number,sheet.Slot,sample,new(){[71]=[],[72]=[5,6]})], Reason="Verified historical attendance" }, []);
+        Check(RotatingPairsStore.Played(archive,71) == 6 && RotatingPairsStore.Played(archive,72) == 4,
+            "Verified archival attendance was lost");
         Console.WriteLine("Historical aggregate reconciliation, nullable membership and idempotent roster confirmation passed.");
         Console.WriteLine("Rotating pairs scoring, adjustments, mixed rosters, calendar, availability, court protection, 28-pair division changes, playoffs and roll-offs passed.");
     }

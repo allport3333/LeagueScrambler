@@ -1,0 +1,252 @@
+import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { firstValueFrom } from 'rxjs';
+import { PageLoadingComponent } from '../page-loading.component';
+import { WizardStepsComponent } from '../wizard-steps.component';
+import { ScheduleBookings, sharedRoster } from './schedule-bookings';
+import { View } from './rotating-pairs';
+
+interface DraftCourt { number: number; slot: string; ids: number[]; locked: boolean; column: boolean; }
+const key = (c: {slot: string; number: number}) => c.slot + '/' + c.number;
+
+@Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [CommonModule, FormsModule, RouterLink, MatButtonModule, PageLoadingComponent, WizardStepsComponent],
+  templateUrl: './scheduling.component.html',
+  styleUrls: ['./rotating-pairs.component.css', './scheduling.component.css'],
+})
+export class SchedulingComponent {
+  private http = inject(HttpClient);
+  private route = inject(ActivatedRoute);
+  private generation = 0;
+  id: number;
+  data: View;
+  date = '';
+  step = 1;
+  loading = true;
+  busy = false;
+  dirty = false;
+  error = '';
+  message = '';
+  purpose = '';
+  schedulable: number | null = null;
+  previewMessage = '';
+  private previewVersion = 0;
+  async preview() {
+    const version = ++this.previewVersion;
+    this.schedulable = null;
+    this.previewMessage = '';
+    try {
+      const result = await firstValueFrom(this.http.post<{schedulable:number}>(this.endpoint+'/schedule-preview',
+        {date:this.date, revision:this.data.revision, availability:this.activeAvailability()}));
+      if (version === this.previewVersion) this.schedulable = result.schedulable;
+    } catch (e) { if (version === this.previewVersion) this.previewMessage = this.failure(e); }
+  }
+  activeAvailability() {
+    return Object.fromEntries(this.pairs.filter(p => this.availability[p.id]).map(p => [p.id,this.availability[p.id]]));
+  }
+  availability: Record<number, string[]> = {};
+  capacity: Record<string, number[]> = {};
+  rows: DraftCourt[] = [];
+  positions = [0, 1, 2, 3];
+  purposes = ['Seeding', 'Position', 'Split', 'Interdivision', 'Playoff'];
+  titles = ['Select League Week', 'Review Pair Availability', 'Review Courts and Round', 'Generate Suggested Schedule', 'Review Assignments', 'Review and Publish'];
+  constructor() {
+    this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(params => {
+      this.id = Number(params.get('leagueId'));
+      this.data = null;
+      this.date = this.route.snapshot.queryParamMap.get('date') || '';
+      void this.load();
+    });
+  }
+  get endpoint() { return '/api/leagues/' + this.id + '/rotating-pairs'; }
+  get storage() { return 'rp-scheduling:' + this.data.viewerId + ':' + this.id; }
+  get weeks() { return [...this.data.season.weeks].sort((a,b) => a.date.localeCompare(b.date)); }
+  get week() { return this.data?.season.weeks.find(w => w.date === this.date); }
+  get immutable() { return !!this.week && this.week.status !== 'Draft'; }
+  get settings() { return this.data.season.settings; }
+  get pairs() { return this.data.season.pairs.filter(p => p.active); }
+  get available() { return this.pairs.filter(p => p.first && p.second && this.times(p.id).length); }
+  get numbers() { return Array.from({length: this.settings.courts}, (_, i) => i + 1); }
+  get slots() { return this.settings.slots; }
+  get capacityCount() { return Object.values(this.capacity).reduce((a,b) => a + b.length, 0); }
+  get scheduled() { return new Set(this.rows.flatMap(r => r.ids).filter(Boolean)); }
+  get sharedPlayers() { return sharedRoster(this.data); }
+  get bookings() { return new ScheduleBookings(this.data,this.week,this.rows); }
+  get unscheduled() { const used = this.scheduled; return this.pairs.filter(p => !used.has(p.id)); }
+  get steps() {
+    const max = this.immutable ? 6 : Math.max(this.step, this.week?.schedulingStep || 1);
+    return this.titles.map((title, i) => ({ title, available: this.immutable ? i === 0 || i === 5 : i < max, complete: this.immutable || i + 1 < max }));
+  }
+  get divisions() {
+    return [...this.data.season.divisions].filter(d => d.effective <= this.date).sort((a,b) => b.effective.localeCompare(a.effective))[0];
+  }
+  division(id: number) { const d = this.divisions; return d?.gold.includes(id) ? 'Gold' : d?.silver.includes(id) ? 'Silver' : ''; }
+  grouping(row: DraftCourt) { return [...new Set(row.ids.filter(Boolean).map(id => this.division(id)).filter(Boolean))].join(' / '); }
+  slotCount(slot: string) { return this.rows.filter(r => r.slot === slot).length; }
+  divisionCount(label: string) { return this.rows.filter(r => this.grouping(r) === label).length; }
+  name(id: number) { return this.data.season.pairs.find(p => p.id === id)?.name; }
+  times(id: number) { return this.availability[id] ?? this.slots; }
+  why(id: number) {
+    const pair = this.pairs.find(p => p.id === id);
+    if (!pair.first || !pair.second) return 'Roster incomplete';
+    if (!this.times(id).length) return 'Unavailable';
+    if (this.purpose === 'Split' && !this.division(id)) return 'Division unconfirmed';
+    const usable = this.times(id).filter(slot => (this.capacity[slot]?.length ?? 0) > 0);
+    if (!usable.length) return 'No open court at an available time';
+    const sharedConflicts = this.bookings.unavailableTimes(id,usable);
+    if (sharedConflicts.length === usable.length) return [...new Set(sharedConflicts)].join(' · ');
+    const full = usable.every(slot => this.rows.filter(r => r.slot === slot).length >= this.capacity[slot].length);
+    return (full ? 'Court capacity reached at ' : 'Outside the current four-pair groups at ') +
+      usable.join(' / ') + (this.purpose === 'Split' ? ' · ' + this.division(id) : '');
+  }
+  get issues() {
+    const used = new Set<number>(), courts = new Set<string>(), issues = new Set<string>();
+    for (const row of this.rows) {
+      if (courts.has(key(row))) issues.add('Two assignments use the same court and time.');
+      courts.add(key(row));
+      const ids = row.ids.filter(Boolean);
+      if (ids.length !== 4) issues.add('Each published court needs four pairs.');
+      for (const id of ids) {
+        if (used.has(id)) issues.add('A permanent pair appears twice.');
+        used.add(id);
+        const pair = this.data.season.pairs.find(p => p.id === id);
+        if (!this.immutable && (!pair?.first || !pair.second)) issues.add(this.name(id) + ' needs two verified player identities before publishing.');
+        if (!this.immutable && !row.locked && !this.times(id).includes(row.slot)) issues.add(this.name(id) + ' is unavailable at ' + row.slot + '.');
+      }
+      if (!this.immutable && !row.locked && !this.capacity[row.slot]?.includes(row.number)) issues.add('An assignment uses a closed court.');
+      if (!this.immutable && this.purpose === 'Split' && (!this.divisions || new Set(ids.map(id => this.division(id))).size > 1))
+        issues.add('Split courts require pairs from one confirmed division.');
+    }
+    return [...issues, ...this.bookings.conflicts()];
+  }
+  async load() {
+    const token = ++this.generation;
+    this.loading = true;
+    this.error = '';
+    try {
+      const data = await firstValueFrom(this.http.get<View>(this.endpoint));
+      if (token !== this.generation) return;
+      if (!data.canManage) throw new Error('Organizer access is required.');
+      this.data = data;
+      const existing = sessionStorage.getItem(this.storage);
+      this.date ||= this.weeks.find(w => w.date === existing && w.status === 'Draft')?.date ||
+        this.weeks.find(w => w.status === 'Draft')?.date || data.nextCalendarWeek?.date || this.weeks.at(-1)?.date || '';
+      this.restore();
+      const last = Number(sessionStorage.getItem(this.storage + ':' + this.date));
+      this.step = this.immutable ? 6 : last && this.steps[last - 1]?.available ? last : this.week?.schedulingStep || 1;
+      if (this.step === 2) await this.preview();
+    } catch (e) { if (token === this.generation) this.error = this.failure(e); }
+    finally { if (token === this.generation) this.loading = false; }
+  }
+  restore() {
+    this.availability = structuredClone(this.week?.availability ?? {});
+    this.capacity = structuredClone(this.week?.openCourts ?? Object.fromEntries(this.slots.map(t => [t, this.numbers])));
+    this.purpose = this.week?.purpose ?? this.data.nextCalendarWeek?.purpose ?? 'Seeding';
+    this.rows = [...(this.week?.courts ?? [])].sort((a,b) => a.slot.localeCompare(b.slot) || a.number-b.number)
+      .map(c => ({number:c.number, slot:c.slot, locked:c.protected, column:c.scheduleColumn, ids:c.draftPositions?.slice() ?? this.positions.map(i => c.seats[i]?.pairId || 0)}));
+    this.dirty = false;
+  }
+  selectDate(date: string) {
+    if (!this.canLeave()) return;
+    this.date = date;
+    this.restore();
+    this.go(1);
+  }
+  go(step: number) {
+    this.step = step;
+    if (step === 2) void this.preview();
+    sessionStorage.setItem(this.storage, this.date);
+    sessionStorage.setItem(this.storage + ':' + this.date, String(step));
+    const url = new URL(location.href);
+    url.searchParams.set('date', this.date);
+    history.replaceState(history.state, '', url);
+  }
+  navigate(step: number) {
+    if (this.canLeave() && this.steps[step-1]?.available) { this.error = ''; this.message = ''; this.go(step); }
+  }
+  canLeave() {
+    if (this.dirty || this.busy) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
+    return true;
+  }
+  @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent) { if (this.dirty) event.preventDefault(); }
+  toggleTime(id: number, slot: string, on: boolean) {
+    const times = this.times(id);
+    this.availability[id] = on ? [...times, slot] : times.filter(t => t !== slot);
+    this.dirty = true;
+    void this.preview();
+  }
+  toggleCourt(slot: string, number: number, on: boolean) {
+    const courts = this.capacity[slot] ?? [];
+    this.capacity[slot] = on ? [...courts, number] : courts.filter(n => n !== number);
+    this.dirty = true;
+  }
+  discard() {
+    this.restore(); this.message = this.error = '';
+    if (this.step === 2) void this.preview();
+  }
+  addCourt() {
+    for (const slot of this.slots) for (const number of this.capacity[slot] ?? []) {
+      if (!this.rows.some(r => r.slot === slot && r.number === number)) {
+        this.rows.push({slot, number, ids:[0,0,0,0], locked:false, column:false}); this.dirty = true; return;
+      }
+    }
+    this.error = 'Every available court and time already has an assignment.';
+  }
+  assign(row: DraftCourt, pos: number, id: number) {
+    const other = id ? this.rows.find(r => r.ids.includes(id)) : undefined;
+    if (other?.locked) { this.error = 'That pair belongs to a protected court.'; return; }
+    if (other) other.ids[other.ids.indexOf(id)] = row.ids[pos];
+    row.ids[pos] = id;
+    this.dirty = true;
+  }
+  edits() {
+    const edits = new Map<string, {number:number; slot:string; ids:number[]}>();
+    for (const c of this.week.courts) {
+      if (!this.rows.some(r => key(r) === key(c))) edits.set(key(c), {number:c.number, slot:c.slot, ids:[]});
+    }
+    for (const r of this.rows) {
+      const old = this.week.courts.find(c => key(c) === key(r));
+      const positions = old?.draftPositions ?? this.positions.map(i => old?.seats[i]?.pairId ?? 0);
+      if ((!old && r.ids.some(Boolean)) || old && r.ids.join() !== positions.join())
+        edits.set(key(r), {number:r.number, slot:r.slot, ids:r.ids});
+    }
+    return [...edits.values()];
+  }
+  failure(e: any) { return e?.error?.message || e?.message || 'Unable to load or save this schedule.'; }
+  async save(action: string, fields: object, next: number) {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = this.message = '';
+    const token = this.generation;
+    try {
+      const progress = action === 'publish' ? {} : { schedulingStep: Math.max(this.week?.schedulingStep || 1, next) };
+      await firstValueFrom(this.http.post(this.endpoint, {action, revision:this.data.revision, date:this.date, ...progress, ...fields}));
+      const view = await firstValueFrom(this.http.get<View>(this.endpoint));
+      if (token !== this.generation) return;
+      const stayed = next === this.step;
+      this.data = view;
+      this.restore();
+      this.go(next);
+      this.message = action === 'publish' ? 'Schedule published.' : stayed ? 'Draft saved.' : '';
+    } catch (e) { if (token === this.generation) this.error = this.failure(e); }
+    finally { if (token === this.generation) this.busy = false; }
+  }
+  persist(next: number) {
+    if (!this.date) { this.error = 'Choose a league date.'; return; }
+    if (this.immutable) { this.go(6); return; }
+    if (this.step === 1 && !this.week) return this.save('week', {purpose:this.purpose}, next);
+    if (this.step === 2) return this.save('availability', {availability:this.activeAvailability()}, next);
+    if (this.step === 3) return this.save('capacity', {openCourts:this.capacity, purpose:this.purpose}, next);
+    if (this.step === 5) {
+      if (new Set(this.rows.map(key)).size !== this.rows.length) { this.error = 'Choose a different court or time for each assignment.'; return; }
+      return this.save('schedule-draft', {assignments:this.edits()}, next);
+    }
+    return this.save('schedule-progress', {}, next);
+  }
+}

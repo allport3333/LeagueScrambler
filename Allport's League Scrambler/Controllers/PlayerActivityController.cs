@@ -41,8 +41,16 @@ public sealed partial class PlayerActivityController : ControllerBase
                     .Where(s => s.First == playerId || s.Second == playerId).Select(s => s.PairId)).ToHashSet();
             var played = RotatingPairsStore.Played(season, playerId);
             if (played > 0) playedLeagues.Add(league.Id);
-            pairs[league.Id] = new { played,
-                teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => new {s.Name,s.Rank,s.Points,s.Games}) };
+            var partners = season.Pairs.Where(p => p.First == playerId || p.Second == playerId)
+                .ToDictionary(p => p.Id, p => p.First == playerId ? p.Second : p.First);
+            var partnerIds = partners.Values.OfType<int>().Distinct().ToArray();
+            var names = await db.Players.AsNoTracking().Where(p => partnerIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.FirstName + " " + p.LastName);
+            pairs[league.Id] = new { played, season.Settings.Starts, season.Settings.Ends,
+                teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => new {
+                    s.Id, s.Name, s.Division, s.DivisionRank, s.Rank, s.Points, s.Games, s.Wins, s.Losses, s.WinPercent, s.Average,
+                    Partner = partners.GetValueOrDefault(s.Id) is int partnerId ? names.GetValueOrDefault(partnerId) : null
+                }) };
         }
         var activities = items.Select(row => playedLeagues.Contains(row.Id) ? row with { Participated = true } : row);
         return Ok(new { activities, legacyPickupDates, seasons, pairs });

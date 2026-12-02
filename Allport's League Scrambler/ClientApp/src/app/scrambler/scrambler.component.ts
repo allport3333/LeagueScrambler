@@ -2361,7 +2361,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 this.deferredLeagueLoad = false;
                 this.loadDivisionsForSelectedLeague();
                 this.onLeagueChanged();
-            } else if (!this.creatingLeague) {
+            } else if (!this.creatingLeague && this.workspaceSection !== 'league-management') {
                 this.playerService.GetAllMalePlayers().subscribe(
                     (result) => {
                         this.malePlayers1 = result;
@@ -2475,8 +2475,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.refreshManagementRoster();
         // Reset fetch state when switching leagues
         this.fetchClicked = false;
-        if (!this.nightStep) this.checkForSignedInPlayers();
-        if (this.leagueId && !this.nightStep) {
+        const pairsManagement = this.workspaceSection === 'league-management' && this.isRotatingPairsFormat;
+        if (!pairsManagement && !this.nightStep) this.checkForSignedInPlayers();
+        if (this.leagueId && !this.nightStep && !pairsManagement) {
             this.playerService.hasTopPlayers(this.leagueId).subscribe(
                 available => this.hasTopPlayersAvailable = available,
                 err => {
@@ -2496,6 +2497,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
 
             this.playerLoading = false;
             this.initialRosterLoading = false;
+            if (pairsManagement) return;
             void this.awaitSettingsAndInitialize().then(() => {
                 if (Array.isArray(this.nightInitialSettings?.players) && !this.scoreDestroyed) this.restoreNightSettings(this.nightInitialSettings);
                 if (this.nightStep && this.nightDate && !this.scoreDestroyed) {
@@ -2511,6 +2513,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.initialRosterError = 'Unable to load the league roster.';
         });
 
+        if (pairsManagement) return;
         this.loadLeagueScrambles();
 
         // Initialize standings

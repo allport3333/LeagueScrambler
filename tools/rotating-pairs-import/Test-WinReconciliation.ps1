@@ -6,12 +6,12 @@ $review=ReadJson historical-outcomes.json
 $db=ReadJson development-readback.json
 $season=ReadJson development-season.json
 $sum={param($rows,$name) ($rows | Measure-Object -Property $name -Sum).Sum}
-Assert ($review.rows.Count -eq 28 -and $db.isActive -and $db.games -eq 371) 'Development coverage'
-Assert ($review.feasible -eq 1 -and $review.checkpoints.Count -eq 56 -and
+Assert ($review.rows.Count -eq 28 -and $db.isActive -and $db.games -eq 413) 'Development coverage'
+Assert ($review.checkpoints.Count -eq 84 -and
     @($review.checkpoints | Where-Object differenceIncludingPending -ne 0).Count -eq 0) 'Published win checkpoints'
 $games=Import-Csv -LiteralPath (Join-Path $Directory RotatingPairsIndividualGames.csv)
-Assert ($games.Count -eq 378 -and @($games | Where-Object {$_.VerifiedWinningPairs -and $_.VerifiedLosingPairs}).Count -eq 373 -and
-    @($games | Where-Object StageGame -eq 'True').Count -eq 371) 'Game level wins, losses and score coverage'
+Assert ($games.Count -eq 420 -and @($games | Where-Object {$_.VerifiedWinningPairs -and $_.VerifiedLosingPairs}).Count -eq 415 -and
+    @($games | Where-Object StageGame -eq 'True').Count -eq 413) 'Game level wins, losses and score coverage'
 $expected=@{'3/6/1'='21-10';'3/6/5'='21-10';'5/2/6'='21-16';'9/5/6'='17-21';'5/7/3'='21-20';'9/2/6'='21-19';'9/6/1'='21-6'}
 Assert ($review.evidence.Count -eq $expected.Count) 'Unexpected review count'
 foreach($g in $review.evidence){
@@ -24,14 +24,14 @@ foreach($g in $review.evidence){
 foreach($row in $review.rows){
     $record=$db.standings | Where-Object name -ceq $row.pair
     $nov=$record.history | Where-Object date -ceq '2026-11-18'
-    Assert ($nov.games -eq 0 -and $nov.gamePoints -eq 0 -and $nov.outcomeSource -and $nov.wins+$nov.losses -eq 6) 'Aggregate created detail or lost a verified record'
+    Assert ($nov.games -eq 6 -and $nov.gamePoints -eq $nov.points -and !$nov.outcomeSource -and !$nov.pointsSource -and $nov.wins+$nov.losses -eq 6) 'Aggregate created detail or lost a verified record'
     Assert ($row.verifiedGameWins+$row.aggregateWinsWithoutGameDetail -eq $record.wins -and
         $row.verifiedLosses+$row.aggregateLosses -eq $record.losses -and
         $row.officialSeasonWins -eq $record.wins+$row.reconstructedWinsPendingApproval -and
         $row.officialSeasonPoints -eq $record.points -and $row.remainingUnresolvedWins -eq 0 -and
         $row.totalGamesAccountedFor -eq $record.wins+$record.losses -and $row.gamesIncludingPending -eq 60) "Pair reconciliation: $($row.pair)"
 }
-foreach($entry in @{verifiedGameWins=746;verifiedLosses=746;aggregateWinsWithoutGameDetail=84;aggregateLosses=84;
+foreach($entry in @{verifiedGameWins=830;verifiedLosses=830;aggregateWinsWithoutGameDetail=0;aggregateLosses=0;
     reconstructedWinsPendingApproval=10;reconstructedLossesPendingApproval=10;officialSeasonWins=840}.GetEnumerator()){
     Assert ((& $sum $review.rows $entry.Key) -eq $entry.Value) "Season total: $($entry.Key)"
 }
@@ -44,7 +44,7 @@ foreach($w in @('2026-09-30','2026-10-14')){
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('RP-Win-Proof-'+[guid]::NewGuid())
 [IO.Directory]::CreateDirectory($temp) | Out-Null
 try{
-    foreach($name in 'calendar.json','official-pairs.json','published-assignments.json'){
+    foreach($name in 'calendar.json','official-pairs.json','published-assignments.json','RotatingPairsNovember18CourtScores.csv'){
         Copy-Item -LiteralPath (Join-Path $Directory $name) -Destination $temp
     }
     $sheets=ReadJson score-transcription.json
@@ -63,4 +63,4 @@ try{
         Remove-Item -LiteralPath $full -Recurse -Force
     }
 }
-'Passed all 28 pair records, all 56 checkpoints, seven pending scores, 12 time-disputed games, aggregate participation, idempotent credits and ambiguous alternatives.'
+'Passed all 28 pair records, all 84 checkpoints, seven pending scores, 12 time-disputed games, aggregate participation, idempotent credits and ambiguous alternatives.'

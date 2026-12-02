@@ -1,0 +1,8 @@
+.roster {max-width: 42rem;table-layout:fixed}
+.roster th:first-child {text-align:left;width:55%}
+.roster input {width:1.1rem;height:1.1rem}
+.unavailable {color:var(--hub-muted)}
+.position {display:grid;grid-template-columns:1rem minmax(0,1fr);margin:.3rem auto;text-align:left}
+li {text-align:left}
+.court-grid ol {margin:.4rem auto;width:fit-content}
+fieldset:disabled {opacity:.8}

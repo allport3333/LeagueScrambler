@@ -36,6 +36,7 @@ export class RotatingPairsSettingsComponent implements OnInit {
     try {
       const view = await firstValueFrom(this.http.get<View>(this.endpoint));
       this.settings = view.season.settings;
+      this.settings.sessionMinutes ??= 90;
       this.slots = this.settings.slots.join(', ');
       this.playDay = view.playDay;
       this.revision = view.revision;

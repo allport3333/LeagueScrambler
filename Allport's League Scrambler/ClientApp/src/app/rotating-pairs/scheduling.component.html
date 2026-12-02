@@ -1,0 +1,134 @@
+@if (loading) {
+  <app-page-loading label="Loading the weekly schedule…" />
+} @else if (!data) {
+  <main><p role="alert">{{error}}</p><button mat-stroked-button (click)="load()">Retry</button></main>
+} @else {
+  <main>
+    <header><p>Rotating Pairs Scheduling Workspace</p><h1>{{data.leagueName}}</h1></header>
+    <div class="night-workspace">
+      <app-wizard-steps label="Scheduling steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="navigate($event)" />
+      <section class="guided step-content">
+        <h2>Step {{step}} · {{titles[step-1]}}</h2>
+        @if (week) { <p>{{date}} · {{week.purpose}} · {{week.status}}</p> }
+        @if (error) { <p role="alert">{{error}}</p> }
+        @if (message) { <p role="status">{{message}}</p> }
+        <fieldset [disabled]="busy">
+          @switch (step) {
+            @case (1) {
+              <div class="fields">
+                <label>League week<select [ngModel]="date" (ngModelChange)="selectDate($event)">
+                  @for (w of weeks; track w.date; let i=$index) {
+                    <option [value]="w.date">Week {{i+1}} · {{w.date}} · {{w.purpose}} · {{w.status}}</option>
+                  }
+                  @if (!week && date) { <option [value]="date">{{date}} · Unscheduled</option> }
+                </select></label>
+                <label>Schedule another date<input type="date" [min]="settings.starts" [max]="settings.ends" [ngModel]="date" (ngModelChange)="selectDate($event)" /></label>
+              </div>
+              @if (data.nextCalendarWeek && data.nextCalendarWeek.date !== date) {
+                <button mat-stroked-button (click)="selectDate(data.nextCalendarWeek.date)">Schedule next week · {{data.nextCalendarWeek.date}}</button>
+              }
+              <p>{{rows.length}} existing court assignments</p>
+            }
+            @case (2) {
+              <p>{{available.length}} of {{pairs.length}} pairs available · {{capacityCount*4}} court positions</p>
+              @if(schedulable != null){<p role="status">{{schedulable}} pairs fit on full courts with this availability.</p>}
+              @if(previewMessage){<p role="alert">{{previewMessage}} <button mat-button (click)="preview()">Retry preview</button></p>}
+              @if(sharedPlayers.length){<details open><summary>Shared players</summary><ul>
+                @for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}} need separate playing times.</li>}
+              </ul></details>}
+              <p>Check each time a pair can play. Clear every time for an unavailable pair.</p>
+              <table class="roster"><thead><tr><th>Permanent pair</th>@for (slot of slots; track slot) {<th>{{slot}}</th>}</tr></thead>
+                <tbody>@for (p of pairs; track p.id) {<tr [class.unavailable]="!times(p.id).length"><th scope="row">{{p.name}} @if (!p.first || !p.second) { <small>Player identity needs review</small> }</th>
+                  @for (slot of slots; track slot) {<td><input type="checkbox" [attr.aria-label]="p.name+' at '+slot" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
+                </tr>}</tbody>
+              </table>
+              @if (schedulable != null && available.length > schedulable) { <p>Some available pairs will need to sit out. You can continue with full four-pair courts.</p> }
+            }
+            @case (3) {
+              <div class="toolbar"><label>Round type<select [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
+              <p>{{available.length}} available pairs · capacity for {{capacityCount*4}} pairs</p>
+              @for (slot of slots; track slot) {
+                <article><h3>{{slot}}</h3><div class="toolbar">@for (n of numbers; track n) {
+                  <label><input type="checkbox" [checked]="capacity[slot]?.includes(n)" (change)="toggleCourt(slot,n,$any($event.target).checked)" />Court {{n}}</label>
+                }</div></article>
+              }
+            }
+            @case (4) {
+              <p>{{available.length}} available pairs · {{rows.length}} existing courts</p>
+              @if(sharedPlayers.length){<details><summary>Shared players need separate {{week.sessionMinutes ?? settings.sessionMinutes ?? 90}}-minute sessions</summary>
+                <ul>@for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}}</li>}</ul>
+              </details>}
+              <p>Fill open courts using weekly availability, round rules and previous groupings. Existing court assignments stay in place.</p>
+              <button mat-flat-button (click)="save('suggest',{},5)" [disabled]="purpose==='Split' && !divisions">Generate Suggested Schedule</button>
+              <p>Continue to review or assign courts manually.</p>
+            }
+            @case (5) {
+              <p>Choose a scheduled pair to swap positions. The order sets the six game rotations.</p>
+              <div class="court-grid">@for (row of rows; track row) {
+                <article><h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot}}</h3>
+                  <fieldset [disabled]="row.locked"><div class="toolbar">
+                    <label>Time<select aria-label="Time" [(ngModel)]="row.slot" (ngModelChange)="dirty=true">@for(t of slots;track t){<option>{{t}}</option>}</select></label>
+                    <label>Court<select [(ngModel)]="row.number" (ngModelChange)="dirty=true">@for(n of numbers;track n){<option [ngValue]="n">{{n}}</option>}</select></label>
+                  </div>
+                  @for(i of positions;track i) {
+                    <label class="position">{{['A','B','C','D'][i]}}
+                      <select [ngModel]="row.ids[i]" (ngModelChange)="assign(row,i,$event)">
+                        <option [ngValue]="0">Open position</option>
+                        @for(p of pairs;track p.id){<option [ngValue]="p.id">{{p.name}}</option>}
+                      </select>
+                    </label>
+                  }
+                  <button mat-button (click)="rows.splice($index,1);dirty=true">Remove court</button>
+                  </fieldset>
+                  @if(row.locked){<p>Protected assignment</p>}
+                </article>
+              }</div>
+              <button mat-stroked-button (click)="addCourt()">Add court</button>
+            }
+            @case (6) {
+              <h3>{{immutable ? week.status+' schedule' : 'Proposed schedule'}}</h3>
+              <p>{{rows.length}} courts · {{scheduled.size}} scheduled pairs</p>
+              <div class="toolbar">@for(t of slots;track t){<span>{{t}} · {{slotCount(t)}} courts</span>}
+                @if(divisions){<span>Gold · {{divisionCount('Gold')}} courts</span><span>Silver · {{divisionCount('Silver')}} courts</span>}
+              </div>
+              <div class="court-grid">@for(row of rows; track row){<article>
+                <h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot || 'Time unconfirmed'}}</h3>
+                @if(grouping(row)){<p>{{grouping(row)}}</p>}
+                <ol>@for(id of row.ids;track $index){<li>{{name(id) || 'Open position'}}</li>}</ol>
+              </article>}</div>
+            }
+          }
+          @if ((step===3 || step===4) && purpose==='Split' && !divisions) {
+            <p>Confirm divisions before generating a Split round. <a [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Divisions',date}">Review division split</a></p>
+          }
+          @if(step>=5 && unscheduled.length) {
+            <details><summary>{{unscheduled.length}} unscheduled pairs</summary>
+              <ul>@for(p of unscheduled;track p.id){<li>{{p.name}} · {{why(p.id)}}</li>}</ul>
+            </details>
+            @if (!immutable && sharedPlayers.length) {
+              <a routerLink="/league-management" [queryParams]="{leagueId:id,view:'settings'}">Manage time slots in League Settings</a>
+            }
+          }
+          @if(step>=5 && issues.length){<ul role="alert">@for(issue of issues;track issue){<li>{{issue}}</li>}</ul>}
+          <div class="toolbar">
+            @if(step>1){<button mat-button (click)="navigate(immutable ? 1 : step-1)">Back</button>}
+            @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}
+            @if(step<6){
+              @if(dirty){<button mat-stroked-button (click)="persist(step)">Save Draft</button>}
+              @if(step===4){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}
+              @else {<button mat-flat-button (click)="persist(step+1)" [disabled]="!date">{{immutable?'View schedule':'Save and Continue'}}</button>}
+            } @else if (!immutable) {
+              <button mat-stroked-button (click)="persist(6)">Save Draft</button>
+              <button mat-flat-button [disabled]="!rows.length || issues.length>0" (click)="save('publish',{},6)">Publish Schedule</button>
+            } @else {
+              <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'schedule']" [queryParams]="{date}">View Published Schedule</a>
+              <a mat-stroked-button target="_blank" rel="noopener" [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Scores',date,print:'courts'}">Print Scorecards</a>
+              <a mat-flat-button [routerLink]="['/rotating-pairs',id,'workspace']" [queryParams]="{date}">Open Rotating Pairs Workspace</a>
+              <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{date,tab:'Schedule'}">Manage Schedule</a>
+            }
+          </div>
+        </fieldset>
+      </section>
+    </div>
+  </main>
+}

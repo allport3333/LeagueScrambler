@@ -81,6 +81,30 @@ public sealed class RotatingPairsController : ControllerBase
             played = playerId.HasValue ? (int?)RotatingPairsStore.Played(s, playerId.Value) : null
         });
     }
+    [HttpPost("schedule-preview"), SameOrigin]
+    public async Task<IActionResult> PreviewSchedule(int leagueId, PairsCommand request)
+    {
+        await using var db = new DataContext();
+        if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+        var (revision, season) = await RotatingPairsStore.Read(db, leagueId);
+        if (request.Revision != revision) return Conflict(new { message = "The schedule changed. Reload the latest revision." });
+        var week = season.Weeks.SingleOrDefault(w => w.Date == request.Date);
+        if (week?.Status != "Draft") return BadRequest(new { message = "Select a draft week." });
+        try
+        {
+            // The preview uses a deserialized snapshot and never appends a revision.
+            RotatingPairsOperations.Apply(season, new PairsCommand { Action = "availability", Date = week.Date, Availability = request.Availability }, new());
+            var courts = week.Courts.Concat(season.Suggest(week)).ToArray();
+            return Ok(new { schedulable = courts.Where(c => c.Seats.Length == 4).Sum(c => c.Seats.Length) });
+        }
+        catch (RotatingPairsSeason.PlayerBookingConflict e)
+        {
+            var name = await db.Players.Where(p => p.Id == e.PlayerId).Select(p => p.FirstName + " " + p.LastName).FirstOrDefaultAsync();
+            return BadRequest(new { message = e.Describe(name ?? $"Player #{e.PlayerId}") });
+        }
+        catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
+    }
+
     [HttpGet("sign-in-enabled")]
     public async Task<IActionResult> SignInEnabled(int leagueId)
     {
@@ -117,13 +141,18 @@ public sealed class RotatingPairsController : ControllerBase
         {
             var linked = await db.UsersPlayer.Where(x => x.UserId == actor).Select(x => x.PlayerId).ToArrayAsync();
             var own = s.Pairs.Where(p => p.Active && (p.First.HasValue && linked.Contains(p.First.Value) || p.Second.HasValue && linked.Contains(p.Second.Value))).Select(p => p.Id);
-            if (!s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
+            if (command.SchedulingStep.HasValue || !s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
         }
         if (version != command.Revision) return Conflict(new { message = "The league changed. Reload and review the latest revision." });
         try
         {
             var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
             RotatingPairsOperations.Apply(s, command, players);
+        }
+        catch (RotatingPairsSeason.PlayerBookingConflict e)
+        {
+            var name = await db.Players.Where(p => p.Id == e.PlayerId).Select(p => p.FirstName + " " + p.LastName).FirstOrDefaultAsync();
+            return BadRequest(new { message = e.Describe(name ?? $"Player #{e.PlayerId}") });
         }
         catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
         if (command.Action == "settings" && command.PlayDay != null)

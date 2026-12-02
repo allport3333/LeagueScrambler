@@ -566,7 +566,7 @@ namespace Allport_s_League_Scrambler.Controllers
 
         // Shared create-only rule for the browser and file import. The caller owns
         // the transaction; existing memberships and their assignments are untouched.
-        private static PlayersLeague EnsureExistingMembership(DataContext context, IDictionary<int, PlayersLeague> memberships,
+        public static PlayersLeague EnsureExistingMembership(DataContext context, IDictionary<int, PlayersLeague> memberships,
             int leagueId, int playerId, int divisionId)
         {
             if (memberships.TryGetValue(playerId, out var existing)) return existing;

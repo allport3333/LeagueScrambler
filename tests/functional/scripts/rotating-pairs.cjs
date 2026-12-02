@@ -43,6 +43,11 @@ async function run(origin, database) {
     const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
+    const inflight = new Set();
+    page.on('request', request => inflight.add(new URL(request.url()).pathname));
+    for (const event of ['requestfinished','requestfailed']) page.on(event, request => inflight.delete(new URL(request.url()).pathname));
+    page.on('response', response => { if (response.status() >= 500) console.error('HTTP',response.status(),new URL(response.url()).pathname); });
+    page.on('close', () => { if (inflight.size) console.log('Outstanding requests', [...inflight]); });
     page.on('pageerror', e=>console.error('Browser error',e.message));
     const button = (n) => page.getByRole('button', { name: n, exact: true });
     const post = (url, data, ctx = context) =>
@@ -181,13 +186,6 @@ async function run(origin, database) {
     assert.deepEqual(attempts.map((r) => r.status()).sort(), [200, 409]);
     revision++;
     await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Schedule&date='+date);
-    await page.getByText('Approve a substitute or absence',{exact:true}).click();
-    const approval = page.locator('details').filter({has:page.getByRole('button',{name:'Approve Participation Change'})});
-    await approval.getByLabel('Scheduled player').selectOption({label:'RP 1 '+token});
-    await approval.getByLabel('Replacement',{exact:false}).filter({has:page.locator('option')}).selectOption({label:'RP 9 '+token});
-    await approval.getByLabel('First game').fill('6');
-    await approval.getByLabel('Approval reason').fill('Approved for game 6');
-    await submit('substitute','Approve Participation Change');
     await change('substitute', {
       date, court: 1, slot: '19:00', reason: 'Approved split on the same court for game 2',
       replacement: { original: members[4], player: members[2], fromGame: 2, throughGame: 2, split: true },
@@ -244,6 +242,10 @@ async function run(origin, database) {
     await button('Exit Sign In Mode').click();
     await expect(page).toHaveURL(new RegExp('/workspace.*date='+date));
     await page.getByRole('navigation',{name:'Rotating Pairs steps'}).getByRole('button',{name:/Enter Scores/}).click();
+    await page.getByText('Player Attendance / Subs', {exact:true}).click();
+    const playerRow = page.getByRole('row').filter({has:page.getByLabel('RP 1 '+token+' attendance')});
+    await playerRow.getByRole('combobox').selectOption('Some games');
+    await playerRow.getByRole('checkbox',{name:'6',exact:true}).check();
     const inputs = page.locator('.rotation input');
     const scores = [21, 21, 9, 12, 20, 16, 21, 21, 8, 14, 21, 21];
     for (let i = 0; i < scores.length; i++) await inputs.nth(i).fill(String(scores[i]));
@@ -292,6 +294,8 @@ async function run(origin, database) {
     const originalRevision = revision;
     await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Scores&date=' + date);
     await button('Edit Scores').click();
+    await page.getByText('Player Attendance / Subs',{exact:true}).click();
+    await expect(page.getByLabel('RP 1 '+token+' attendance')).toHaveValue('Some games');
     await page.locator('.rotation input').nth(2).fill('10');
     await page.getByLabel('Correction or award reason').fill('Reviewed scorecard');
     await page.getByLabel('I verified the participants').check();

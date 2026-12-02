@@ -152,6 +152,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
                 {label: 'League Dashboard', icon: 'dashboard', route: [...base, 'dashboard']},
                 ...(manager ? [
                     {label: 'Rotating Pairs Workspace', icon: 'checklist', route: [...base, 'workspace']},
+                    {label: 'Scheduling Workspace', icon: 'event', route: [...base, 'scheduling']},
                     {label: 'Rotating Pairs Management', icon: 'settings', route: [...base, 'management']}
                 ] : []),
                 {label: 'Standings', icon: 'emoji_events', route: [...base, 'standings']},
