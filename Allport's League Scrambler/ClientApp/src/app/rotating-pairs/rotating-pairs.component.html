@@ -95,14 +95,9 @@
               <p>{{ active.length }} active pairs · {{ weeks.length }} league weeks · {{ playDay }} play</p>
               @if (week) {
                 <h3>{{ date }} · {{ week.purpose }}</h3>
-                <p>{{ week.status }} · {{ courts.length }} courts</p>
+                <p>{{ week.status }} · {{ courts.length }} courts · {{ scored }} of {{ totalGames }} games scored for this week</p>
               }
-              @if (week) {
-                <p>
-                  {{ scored }} of {{ totalGames }} games scored ·
-                  {{ data.season.divisions.length ? 'Gold and Silver divisions' : 'Seeding' }}
-                </p>
-              }
+              <p>{{ seasonScored }} games scored this season · {{ data.season.divisions.length ? 'Gold and Silver divisions' : 'Seeding' }}</p>
               <div class="toolbar">
                 @if (mode === 'management') {
                   <a
@@ -119,12 +114,12 @@
                   >
                 }
                 <button mat-stroked-button (click)="selectTab('Schedule')">View Schedule</button>
-                <button
-                  mat-stroked-button
-                  (click)="selectTab(mode === 'management' ? 'Results' : 'Standings')"
-                >
-                  View Results
-                </button>
+                @if (latestScoredWeek; as latest) {
+                  <a mat-stroked-button [routerLink]="['/rotating-pairs', id, mode]"
+                    [queryParams]="{ tab: 'Results', date: latest.date }">View Latest Results</a>
+                } @else {
+                  <button mat-stroked-button (click)="selectTab(mode === 'management' ? 'Results' : 'Standings')">View Results</button>
+                }
               </div>
             </section>
           }
@@ -226,7 +221,14 @@
           }
           @if (tab === 'Week' && week) {
             <section>
-              <p>{{ courts.length }} scheduled courts · {{ scored }} of {{ totalGames }} games scored</p>
+              <p>{{ courts.length }} scheduled courts · {{ scored }} of {{ totalGames }} games scored for this week</p>
+              <p>{{ seasonScored }} games scored this season</p>
+              @if (latestScoredWeek; as latest) {
+                @if (latest.date !== date) {
+                  <a mat-stroked-button [routerLink]="['/rotating-pairs', id, 'workspace']"
+                    [queryParams]="{ tab: 'Results', date: latest.date }">View Latest Results · {{ latest.date }}</a>
+                }
+              }
             </section>
           }
           @if (tab === 'Week' && !week && manager && data.nextCalendarWeek) {
@@ -492,6 +494,11 @@
           @if (scorecardTab && week) {
             <section id="court-results">
               <h2>{{ tab === 'Scores' ? 'Court scorecards' : 'Court results' }}</h2>
+              <p>{{ date }} · {{ scored }} of {{ totalGames }} games scored for this week</p>
+              @if (tab === 'Results' && !scored && latestScoredWeek; as latest) {
+                <a mat-stroked-button [routerLink]="['/rotating-pairs', id, mode]"
+                  [queryParams]="{ tab: 'Results', date: latest.date }">View Latest Results · {{ latest.date }}</a>
+              }
               <div class="toolbar">
                 <label
                   >Print courts<select [(ngModel)]="printCourt">
