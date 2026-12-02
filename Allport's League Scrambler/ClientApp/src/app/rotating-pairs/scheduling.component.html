@@ -49,8 +49,7 @@
             }
             @case (3) {
               <div class="toolbar"><label>Round type<select [disabled]="!canChangeRound" [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" [canChangeFormat]="true" (changed)="dirty=true"/>
-                @if(week.courts.length && !week.bracket){<label><input type="checkbox" [(ngModel)]="replaceOpening">Replace existing unscored draft courts with playoff seeding</label>}}
+              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" [canChangeFormat]="true" (changed)="dirty=true"/>}
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
                 <article><h3>{{slot}}</h3><div class="toolbar">@for (n of numbers; track n) {
@@ -146,8 +145,8 @@
             @if(step>1){<button mat-button (click)="navigate(immutable ? 1 : step-1)">Back</button>}
             @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}
             @if(step<6){
-              @if(dirty){<button mat-stroked-button (click)="persist(step)">Save Draft</button>}
-              @if(step===4){@if(!playoff || playoffStepLimit>=5){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}}
+              @if(dirty && !(playoff && step===3)){<button mat-stroked-button (click)="persist(step)">Save Draft</button>}
+              @if(step===4){@if(!playoff){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}}
               @else {<button mat-flat-button (click)="persist(step+1)" [disabled]="!date">{{immutable?'View schedule':'Save and Continue'}}</button>}
             } @else if (!immutable) {
               <button mat-stroked-button (click)="persist(6)">Save Draft</button>

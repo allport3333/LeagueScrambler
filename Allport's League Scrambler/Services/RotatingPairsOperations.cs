@@ -103,7 +103,7 @@ public static class RotatingPairsOperations
         var court = w?.Courts.Find(c => c.Number == cmd.Court && c.Slot == cmd.Slot);
         var active = s.Pairs.Where(p => p.Active).Select(p => p.Id).ToArray();
         if (cmd.SchedulingStep.HasValue)
-            Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action == "week") &&
+            Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action is "week" or "playoff-format" or "playoff-generate") &&
                 cmd.Action is "playoff-format" or "playoff-generate" or "playoff-edit" or "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
                 "Select an editable schedule and a valid scheduling step.");
         var bracket = s.PlayoffOwner(w);
@@ -127,8 +127,6 @@ public static class RotatingPairsOperations
             case "playoff-times":
             case "playoff-withdraw":
             case "playoff-edit":
-                if(cmd.Action=="playoff-format" && cmd.OpenCourts!=null && bracket==null)
-                    Apply(s,new PairsCommand { Action="capacity",Date=cmd.Date,OpenCourts=cmd.OpenCourts,Purpose="Playoff" },players);
                 s.ChangePlayoff(w,cmd);break;
             case "settings":
                 var r = cmd.Settings;
@@ -253,11 +251,10 @@ public static class RotatingPairsOperations
                 w.Courts = retained;
                 break;
             case "capacity":
-                Require(editable && cmd.OpenCourts != null && cmd.OpenCourts.All(t => s.Settings.Slots.Contains(t.Key) &&
-                    t.Value != null && t.Value.All(n => n >= 1 && n <= s.Settings.Courts)),
-                    "Choose available courts from the configured time slots.");
+                Require(editable, "Choose an editable schedule to change court capacity.");
+                var openCourts = ValidateOpenCourts(s, cmd.OpenCourts);
                 Require(w.Courts.Where(c => w.Status != "Draft" || c.Protected || w.PreviouslyPublished == true)
-                    .All(c => cmd.OpenCourts.GetValueOrDefault(c.Slot)?.Contains(c.Number) == true),
+                    .All(c => openCourts.GetValueOrDefault(c.Slot)?.Contains(c.Number) == true),
                     "Move the affected assignments before closing a court.");
                 if (cmd.Purpose != null && cmd.Purpose != w.Purpose)
                 {
@@ -265,7 +262,7 @@ public static class RotatingPairsOperations
                         "Only an unplayed draft can change round type.");
                     w.Purpose = cmd.Purpose;
                 }
-                w.OpenCourts = cmd.OpenCourts.ToDictionary(t => t.Key, t => t.Value.Distinct().Order().ToArray());
+                w.OpenCourts = openCourts;
                 break;
             case "availability":
                 Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(slot=>s.Settings.Slots.Contains(slot) || bracket?.Bracket.Any(d=>d.Format.Rounds.Any(r=>r.Date==w.Date && r.Slots.Contains(slot)))==true)), "Choose availability for active pairs and configured slots.");
@@ -479,7 +476,17 @@ public static class RotatingPairsOperations
             default: throw new ArgumentException("Unknown rotating pairs action.");
         }
         if (cmd.SchedulingStep is int schedulingStep)
-            s.Weeks.Single(week => week.Date == cmd.Date).SchedulingStep = schedulingStep;
+        {
+            var scheduledWeek = s.Weeks.Single(week => week.Date == cmd.Date);
+            if (scheduledWeek.Status == "Draft") scheduledWeek.SchedulingStep = schedulingStep;
+        }
+    }
+    internal static Dictionary<string, int[]> ValidateOpenCourts(RotatingPairsSeason season, Dictionary<string, int[]> openCourts)
+    {
+        Require(openCourts != null && openCourts.All(t => season.Settings.Slots.Contains(t.Key) &&
+            t.Value != null && t.Value.All(n => n >= 1 && n <= season.Settings.Courts)),
+            "Choose available courts from the configured time slots.");
+        return openCourts.ToDictionary(t => t.Key, t => t.Value.Distinct().Order().ToArray());
     }
     private static void Advance(RotatingPairsSeason season,Week week, int step)
     {

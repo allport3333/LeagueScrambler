@@ -8,20 +8,33 @@ public sealed partial class RotatingPairsSeason
 {
     internal void ChangePlayoff(Week day, PairsCommand cmd)
     {
-        Require(day?.Purpose == "Playoff", "Select a playoff date.");
+        Require(day != null, "Select an existing date for the playoff.");
         var owner = PlayoffOwner(day) ?? day;
         int stage = cmd.PlayoffStage;
         if (cmd.Action == "playoff-format")
         {
-            if (owner.Courts.Count > 0 && owner.Bracket == null)
+            Require(day == owner, "Configure the playoffs from the opening date.");
+            RequireReplaceablePlayoffCourts(ProtectedPlayoffCourts(owner, owner.Courts,
+                owner.PreviouslyPublished == true || owner.Status == "Published" || owner.Bracket?.Any(d => d.Published >= 0) == true));
+            Require(owner.Status == "Draft" && owner.PreviouslyPublished != true && owner.OfficialPoints.Count == 0,
+                "Choose an unpublished draft without recorded results.");
+            var previous = (owner.Purpose, owner.OpenCourts, owner.Courts, owner.Bracket, owner.SessionMinutes);
+            try
             {
-                Require(cmd.Confirm && owner.Status == "Draft" && owner.PreviouslyPublished != true && owner.Courts.All(c => !c.Protected),
-                    "Confirm replacement of the existing unscored draft courts to set up this playoff.");
-                owner.Courts.Clear();
+                owner.Purpose = "Playoff";
+                if (cmd.OpenCourts != null) owner.OpenCourts = RotatingPairsOperations.ValidateOpenCourts(this, cmd.OpenCourts);
+                owner.Courts = [];
+                ConfigurePlayoffs(owner, cmd.Formats);
+                GeneratePlayoffs(owner, owner.Bracket, 0);
             }
-            ConfigurePlayoffs(owner, cmd.Formats);
+            catch
+            {
+                (owner.Purpose, owner.OpenCourts, owner.Courts, owner.Bracket, owner.SessionMinutes) = previous;
+                throw;
+            }
             return;
         }
+        Require(day.Purpose == "Playoff", "Select a playoff date.");
         Require(owner.Bracket != null, "Save the playoff format and qualified pairs first.");
         var divisions = owner.Bracket.Where(d => cmd.Division == null || d.Format.Division == cmd.Division).ToArray();
         Require(divisions.Length > 0, "Choose a playoff division.");
@@ -114,6 +127,25 @@ public sealed partial class RotatingPairsSeason
             ValidateBooking(week, court); week.Courts.Add(court);
         }
         ValidatePlayoffStage(owner, div, stage);
+    }
+
+    private static IEnumerable<string> ProtectedPlayoffCourts(Week week, IEnumerable<Court> courts, bool published)
+    {
+        foreach (var court in courts.OrderBy(c => c.Slot).ThenBy(c => c.Number))
+        {
+            var reason = week.Status is "Complete" or "Recorded" ? "completed or recorded" :
+                court.HasResults ? "saved scores" : published ? "published" : court.Protected ? "recorded participation or imported results" : null;
+            if (reason == null) continue;
+            var type = court.ScheduleColumn ? "Assignment" : "Court";
+            var time = string.IsNullOrEmpty(court.Slot) ? "" : $" at {court.Slot}";
+            yield return $"{type} {court.Number}{time} on {week.Date} ({reason})";
+        }
+    }
+
+    private static void RequireReplaceablePlayoffCourts(IEnumerable<string> protectedCourts)
+    {
+        var courts = protectedCourts.ToArray();
+        Require(courts.Length == 0, "The playoff draft cannot replace the following protected assignments. " + string.Join(". ", courts) + ".");
     }
 
     private void PruneEmptyPlayoffDates(Week owner)

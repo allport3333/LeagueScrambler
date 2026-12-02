@@ -136,6 +136,17 @@ public sealed partial class RotatingPairsSeason
 
     internal void GeneratePlayoffs(Week owner, PlayoffDivision[] divisions, int stage)
     {
+        var existing = divisions.Select(d =>
+        {
+            var day = Weeks.Find(w => w.Date == d.Format.Rounds[stage].Date);
+            var courts = day?.Courts.Where(c => c.PlayoffStage == stage && c.Seats.FirstOrDefault()?.Division == d.Format.Division).ToArray() ?? [];
+            return (Day: day, Courts: courts, Published: d.Published >= stage);
+        }).ToArray();
+        RequireReplaceablePlayoffCourts(existing.Where(entry => entry.Day != null)
+            .SelectMany(entry => ProtectedPlayoffCourts(entry.Day, entry.Courts, entry.Published)));
+        Require(existing.All(entry => entry.Day?.Status is null or "Draft" or "Published"),
+            "Choose an open date to generate playoff courts.");
+
         var previousDate = divisions.Min(d => d.Format.Rounds[stage].Date);
         var history = RotatingPairsEncounters.From(Weeks.Where(w => string.CompareOrdinal(w.Date, previousDate) <= 0),
             (w, c) => PublishedCourt(w, c) && (w.Date != previousDate || c.PlayoffStage < stage));
@@ -160,24 +171,48 @@ public sealed partial class RotatingPairsSeason
             }
             jobs.Add((d, d.Format.Rounds[stage], groups, fixedTiers));
         }
-        foreach (var job in jobs)
+        var previousCourts = existing.Where(entry => entry.Day != null).Select(entry => entry.Day).Distinct()
+            .ToDictionary(day => day, day => day.Courts);
+        var newDays = new List<Week>();
+        try
         {
-            var day = Weeks.Find(w => w.Date == job.Rule.Date);
-            if (day == null)
+            foreach (var group in existing.Where(entry => entry.Day != null).GroupBy(entry => entry.Day))
             {
-                day = new Week { Date = job.Rule.Date, Purpose = "Playoff", PlayoffRoot = owner.Date, Target = owner.Target, SessionMinutes = Duration(owner) };
-                Weeks.Add(day);
+                var superseded = group.SelectMany(entry => entry.Courts).ToHashSet();
+                group.Key.Courts = group.Key.Courts.Where(c => !superseded.Contains(c)).ToList();
             }
-            Require(day == owner || day.PlayoffRoot == owner.Date, "The selected date already has another schedule.");
-            var existing = day.Courts.Where(c => c.PlayoffStage == stage && c.Seats[0].Division == job.Division.Format.Division).ToList();
-            Require(existing.All(c => !c.Protected && c.Generated == true), "Manually edited or scored courts must be reviewed before regeneration.");
-            foreach (var c in existing) day.Courts.Remove(c);
+            foreach (var job in jobs)
+            {
+                var day = Weeks.Find(w => w.Date == job.Rule.Date);
+                if (day == null)
+                {
+                    day = new Week { Date = job.Rule.Date, Purpose = "Playoff", PlayoffRoot = owner.Date, Target = owner.Target, SessionMinutes = Duration(owner) };
+                    newDays.Add(day);
+                    Weeks.Add(day);
+                }
+                Require(day == owner || day.PlayoffRoot == owner.Date, "The selected date already has another schedule.");
+            }
+            var proposal = FindPlayoffCourts(jobs, history, stage);
+            Require(proposal.Count != 0, "No complete seeded arrangement was found within the available times and courts. Review availability, shared players and stage times.");
+            foreach (var entry in proposal) entry.Day.Courts.Add(entry.Court);
+            foreach (var d in divisions) { d.Generated = stage; d.GenerationIssue = null; }
         }
+        catch
+        {
+            foreach (var (day, courts) in previousCourts) day.Courts = courts;
+            Weeks.RemoveAll(newDays.Contains);
+            throw;
+        }
+    }
 
+    private List<(Week Day, Court Court)> FindPlayoffCourts(
+        List<(PlayoffDivision Division, PlayoffRound Rule, int[][] Groups, bool FixedTiers)> jobs,
+        RotatingPairsEncounters history, int stage)
+    {
         // Each court gets one pair from each seed band. Start with snake seeding and try
         // equivalent band permutations; evaluate complete arrangements before choosing one.
         var best = new List<(Week Day, Court Court)>(); var bestRating = (Spread: int.MaxValue, Deviation: long.MaxValue, Repeats: long.MaxValue);
-        var seeds = divisions.SelectMany(d => d.Format.Seeds.Select((id, i) => (id, seed: i + 1))).ToDictionary(p => p.id, p => p.seed);
+        var seeds = jobs.SelectMany(j => j.Division.Format.Seeds.Select((id, i) => (id, seed: i + 1))).ToDictionary(p => p.id, p => p.seed);
         var random = new Random(4121);
         int attempts = jobs.All(j => j.FixedTiers) ? 1 : 192;
         for (int attempt = 0; attempt < attempts; attempt++)
@@ -236,9 +271,7 @@ public sealed partial class RotatingPairsSeason
             foreach (var entry in placed) entry.Day.Courts.Remove(entry.Court);
             if (bestRating == (0, 0L, 0L)) break;
         }
-        Require(best.Count != 0, "No complete seeded arrangement was found within the available times and courts. Review availability, shared players and stage times.");
-        foreach (var entry in best) entry.Day.Courts.Add(entry.Court);
-        foreach (var d in divisions) { d.Generated = stage; d.GenerationIssue = null; }
+        return best;
     }
 
     internal void AdvancePlayoffs(Week day)
@@ -254,7 +287,6 @@ public sealed partial class RotatingPairsSeason
         }).ToArray();
         bool TryGenerate(PlayoffDivision[] divisions, int stage)
         {
-            var existing = Weeks.ToHashSet();
             try
             {
                 GeneratePlayoffs(owner, divisions, stage);
@@ -263,7 +295,6 @@ public sealed partial class RotatingPairsSeason
             catch (ArgumentException e)
             {
                 // Keep the verified scores. An organizer can change the next stage's times and retry.
-                Weeks.RemoveAll(w => !existing.Contains(w) && w.Courts.Count == 0);
                 foreach (var division in divisions) division.GenerationIssue = e.Message;
                 return false;
             }

@@ -73,7 +73,6 @@ internal static class PlayoffChecks
         Check(formats.All(f => f.Rounds[0].Advance == 1 && f.Rounds.All(r => r.Byes == 0) && f.TieBreaker == "Seed"), "Default qualification rules.");
         void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, []);
         Apply(new() { Action = "playoff-format", Date = date, Formats = formats });
-        Apply(new() { Action = "playoff-generate", Date = date });
         Apply(new() { Action = "playoff-publish", Date = date });
         PairsCommand.CourtScore[] Cards(Week week) => week.Courts.Select((c, i) => new PairsCommand.CourtScore(c.Number, c.Slot,
             new (int Left, int Right)[] { (21, i + 2), (21, i + 3), (21, i + 4), (i + 11, 21), (21, i + 7), (i + 8, 21) }
@@ -180,7 +179,6 @@ internal static class PlayoffChecks
         var silver = season.PlayoffDefaults(day).Single(f => f.Division == "Silver") with { TieBreaker = "Organizer" };
         void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, []);
         Apply(new() { Date = date, Action = "playoff-format", Formats = [silver] });
-        Apply(new() { Date = date, Action = "playoff-generate" });
         Apply(new() { Date = date, Action = "playoff-publish" });
         var games = Enumerable.Range(0, 6).Select(i => i % 2 == 0 ? new Game(21, 11) : new Game(11, 21)).ToArray();
         Apply(new() { Date = date, Action = "scores", Scores = day.Courts.Select(c => new PairsCommand.CourtScore(c.Number, c.Slot, games)).ToArray() });
@@ -198,6 +196,50 @@ internal static class PlayoffChecks
         Check(div.Generated == 1 && Results().Wildcards.Length == 0 &&
             tiers.Skip(1).Select((court, i) => court.Places.Select(p => p.Id).Order().SequenceEqual(order.Skip(i * 4).Take(4).Order())).All(match => match),
             "The organizer decision did not determine the placement tiers.");
+    }
+
+    private static void VerifyDraftReplacement(RotatingPairsSeason season, string date)
+    {
+        var day = season.Weeks.Single(w => w.Date == date);
+        day.Purpose = "Position";
+        var old = season.Assignment(day, 1, "19:00", [1, 2, 3, 4]);
+        old.Generated = false;
+        day.Courts.Add(old);
+        var formats = season.PlayoffDefaults(day);
+        void Apply(string action) => RotatingPairsOperations.Apply(season,
+            new() { Action = action, Date = date, Formats = action == "playoff-format" ? formats : null, SchedulingStep = 5 }, []);
+        void Reject(string action, string detail)
+        {
+            var snapshot = JsonSerializer.Serialize(season);
+            try { Apply(action); }
+            catch (ArgumentException e)
+            {
+                Check(e.Message.Contains(detail) && snapshot == JsonSerializer.Serialize(season),
+                    "A rejected playoff replacement failed to identify the conflict or changed the draft.");
+                return;
+            }
+            throw new InvalidOperationException("Expected a playoff replacement rejection.");
+        }
+        day.Availability[2] = [];
+        Reject("playoff-format", "No complete seeded arrangement");
+        day.Availability.Clear();
+        old.Games[0] = new(21, 17);
+        Reject("playoff-format", "Court 1 at 19:00");
+        old.Games[0] = null;
+        day.PreviouslyPublished = true;
+        Reject("playoff-format", "(published)");
+        day.PreviouslyPublished = false;
+        Apply("playoff-format");
+        Check(day.Purpose == "Playoff" && day.SchedulingStep == 5 && day.Courts.Count == 7 &&
+            day.Courts.All(c => c.PlayoffStage == 0 && c.Generated == true), "The old Position draft was not atomically replaced.");
+        day.Courts[0].Generated = false;
+        day.Availability[2] = [];
+        Reject("playoff-generate", "No complete seeded arrangement");
+        day.Availability.Clear();
+        Apply("playoff-generate");
+        Check(day.Courts.Count == 7 && day.Courts.All(c => c.Generated == true), "Regeneration retained or duplicated old draft courts.");
+        day.Status = "Complete";
+        Reject("playoff-generate", "(completed or recorded)");
     }
 
     internal static void Run()
@@ -218,6 +260,7 @@ internal static class PlayoffChecks
         var evidence = JsonSerializer.Serialize(regular);
         VerifyTieredDefaults(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         VerifyTierBoundaryTie(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
+        VerifyDraftReplacement(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         // Explicit legacy formats still replay their existing advancement and correction rules.
         var formats = season.PlayoffDefaults(opening).Select(f =>
         {
