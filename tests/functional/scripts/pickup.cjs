@@ -8,8 +8,8 @@ const {withPickupTestHost} = require('../helpers/pickup-test-host.cjs');
 const token = crypto.randomBytes(5).toString('hex');
 const inbox = path.join(process.env.LOCALAPPDATA, 'LeagueHub', 'PickupTest', 'mail');
 const run = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-const values = {name: 'Pickup fixture ' + token, sport: 'Wallyball', venue: 'Fixture Recreation Center',
-    address: '1 Fixture Way', city: 'Fixtureville', region: 'MI', postalCode: '48001', country: 'US',
+const values = {name: 'Pickup fixture ' + token, sport: 'Wallyball', venue: 'Fixture Recreation Center ' + token,
+    address: token + ' Fixture Way', city: 'Fixtureville', region: 'MI', postalCode: '48001', country: 'US',
     timeZone: 'America/New_York', start: run + 'T18:00', end: run + 'T20:00', capacity: 16, visibility: 0,
     skill: 'All levels', approvalRequired: false};
 
@@ -53,7 +53,7 @@ withPickupTestHost(async origin => {
         assert.equal(seed.status, 201, JSON.stringify(seed));
         assert.equal((await api(organizer, '/api/pickup/sessions/' + seed.data.id + '/cancel', 'POST', {})).status, 204);
         await organizer.getByRole('link', {name: 'Create Pickup Game'}).click();
-        await organizer.getByRole('button', {name: /Fixture Recreation Center/}).first().click();
+        await organizer.getByRole('button', {name: new RegExp(values.venue)}).click();
         await expect(organizer.getByLabel('Maximum players')).toBeHidden();
         await expect(organizer.getByLabel('Duration', {exact: true})).toBeHidden();
         const date = await organizer.getByLabel('Date', {exact: true}).inputValue();
@@ -117,8 +117,10 @@ withPickupTestHost(async origin => {
         await visitor.getByRole('button', {name: 'Join Session'}).click();
         await expect(visitor.getByRole('status')).toContainText('Check your email');
         await organizer.reload();
+        await organizer.getByRole('tab',{name:'Players',exact:true}).click();
+        await organizer.getByText('More Player Actions',{exact:true}).click();
         await expect(organizer.getByRole('heading', {name: 'Pending Verification'})).toBeVisible();
-        await expect(organizer.locator('.verification-list')).toContainText('Guest ' + token);
+        await expect(organizer.locator('.player-tools li')).toHaveText('Guest ' + token);
         await expect(organizer.locator('.player-line').filter({hasText: 'Guest ' + token})).toHaveCount(0);
         const raw = (await Promise.all((await fs.readdir(inbox)).filter(file => !before.has(file)).map(file =>
             fs.readFile(path.join(inbox, file), 'utf8')))).find(message => message.includes(guestEmail));
@@ -138,7 +140,7 @@ withPickupTestHost(async origin => {
         assert.equal(publicDetail.data.registrations, null);
         assert.equal(publicDetail.data.confirmed, 1);
         await organizer.reload();
-        await expect(organizer.locator('.player-line').filter({hasText: 'Guest ' + token}).getByText('Playing', {exact: true})).toBeVisible();
+        await expect(organizer.locator('.pickup-roster .player-line').getByText('Guest ' + token, {exact: true})).toBeVisible();
         await visitor.getByRole('button', {name: 'Cancel Registration'}).click();
         await expect(visitor.getByText('Your registration: Cancelled')).toBeVisible();
         await expect(visitor.getByText('Open Registration', {exact: true})).toBeVisible();
@@ -146,7 +148,7 @@ withPickupTestHost(async origin => {
         const player = await open(1280, 'Player');
         const second = await open(1280, 'Second');
         const claim = await api(player, '/api/scrambledata/CreateAndClaimPlayer', 'POST', {
-            firstName: 'Player', lastName: 'Fixture', gender: 'Male'
+            firstName: 'Player', lastName: 'Fixture ' + token, gender: 'Male'
         });
         assert.equal(claim.status, 200, JSON.stringify(claim));
         await player.goto(sessionUrl);
@@ -158,7 +160,8 @@ withPickupTestHost(async origin => {
         assert.equal((await api(player, endpoint + '/cancel', 'POST', {})).status, 404);
 
         async function create(host, input) {
-            const result = await api(host, '/api/pickup/sessions', 'POST', {...values, ...input});
+            const result = await api(host, '/api/pickup/sessions', 'POST', {...values, ...input,
+                venue: input.name + ' Facility', address: input.name + ' Way'});
             assert.equal(result.status, 201, JSON.stringify(result));
             return '/api/pickup/sessions/' + result.data.id;
         }
