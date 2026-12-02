@@ -57,7 +57,7 @@ async function run() {
       ['history', 'management?tab=History', 'History'],
       ['playoff-schedule', 'management?date=2026-12-09&tab=Schedule', '2026-12-09']
     ];
-    for (const [label, route, check] of screens) {
+    for (const [label, route, check] of process.argv.includes('--matrix-only') ? [] : screens) {
       await page.goto(origin + routeBase + route);
       await expect(page.getByRole('heading', { name: view.leagueName, exact: true })).toBeVisible();
       const main = page.locator('main').filter({ has: page.getByRole('heading', { name: view.leagueName, exact: true }) }).last();
@@ -104,14 +104,26 @@ async function run() {
       await page.getByRole('button',{name:'View Encounter Matrix'}).click();
       const m=page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
       await expect(m.locator('tbody tr')).toHaveCount(28);
+      const names=await m.getByRole('rowheader').allTextContents();
+      await expect(m.getByRole('columnheader')).toHaveText(['Permanent pair',...names,'Total']);
       await expect(m.locator('tbody tr th').filter({hasText:'Matt/Casey'}).locator('..').locator('td').last()).toHaveText('33');
       await expect(m.getByText('Total pair encounters',{exact:true}).locator('..').locator('dd')).toHaveText('462');
       for(const width of [390,430,768,1024,1440,1920,2560]){
         await page.setViewportSize({width,height:900});
-        await m.scrollIntoViewIfNeeded();
-        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:'Matrix page width at '+width}).toBeLessThanOrEqual(width);
         const scroll=m.getByRole('region',{name:'Scrollable court encounter counts'});
-        await scroll.evaluate(e=>{e.scrollTop=50;e.scrollLeft=80;});
+        await scroll.evaluate(e=>{e.scrollIntoView({block:'center'});e.scrollTop=100;e.scrollLeft=160;});
+        const geometry=await scroll.evaluate(e=>{
+          const box=el=>el.getBoundingClientRect(), table=e.querySelector('table'), bounds=box(e);
+          const headers=Array.from(table.tHead.rows[0].cells), data=table.tBodies[0].rows[10].cells;
+          return {
+            stickyTop:Math.abs(box(headers[0]).top-bounds.top), stickyLeft:e.scrollLeft?Math.abs(box(data[0]).left-bounds.left):0,
+            align:headers.slice(1).every((h,i)=>Math.abs(box(h).left-box(data[i+1]).left)<1 && Math.abs(box(h).width-box(data[i+1]).width)<1),
+            labels:headers.slice(1).every(h=>{const label=h.querySelector('span'), b=box(label), cell=box(h);
+              return getComputedStyle(label).writingMode==='vertical-rl' && b.left>=cell.left-1 && b.right<=cell.right+1 && b.top>=cell.top-1 && b.bottom<=cell.bottom+1;})
+          };
+        });
+        assert(geometry.stickyTop<3 && geometry.stickyLeft<3 && geometry.align && geometry.labels, JSON.stringify({width,geometry}));
         await page.screenshot({path:path.join(matrixEvidence,'matrix-'+width+'.png')});
         await scroll.evaluate(e=>{e.scrollTop=0;e.scrollLeft=0;});
       }
@@ -122,11 +134,22 @@ async function run() {
         await expect(sections).toHaveCount(paper==='Letter'?4:1);
         const cells=await print.locator('tbody tr').evaluateAll(rows=>rows.reduce((sum,tr)=>sum+tr.querySelectorAll('td').length-1,0));
         assert.equal(cells,28*28);
+        for (const [index,panel] of (await sections.all()).entries()) {
+          const columns=paper==='Letter'?names.slice(index%2*14,index%2*14+14):names;
+          await expect(panel.getByRole('columnheader')).toHaveText(['Permanent pair',...columns,'Total']);
+          assert(await panel.locator('th.pair-heading').evaluateAll(headers=>headers.every(th=>{
+            const span=th.querySelector('span'), rect=span.getBoundingClientRect(), cell=th.getBoundingClientRect();
+            return getComputedStyle(span).writingMode==='vertical-rl' && rect.left>=cell.left-1 && rect.right<=cell.right+1;
+          })));
+        }
         await print.pdf({path:path.join(matrixEvidence,'pairs-matrix-'+paper+'.pdf'),printBackground:true,preferCSSPageSize:true});
         await print.close();
       }
       await m.getByLabel('Weeks',{exact:true}).selectOption('Completed');
       await expect(m.getByText('Weeks included',{exact:true}).locator('..').locator('dd')).toHaveText('10');
+      await m.getByLabel('Division',{exact:true}).selectOption('Gold');
+      await expect(m.getByRole('rowheader')).toHaveCount(12);
+      await expect(m.getByRole('columnheader')).toHaveText(['Permanent pair',...await m.getByRole('rowheader').allTextContents(),'Total']);
       console.log('Fall matrix: 28 pairs, 462 encounters, seven Chrome widths, Letter/Tabloid/A3 PDFs.');
     }
     assert.deepEqual(errors, []);

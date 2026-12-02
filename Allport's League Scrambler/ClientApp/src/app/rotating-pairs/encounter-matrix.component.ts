@@ -39,7 +39,6 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
   paper: Paper = 'Tabloid';
   readonly explanation = explanation;
   report: EncounterReport;
-  reportDate = '';
   error = '';
   loading = false;
   private subscription?: Subscription;
@@ -69,7 +68,7 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
       division:this.open ? this.division : 'All', includeDraft, ...this.draftFields(includeDraft)};
     this.loading = true;
     this.subscription = this.http.post<EncounterReport>('/api/leagues/'+this.leagueId+'/rotating-pairs/encounters',request).subscribe({
-      next: report => { this.report = report; this.reportDate = new Date().toLocaleDateString(); this.loading = false; },
+      next: report => { this.report = report; this.loading = false; },
       error: e => { this.error = e.error?.message || 'Unable to load pair encounters.'; this.loading = false; }
     });
   }
@@ -111,14 +110,14 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
     for (let start=0;start<Math.max(1,rows.length);start+=rowLimit) {
       for (let left=0;left<Math.max(1,rows.length);left+=colLimit) {
         const columns = rows.slice(left,left+colLimit);
-        const body = rows.slice(start,start+rowLimit).map(p => '<tr><th scope="row">'+(p.i+1)+'. '+html(p.name)+'</th>'+
+        const body = rows.slice(start,start+rowLimit).map(p => '<tr><th scope="row">'+html(p.name)+'</th>'+
           columns.map(q => p.i===q.i ? '<td class="self">X</td>' : '<td class="'+this.shade(m.counts[p.i][q.i])+'">'+m.counts[p.i][q.i]+'</td>').join('')+
           '<td>'+m.totals[p.i]+'</td></tr>').join('');
-        const header = '<thead><tr><th>Permanent pair</th>'+columns.map(q=>'<th scope="col">'+(q.i+1)+'</th>').join('')+'<th>Σ</th></tr></thead>';
-        const axis = '<div class="keys">'+columns.map(p=>'<span><b>'+(p.i+1)+'</b> '+html(p.name)+'</span>').join('')+'</div>';
+        const header = '<thead><tr><th scope="col">Permanent pair</th>'+columns.map(q=>
+          '<th scope="col" class="pair-heading"><span>'+html(q.name)+'</span></th>').join('')+'<th scope="col" class="pair-heading"><span>Total</span></th></tr></thead>';
         panels.push('<section>'+caption+facts+'<p>Included dates · '+html(m.dates.join(', ') || 'None')+
-          (m.includesDraft?' · Includes current draft':'')+'</p><table>'+header+'<tbody>'+body+'</tbody></table>'+axis+
-          '<p>'+explanation+' X = same pair. Σ = full row total. Highlight begins at '+this.threshold+' encounters.</p>'+
+          (m.includesDraft?' · Includes current draft':'')+'</p><table>'+header+'<tbody>'+body+'</tbody></table>'+
+          '<p>'+explanation+' X = same pair. Totals cover all columns. Highlight begins at '+this.threshold+' encounters.</p>'+
           '<p class="legend"><span class="none">0</span> <span class="once">1</span> <span class="twice">2</span> '+(this.threshold>3?'<span class="often">'+(this.threshold===4?'3':'3–'+(this.threshold-1))+'</span> ':'')+'<span class="high">'+this.threshold+'+ highlighted</span></p></section>');
       }
     }
@@ -129,7 +128,8 @@ export class EncounterMatrixComponent implements OnChanges, OnDestroy {
       h1{font-size:16pt;margin:0}p{margin:.05in 0}section+section{break-before:page}
       table{width:100%;border-collapse:collapse;table-layout:fixed;margin:.07in 0}th,td{border:1px solid #748397;padding:2pt;text-align:center;font-size:${letters?10:10.5}pt}
       tr{break-inside:avoid}th:first-child{width:1.65in;text-align:left;overflow-wrap:anywhere}thead{display:table-header-group;background:#e7edf3}
-      .keys{display:grid;grid-template-columns:repeat(${letters?4:7},minmax(0,1fr));gap:2pt 5pt;font-size:10pt;margin:.05in 0}.keys span{overflow-wrap:anywhere}
+      thead th{vertical-align:bottom}.pair-heading{padding:4pt 1pt}
+      .pair-heading span{display:inline-block;vertical-align:bottom;writing-mode:vertical-rl;transform:rotate(180deg);max-inline-size:1.9in;overflow-wrap:anywhere;line-height:1.1;text-align:left}
       .legend span{border:1px solid #9aa9b5;padding:1pt 5pt}.none{background:#f3f6f4}.twice{background:#e2effb}.often{background:#fff1ce}.high{background:#f7d8d5}.self{background:#e6e9ed}
     `);
   }

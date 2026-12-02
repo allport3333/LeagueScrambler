@@ -31,7 +31,7 @@
         @if(m.pairs.length){
           <div class="scroll-grid" role="region" aria-label="Scrollable court encounter counts" tabindex="0">
             <table><caption>Pair encounters · {{division==='All'?'All pairs':division}}</caption>
-              <thead><tr><th scope="col">Permanent pair</th>@for(p of m.pairs;track p.id){<th scope="col"><span>{{p.name}}</span></th>}<th scope="col"><span>Total</span></th></tr></thead>
+              <thead><tr><th scope="col">Permanent pair</th>@for(p of m.pairs;track p.id){<th scope="col" class="pair-heading"><span>{{p.name}}</span></th>}<th scope="col" class="pair-heading"><span>Total</span></th></tr></thead>
               <tbody>@for(p of m.pairs;track p.id;let i=$index){<tr><th scope="row">{{p.name}}</th>
                 @for(q of m.pairs;track q.id;let j=$index){@if(i===j){<td class="self" aria-label="Same permanent pair">X</td>}@else{
                   <td [class]="shade(m.counts[i][j])" [attr.title]="p.name+' / '+q.name+': '+m.previous[i][j]+' previous, '+m.counts[i][j]+' in this view'">
