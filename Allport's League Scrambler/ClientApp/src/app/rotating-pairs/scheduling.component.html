@@ -154,7 +154,7 @@
               @else{<button mat-flat-button [disabled]="!rows.length || issues.length>0" (click)="save('publish',{},6)">Publish Schedule</button>}
             } @else {
               <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'schedule']" [queryParams]="{date}">View Published Schedule</a>
-              <a mat-stroked-button target="_blank" rel="noopener" [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Scores',date,print:'courts'}">Print Scorecards</a>
+              <a mat-stroked-button target="_blank" rel="noopener" [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Results',date,print:'courts'}">Print Scorecards</a>
               <a mat-flat-button [routerLink]="['/rotating-pairs',id,'workspace']" [queryParams]="{date}">Open Rotating Pairs Workspace</a>
               <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{date,tab:'Schedule'}">Manage Schedule</a>
             }

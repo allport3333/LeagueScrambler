@@ -22,7 +22,7 @@ public sealed class PlayoffDivision
     public Dictionary<int, int> SeedPoints { get; set; } = [];
     public Dictionary<string, int[]> Decisions { get; set; } = [];
 }
-public sealed record PlayoffPlace(int Id, int Points, int Wins, int Games, int? Rank = null, bool Tied = false);
+public sealed record PlayoffPlace(int Id, int Points, int Wins, int Games, int? Rank = null, bool Tied = false, int Losses = 0);
 public sealed record PlayoffTie(string Key, int[] Ids);
 public sealed record PlayoffCourtResult(int Number, string Slot, PlayoffPlace[] Places, bool Complete, int? Tier);
 public sealed record PlayoffResult(int Stage, int[] Entrants, int[] Byes, PlayoffCourtResult[] Courts,
@@ -155,7 +155,8 @@ public sealed partial class RotatingPairsSeason
                 var rotations = Rotations(court.Seats.Select(s => s.PairId).ToArray());
                 var points = court.Games.SelectMany((g, i) => Credits(g, rotations[i / 2])).ToLookup(c => c.Key, c => c.Value);
                 var rows = court.Seats.Select(s => new PlayoffPlace(s.PairId, points[s.PairId].Sum(c => c.Points),
-                    points[s.PairId].Count(c => c.Won == true), points[s.PairId].Count(c => f.Tiered || c.Won.HasValue))).ToArray();
+                    points[s.PairId].Count(c => c.Won == true), points[s.PairId].Count(c => f.Tiered || c.Won.HasValue),
+                    Losses: points[s.PairId].Count(c => c.Won == false))).ToArray();
                 bool full = rows.All(r => r.Games == 6);
                 var places = rows.All(p => p.Games == 0) && !full ? rows : Rank(rows, $"court-{court.Number}-{court.Slot}",
                     (start, end) => full && (final || f.WildcardOrder == "Placement" && (f.Tiered || rule.Wildcards > 0) ||

@@ -149,17 +149,47 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
         ({kind:'Ordinary',left:n%2?right:left,right:n%2?left:right}))}));
     if(i===0){
       await page.goto(base+'/management?tab=Scores&date='+dates[0]);
+      await expect.poll(()=>new URL(page.url()).searchParams.get('tab')).toBe('Results');
       const card=page.getByRole('heading',{name:new RegExp(courts[0].slot+' .* Court '+courts[0].number+'$')}).locator('xpath=ancestor::article[1]');
+      const scorecards=page.locator('.scorecard');
+      await expect(scorecards).toHaveCount(7);
+      await expect(scorecards.locator('.rotation input')).toHaveCount(0);
+      await expect(card).toContainText('Scores pending');
+      await card.getByRole('button',{name:'Enter Scores'}).click();
       const inputs=card.locator('.rotation input[type=number]');
       await expect(inputs).toHaveCount(12);
+      await expect(scorecards.locator('.rotation input')).toHaveCount(12);
+      const others=scorecards.filter({hasNot:page.getByRole('heading',{name:new RegExp(courts[0].slot+' .* Court '+courts[0].number+'$')})});
+      for(const n of [0,1,2]){
+        const other=others.nth(n);
+        await other.getByRole('button',{name:'Enter Scores'}).click();
+        await other.locator('.rotation input').nth(0).fill('21');
+        await other.locator('.rotation input').nth(2).fill('0');
+      }
+      await others.nth(2).getByRole('button',{name:'Cancel Editing'}).click();
       for(let rotation=0;rotation<3;rotation++)for(let side=0;side<2;side++)for(let g=0;g<2;g++)
         await inputs.nth(rotation*4+side*2+g).fill(String(scores[0].games[rotation*2+g][side?'right':'left']));
       const response=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
       await card.getByRole('button',{name:'Save Court Scores'}).click();await ok(await response);
+      await expect(inputs).toHaveCount(0);
+      await expect(card.locator('.court-credits tbody tr')).toHaveCount(4);
+      for(const n of [0,1])await expect(others.nth(n).locator('.rotation input').nth(2)).toHaveValue('0');
       const current=await read();
       assert.equal(current.playoffs[playoff][courts[0].seats[0].division][0].courts.filter(c=>c.complete).length,1);
       assert(current.season.weeks.find(w=>w.date===playoff).bracket.every(d=>d.generated===0));
       await protectedReplacement('(saved scores)',courts[0]);
+      const bulkResponse=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
+      await page.getByRole('button',{name:'Save All Courts',exact:true}).click();
+      const bulk=await bulkResponse;
+      assert.equal(bulk.request().postDataJSON().scores.length,2);
+      await ok(bulk);
+      await expect(scorecards.locator('.rotation input')).toHaveCount(0);
+      for(const n of [0,1]){
+        const other=others.nth(n);
+        await expect(other).toContainText('1 of 6 games scored · incomplete');
+        await expect(other.locator('.court-credits caption')).toHaveText('Provisional court results');
+        await expect(other.locator('.rotation tbody tr').nth(1).locator('td').first()).toHaveText('0');
+      }
       scores.shift();
     }
     const staleRevision=(await read()).revision;
@@ -205,6 +235,9 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
       await button.click();await ok(await response);
       await expect(button).toHaveCount(0);
     }
+    await bracket.locator('a[href*="date='+dates[1]+'"][href$="#court-results"]').first().click();
+    await expect(page.getByLabel('League week')).toHaveValue(dates[1]);
+    await expect(page.locator('.scorecard').getByRole('button',{name:'Enter Scores'})).toHaveCount(7);
   }
   await expect(bracket.getByRole('heading',{name:'Final division placements'})).toHaveCount(2);
   await print('Print Playoff Schedule','playoff-schedule-assigned','Places 13–16');

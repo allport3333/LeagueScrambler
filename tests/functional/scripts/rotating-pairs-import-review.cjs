@@ -72,7 +72,7 @@ async function run() {
         await page.screenshot({ path: path.join(output, label + '-' + width + '.png') });
       }
       if (label === 'october-scorecard') {
-        await main.getByRole('button', { name: 'Edit Scores', exact: true }).click();
+        await main.getByRole('button', { name: 'Edit Scores', exact: true }).first().click();
         await expect(main.getByText('Correction note (optional)',{exact:true})).toBeVisible();
         await expect(main.getByRole('spinbutton').first()).toBeVisible();
       }
@@ -84,6 +84,16 @@ async function run() {
       }
       if (label === 'week-ten') {
         await expect(main.locator('article .rotation')).toHaveCount(21);
+        const court=main.locator('.scorecard').first();
+        const savedScores=await court.locator('.rotation td').allTextContents();
+        await court.getByRole('button',{name:'Edit Scores',exact:true}).click();
+        await expect(main.locator('.rotation input')).toHaveCount(12);
+        assert.deepEqual(await court.locator('.rotation input').evaluateAll(inputs=>inputs.map(input=>input.value)),
+          savedScores.map(score=>score.trim()));
+        await court.locator('.rotation input').first().fill(savedScores[0].trim()==='0'?'1':'0');
+        await court.getByRole('button',{name:'Cancel Editing'}).click();
+        await expect(main.locator('.rotation input')).toHaveCount(0);
+        assert.deepEqual(await court.locator('.rotation td').allTextContents(),savedScores);
         const rows = main.locator('table.court-credits tbody tr');
         await expect(rows).toHaveCount(28);
         for (const pair of evidence.standings) {

@@ -68,7 +68,7 @@
   @if(manage && operate && d.generated===i-1){
     @if(d.generationIssue){<p role="alert">{{d.generationIssue}}</p>}
     <div class="actions screen-only"><button mat-flat-button [disabled]="i>0 && !results[d.format.division][i-1].ready" (click)="send('playoff-generate',d,i)">Generate {{titleText.toLowerCase()}}</button></div>}
-  @if(d.published>=i && manage){<div class="actions screen-only"><a [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Scores',date:rule.date}">Enter court scores</a>
-    <a target="_blank" [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Scores',date:rule.date,print:'courts',stage:i,division:d.format.division}">Print Playoff Court Scorecards</a></div>}
+  @if(d.published>=i && manage){<div class="actions screen-only"><a [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Results',date:rule.date}" fragment="court-results">Enter court scores</a>
+    <a target="_blank" [routerLink]="['/rotating-pairs',leagueId,'management']" [queryParams]="{tab:'Results',date:rule.date,print:'courts',stage:i,division:d.format.division}">Print Playoff Court Scorecards</a></div>}
   </section>}</div></section>}
 </div>

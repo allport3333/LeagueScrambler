@@ -15,7 +15,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom } from 'rxjs';
+import { combineLatest, firstValueFrom } from 'rxjs';
 import {PlayoffBracketComponent} from './playoff-bracket.component';
 import {placementRange, tierName} from './playoff-format.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
@@ -117,7 +117,7 @@ export class RotatingPairsComponent implements OnInit {
   through = 6;
   selectedCourt = '';
   printCourt = '';
-  scoreEdit = false;
+  editingCourts = new Set<string>();
   readonly nonzero = (id: number) => id > 0;
   readonly sides = ['left', 'right'] as const;
   editingDivisions = false;
@@ -197,6 +197,16 @@ export class RotatingPairsComponent implements OnInit {
     return ids.map((id) => c.seats.find((s) => s.pairId === id)?.name || this.pairName(id)).join(' + ');
   }
   courtResults(c: Court) {
+    if (c.playoffStage != null) {
+      const owner=this.playoffOwner;
+      const stage=this.data.playoffs?.[owner?.date]?.[c.seats[0]?.division]?.[c.playoffStage];
+      const places=stage?.courts.find(row=>row.number===c.number && row.slot===c.slot)?.places ?? [];
+      return places.filter(place=>place.games>0 || place.wins+place.losses>0).map(place=>({
+        id:place.id,
+        name:c.seats.find(seat=>seat.pairId===place.id)?.name ?? this.pairName(place.id),
+        result:{...place, pointsSource:null, outcomeSource:null},
+      }));
+    }
     return this.data.standings
       .map((row) => ({
         id: row.id,
@@ -227,7 +237,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   playDay = 'Monday';
   readonly purposes = ['Seeding', 'Position', 'Split', 'Interdivision', 'Playoff'];
-  readonly management = ['Overview', 'Pairs', 'Schedule', 'Divisions', 'Scores', 'Results', 'History'];
+  readonly management = ['Overview', 'Pairs', 'Schedule', 'Divisions', 'Results', 'History'];
   readonly steps = ['Week', 'Schedule', 'Participants', 'Scores', 'Results', 'Complete'];
   readonly stepNames = [
     'Select League Week',
@@ -238,13 +248,12 @@ export class RotatingPairsComponent implements OnInit {
     'Complete Week',
   ];
   printSaved = false;
+  scoredGames(c: Court) {
+    return c.games.filter(g=>g && (g.kind!=='Ordinary' || g.left!=null && g.right!=null)).length;
+  }
+  get scorecardTab() { return this.tab==='Scores' || this.tab==='Results'; }
   get scored() {
-    return this.courts.reduce(
-      (sum, c) =>
-        sum +
-        c.games.filter((g) => g && (g.kind !== 'Ordinary' || (g.left != null && g.right != null))).length,
-      0,
-    );
+    return this.courts.reduce((sum,c)=>sum+this.scoredGames(c),0);
   }
   get totalGames() {
     return this.courts.length * 6;
@@ -359,12 +368,24 @@ export class RotatingPairsComponent implements OnInit {
   }
   get courts() {
     const courts=this.orderedCourts(this.week);
-    if(this.tab!=='Scores' || !this.playoffOwner)return courts;
     const filter=this.route.snapshot.queryParamMap;
-    return courts.filter(c=>c.playoffStage==null || this.playoffOwner.bracket.some(d=>
-      d.format.division===c.seats[0]?.division && d.published>=c.playoffStage &&
-      (filter.get('print')!=='courts' || (!filter.has('division') || filter.get('division')===d.format.division) &&
-        (!filter.has('stage') || Number(filter.get('stage'))===c.playoffStage))));
+    const printing=this.scorecardTab && filter.get('print')==='courts';
+    if(this.tab!=='Scores' && !printing)return courts;
+    return courts.filter(c=>c.playoffStage==null || this.publishedCourt(c) &&
+      (!printing || (!filter.has('division') || filter.get('division')===c.seats[0]?.division) &&
+        (!filter.has('stage') || Number(filter.get('stage'))===c.playoffStage)));
+  }
+  publishedCourt(c:Court) {
+    return c.playoffStage==null || this.playoffOwner?.bracket.some(d=>
+      d.format.division===c.seats[0]?.division && d.published>=c.playoffStage);
+  }
+  canEditScores(c:Court) {
+    return this.manager && !this.archived && c.seats.length===4 && this.publishedCourt(c) &&
+      ['Published','Complete','Recorded'].includes(this.week?.status);
+  }
+  editingScores(c:Court) {
+    return this.canEditScores(c) && (this.editingCourts.has(courtKey(c)) ||
+      this.mode==='workspace' && this.tab==='Scores' && this.week.status==='Published');
   }
   orderedCourts(week?: Week) {
     return [...(week?.courts ?? [])].sort((a, b) => a.slot.localeCompare(b.slot) || a.number - b.number);
@@ -387,12 +408,16 @@ export class RotatingPairsComponent implements OnInit {
     );
   }
   ngOnInit() {
-    this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
-      this.id = Number(params.get('leagueId'));
-      this.mode = this.route.snapshot.data.view;
-      this.tab =
-        this.route.snapshot.queryParamMap.get('tab') ||
-        (this.mode === 'standings' ? 'Standings' : this.tabs[0]);
+    combineLatest([this.route.paramMap,this.route.queryParamMap]).pipe(takeUntilDestroyed(this.destroy)).subscribe(([params,query]) => {
+      const id=Number(params.get('leagueId'));
+      const mode=this.route.snapshot.data.view;
+      if(this.data && id===this.id && mode===this.mode && !this.canLeave()) {
+        this.rememberView();
+        return;
+      }
+      this.id = id;
+      this.mode = mode;
+      this.tab = query.get('tab') || (this.mode === 'standings' ? 'Standings' : this.tabs[0]);
       if (this.mode === 'management' && this.tab === 'Settings') {
         void this.router.navigate(['/league-management'], {
           queryParams: { leagueId: this.id, view: 'settings' },
@@ -400,14 +425,18 @@ export class RotatingPairsComponent implements OnInit {
         });
         return;
       }
-      if (this.mode === 'management' && this.tab === 'Standings') this.tab = 'Results';
+      const oldScoresLink=this.mode==='management' && this.tab==='Scores';
+      if (this.mode === 'management' && (this.tab === 'Standings' || oldScoresLink)) this.tab = 'Results';
       if (this.mode === 'management' && this.tab === 'Participants') this.tab = 'Schedule';
       if (!this.tabs.includes(this.tab)) this.tab = this.tabs[0];
-      this.selectedStats = Number(this.route.snapshot.queryParamMap.get('pair')) || 0;
-      this.date = this.route.snapshot.queryParamMap.get('date') ?? '';
+      this.selectedStats = Number(query.get('pair')) || 0;
+      this.date = query.get('date') ?? '';
+      if(oldScoresLink)this.rememberView();
       this.dirty.clear();
+      this.editingCourts.clear();
       this.pair = blankPair();
-      this.pair.id = Number(this.route.snapshot.queryParamMap.get('editPair')) || 0;
+      this.pair.id = Number(query.get('editPair')) || 0;
+      this.message = '';
       this.data = null;
       void this.load();
     });
@@ -511,9 +540,10 @@ export class RotatingPairsComponent implements OnInit {
     if (!preserve) {
       this.attendanceChanges = {};
       this.partialMode.clear();
-      this.scoreEdit = false;
+      this.editingCourts.clear();
       this.scoreDrafts = {};
       this.dirty.clear();
+      this.keepPlayoffScores = this.resetPlayoffScores = null;
     }
     for (const c of this.courts)
       if (!this.dirty.has(courtKey(c)))
@@ -564,6 +594,7 @@ export class RotatingPairsComponent implements OnInit {
       await this.load(undefined, true, saved.revision);
       if (!this.error) this.message = action === 'pair' ? this.pair.name + ' saved.' : 'Saved.';
       else if (action === 'pair') this.error = 'Pair saved. Reload to see the current record. ' + this.error;
+      else if (action === 'scores') this.error = 'Court scores saved. Reload to see the current results. ' + this.error;
     } catch (e) {
       this.error = this.failure(e);
       if(action==='scores'){
@@ -696,6 +727,23 @@ export class RotatingPairsComponent implements OnInit {
     this.resetPlayoffScores=null; this.keepPlayoffScores=null;
     this.dirty.add(courtKey(c));
   }
+  startEditingScores(c:Court) {
+    this.editingCourts.add(courtKey(c));
+    this.message = '';
+  }
+  cancelEditingScores(c:Court) {
+    this.clearScoreEdits(c);
+    this.scoreDrafts[courtKey(c)] = c.games.map(g=>structuredClone(g ?? blankGame()));
+    this.keepPlayoffScores = this.resetPlayoffScores = null;
+    this.error = '';
+  }
+  private clearScoreEdits(c:Court) {
+    const key=courtKey(c);
+    this.editingCourts.delete(key);
+    this.dirty.delete(key);
+    delete this.attendanceChanges[key];
+    for(const partial of this.partialMode) if(partial.startsWith(key+'/')) this.partialMode.delete(partial);
+  }
   members(pairId: number, court?: Court) {
     const pair = court ? court.seats.find(seat => seat.pairId === pairId) : this.pairs.find(pair => pair.id === pairId);
     const imported = this.data.season.importedRoster?.[pairId];
@@ -774,11 +822,7 @@ export class RotatingPairsComponent implements OnInit {
         })),
       },
       () => {
-        changed.forEach(c => {
-          this.dirty.delete(courtKey(c));
-          delete this.attendanceChanges[courtKey(c)];
-          for (const seat of c.seats) for (const member of this.members(seat.pairId,c)) this.partialMode.delete(courtKey(c)+'/'+member.key);
-        });
+        changed.forEach(c=>this.clearScoreEdits(c));
         if (next) this.selectTab('Results');
       },
     );

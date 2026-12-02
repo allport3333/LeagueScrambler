@@ -113,6 +113,38 @@ summary {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.6rem;
 }
+.scorecard {
+  max-width: 72rem;
+}
+.scorecard-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 1rem;
+  margin: 0 0 0.7rem;
+  text-align: left;
+}
+.scorecard-header h3 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+.scorecard-header p {
+  margin: 0.25rem 0 0;
+  color: var(--hub-muted, #45566a);
+}
+.scorecard-header .scoring-complete {
+  color: var(--hub-success, #23713d);
+}
+.scorecard-header button {
+  min-height: 40px;
+}
+@media (max-width: 599px) {
+  .scorecard-header {
+    display: grid;
+    justify-items: start;
+  }
+}
 .rotation {
   min-width: 0;
 }

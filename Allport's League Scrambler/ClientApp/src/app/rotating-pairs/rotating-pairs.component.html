@@ -24,7 +24,7 @@
     @if (mode !== 'workspace') {
       <nav aria-label="Rotating Pairs sections">
         @for (t of tabs; track t) {
-          <button mat-button [attr.aria-current]="tab === t ? 'page' : null" (click)="selectTab(t)">
+          <button mat-button [attr.aria-current]="tab === t ? 'page' : null" (click)="canLeave() && selectTab(t)">
             {{ t }}
           </button>
         }
@@ -76,11 +76,11 @@
             >
           </div>
         }
-        @if(keepPlayoffScores && tab==='Scores'){<button mat-stroked-button [disabled]="busy" (click)="saveScores(keepPlayoffScores,false,false,true)">Apply correction and retain the published qualifying field</button>}
-        @if(resetPlayoffScores && tab==='Scores'){
+        @if(keepPlayoffScores && scorecardTab){<button mat-stroked-button [disabled]="busy" (click)="saveScores(keepPlayoffScores,false,false,true)">Apply correction and retain the published qualifying field</button>}
+        @if(resetPlayoffScores && scorecardTab){
           <button mat-stroked-button [disabled]="busy" (click)="saveScores(resetPlayoffScores,false,true)">Apply correction and withdraw affected unscored stages</button>}
         <fieldset [disabled]="busy">
-          @if(playoffOwner && ['Week','Overview','Schedule','Results','History','Complete'].includes(tab)){
+          @if(playoffOwner && ['Week','Overview','Schedule','Results','History','Complete'].includes(tab) && !(mode==='management' && tab==='Results')){
             <app-playoff-bracket [view]="data" [owner]="playoffOwner" [leagueId]="id" [manage]="manager && !archived && data.isActive" [operate]="true"
               (command)="save($event.action,$event.fields)"/>
           }
@@ -484,12 +484,12 @@
                 }
               </div>
               @if (settings.substitutes && manager && courts.length) {
-                <button mat-stroked-button (click)="selectTab('Scores')">Review player attendance on scorecards</button>
+                <button mat-stroked-button (click)="selectTab(mode === 'management' ? 'Results' : 'Scores')">Review player attendance on scorecards</button>
               }
             </section>
           }
-          @if ((tab === 'Scores' || tab === 'Results') && week) {
-            <section>
+          @if (scorecardTab && week) {
+            <section id="court-results">
               <h2>{{ tab === 'Scores' ? 'Court scorecards' : 'Court results' }}</h2>
               <div class="toolbar">
                 <label
@@ -502,19 +502,27 @@
                 >
                 <label><input type="checkbox" [(ngModel)]="printSaved" /> Include saved scores</label>
                 <button mat-stroked-button (click)="print()">Print Scorecards</button>
+                @if(mode==='management' && playoffOwner){<a mat-button href="#playoff-bracket">View Playoff Bracket</a>}
               </div>
-              @if (manager && tab === 'Scores' && ['Complete', 'Recorded'].includes(week.status)) {
-                <button mat-stroked-button (click)="scoreEdit = !scoreEdit">Edit Scores</button>
-              }
-              @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit) && protectedScoreEdit) {
+              @if (manager && (editingCourts.size || dirty.size) && protectedScoreEdit) {
                 <details><summary>Correction note (optional)</summary><label>Note<input [(ngModel)]="reason" maxlength="400" /></label></details>
               }
               @for (c of courts; track key(c)) {
-                <article>
-                  <h3>{{ date }} · @if(c.playoffTier){ {{c.seats[0].division}} · {{playoffTier(c)}} · }{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
+                @let editing = editingScores(c);
+                @let count = scoredGames(c);
+                <article class="scorecard">
+                  <div class="scorecard-header">
+                    <div>
+                      <h3>{{ date }} · @if(c.playoffTier){ {{c.seats[0].division}} · {{playoffTier(c)}} · }{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
+                      <p [class.scoring-complete]="count===6">{{ count===6 ? 'All six games scored' : c.hasResults ? count+' of 6 games scored · incomplete' : 'Scores pending' }}</p>
+                    </div>
+                    @if (canEditScores(c) && !editing && (mode==='management' || tab==='Scores')) {
+                      <button mat-stroked-button (click)="startEditingScores(c)">{{ c.hasResults ? 'Edit Scores' : 'Enter Scores' }}</button>
+                    }
+                  </div>
                   @if (tab === 'Results' && !c.hasResults && c.sourceSheet) {
                     <p>Official weekly points are available for this assignment. Individual game results await verification.</p>
-                  } @else {
+                  }
                   <div class="rotations">
                     @for (r of rotations(c); track $index; let n = $index) {
                       <div class="rotation">
@@ -534,14 +542,10 @@
                                 <th>{{ courtTeam(c, r[side]) }}</th>
                                 @for (i of rounds; track i; let index = $index) {
                                   <td>
-                                    @if (
-                                      manager &&
-                                      tab === 'Scores' &&
-                                      (week.status === 'Published' ||
-                                        (['Complete', 'Recorded'].includes(week.status) && scoreEdit))
-                                    ) {
+                                    @if (editing) {
                                       <input
                                         type="number"
+                                        inputmode="numeric"
                                         min="0"
                                         [max]="week.target"
                                         [attr.aria-label]="
@@ -569,12 +573,7 @@
                       </div>
                     }
                   </div>
-                  }
-                  @if (
-                    manager &&
-                    tab === 'Scores' &&
-                    (week.status === 'Published' || (['Complete', 'Recorded'].includes(week.status) && scoreEdit))
-                  ) {
+                  @if (editing) {
                     <details class="court-attendance"><summary>Player Attendance / Subs</summary>
                       <table aria-label="Regular player attendance"><thead><tr><th>Permanent pair</th><th>Player 1</th><th>Player 2</th></tr></thead><tbody>
                         @for (seat of c.seats; track seat.pairId) {
@@ -596,14 +595,18 @@
                         }
                       </tbody></table>
                     </details>
-                    <button mat-stroked-button [disabled]="!dirty.has(key(c))" (click)="saveScores([c])">
-                      Save Court Scores
-                    </button>
+                    <div class="toolbar">
+                      <button mat-flat-button [disabled]="!dirty.has(key(c))" (click)="saveScores([c])">Save Court Scores</button>
+                      @if(editingCourts.has(key(c))){
+                        <button mat-button (click)="cancelEditingScores(c)">Cancel Editing</button>
+                      }
+                    </div>
                   }
-                  @if (tab === 'Results' && c.playoffStage == null) {
+                  @let credits=tab==='Results' ? courtResults(c) : [];
+                  @if (credits.length) {
                     <table class="court-credits">
                       <caption>
-                        Credited court results
+                        {{ count===6 || !c.hasResults && c.sourceSheet ? 'Credited court results' : 'Provisional court results' }}
                       </caption>
                       <thead>
                         <tr>
@@ -614,7 +617,7 @@
                         </tr>
                       </thead>
                       <tbody>
-                        @for (row of courtResults(c); track row.id) {
+                        @for (row of credits; track row.id) {
                           <tr>
                             <th scope="row">{{ row.name }}</th>
                             <td>{{ row.result.points }} @if (row.result.pointsSource && c.hasResults) { <small>Official weekly total</small> }</td>
@@ -627,17 +630,13 @@
                   }
                 </article>
               }
-              @if (manager && tab === 'Scores') {
+              @if (manager && dirty.size) {
                 <div class="toolbar">
-                  <button mat-stroked-button [disabled]="!dirty.size" (click)="saveScores(courts)">
-                    Save All Courts
-                  </button>
-                  @if (dirty.size) {
-                    <button mat-button (click)="setWeek()">Discard Score Edits</button>
-                  }
+                  <button mat-stroked-button (click)="saveScores(courts)">Save All Courts</button>
+                  <button mat-button (click)="setWeek()">Discard Score Edits</button>
                 </div>
               }
-              @if (tab === 'Results' && mode === 'management' && week.status === 'Published') {
+              @if (tab === 'Results' && mode === 'management' && manager && week.status === 'Published') {
                 <button mat-flat-button [disabled]="!readyToComplete" (click)="save('complete')">
                   {{ completeLabel }}
                 </button>
@@ -683,6 +682,10 @@
                 }
               }
             </div>
+          }
+          @if(mode==='management' && tab==='Results' && playoffOwner){
+            <app-playoff-bracket id="playoff-bracket" [view]="data" [owner]="playoffOwner" [leagueId]="id"
+              [manage]="manager && !archived && data.isActive" [operate]="true" (command)="save($event.action,$event.fields)"/>
           }
           @if (tab === 'Complete' && week) {
             <section>

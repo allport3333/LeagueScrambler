@@ -347,6 +347,11 @@ async function run(origin, database) {
       assert.equal(pair.history[0].date,date);
     }
     await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Scores&date='+date);
+    await expect.poll(()=>new URL(page.url()).searchParams.get('tab')).toBe('Results');
+    await expect(page.getByRole('navigation',{name:'Rotating Pairs sections'}).getByRole('button')).toHaveText([
+      'Overview','Pairs','Schedule','Divisions','Results','History',
+    ]);
+    await expect(page.locator('.rotation input')).toHaveCount(0);
     const processed=async click=>{
       const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST'),click()]);
       revision=(await ok(response)).revision;
@@ -354,15 +359,25 @@ async function run(origin, database) {
     };
     const score=page.locator('.rotation input').nth(2);
     for(const value of ['10','9']){
+      await button('Edit Scores').click();
       await score.fill(value);
+      await capture('management-score-edit');
       await processed(()=>button('Save Court Scores').click());
+      await expect(page.locator('.rotation input')).toHaveCount(0);
       assert.equal((await read()).season.weeks[0].courts[0].games[0].right,Number(value));
     }
+    await button('Edit Scores').click();
+    await score.fill('12');
+    await button('Cancel Editing').click();
+    await expect(page.locator('.rotation input')).toHaveCount(0);
+    assert.equal((await read()).revision,revision);
+    await button('Edit Scores').click();
     await page.getByText('Player Attendance / Subs',{exact:true}).click();
     const regular=page.getByLabel('RP 1 '+token+' attendance');
     await regular.selectOption('Subbed Out');
     await processed(()=>button('Save Court Scores').click());
     await page.reload();
+    await button('Edit Scores').click();
     await page.getByText('Player Attendance / Subs',{exact:true}).click();
     await expect(regular).toHaveValue('Subbed Out');
     assert.deepEqual((await read()).standings,state.standings);
@@ -374,14 +389,17 @@ async function run(origin, database) {
     await context.addInitScript(() => {
       window.print = () => {};
     });
-    const popupEvent = page.waitForEvent('popup');
-    await button('Print Scorecards').click();
-    const popup = await popupEvent;
-    await popup.emulateMedia({ media: 'print' });
-    await expect(popup.locator('.rotations table')).toHaveCount(3);
-    await popup.pdf({ path: path.join(output, 'scorecard.pdf'), preferCSSPageSize: true });
-    await popup.screenshot({ path: path.join(output, 'print.png') });
-    await popup.close();
+    for(const includeSaved of [false,true]){
+      await page.getByLabel('Include saved scores').setChecked(includeSaved);
+      const popupEvent = page.waitForEvent('popup');
+      await button('Print Scorecards').click();
+      const popup = await popupEvent;
+      await popup.emulateMedia({ media: 'print' });
+      await expect(popup.locator('.rotations table')).toHaveCount(3);
+      await expect(popup.locator('.rotations td').first()).toHaveText(includeSaved?'21':'');
+      await popup.pdf({ path: path.join(output, includeSaved?'scorecard-completed.pdf':'scorecard.pdf'), preferCSSPageSize: true });
+      await popup.close();
+    }
     await change('complete', { date });
     const originalRevision = revision;
     await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Scores&date=' + date);

@@ -95,8 +95,8 @@ module.exports = async function reviewPages(context,page,origin,directory) {
     }
   }
   await page.goto(origin+base+'management?tab=Scores&date=2026-11-11');
-  await page.getByRole('button',{name:'Edit Scores',exact:true}).click();
   const court=page.locator('article').filter({has:page.getByRole('heading',{name:/Assignment 5$/})});
+  await court.getByRole('button',{name:'Edit Scores',exact:true}).click();
   await court.locator('summary').filter({hasText:'Player Attendance / Subs'}).click();
   await expect(court.getByRole('combobox')).toHaveCount(8);
   assert.deepEqual(await court.getByRole('combobox').evaluateAll(nodes=>nodes.map(el=>el.value)),Array(8).fill('Unknown'));
