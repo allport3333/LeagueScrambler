@@ -25,7 +25,8 @@ public sealed class RotatingPairsSeason
         public bool HasResults => Games.Any(g => g != null);
         public bool Protected => HasResults || Replacements.Count > 0 || SourceSheet != null;
     }
-    public sealed record OfficialTotal(int Points, string Source);
+    public sealed record OutcomeTotal(int Wins, int Losses, string Source);
+    public sealed record OfficialTotal(int Points, string Source, OutcomeTotal Outcomes = null);
     public sealed class Week
     {
         public string Date { get; set; }
@@ -84,7 +85,7 @@ public sealed class RotatingPairsSeason
         return rotation.Left.Concat(rotation.Right).ToDictionary(id => id, id => rotation.Left.Contains(id)
             ? new Credit(left, left > right) : new Credit(right, right > left));
     }
-    public sealed record Performance(string Date, int Court, string Slot, int Points, int Wins, int Losses, int Games, int GamePoints, string PointsSource, bool ScheduleColumn);
+    public sealed record Performance(string Date, int Court, string Slot, int Points, int Wins, int Losses, int Games, int GamePoints, string PointsSource, bool ScheduleColumn, string OutcomeSource = null);
     public sealed record Standing(int Id, string Name, string Division, int Points, int Wins, int Losses, int Games,
         double? Average, double? WinPercent, double? SessionAverage, int? Best, Performance[] History, int Rank = 0, string Tie = null);
     public Standing[] Standings(string through = "9999-12-31", bool seeding = false)
@@ -99,15 +100,16 @@ public sealed class RotatingPairsSeason
                 {
                     int detailed = group.Sum(x => x.Value.Points);
                     var reference = w.OfficialPoints.GetValueOrDefault(group.Key);
-                    history[group.Key].Add(new(w.Date, c.Number, c.Slot, reference?.Points ?? detailed, group.Count(x => x.Value.Won == true),
-                        group.Count(x => x.Value.Won == false), group.Count(), detailed, reference?.Source, c.ScheduleColumn));
+                    history[group.Key].Add(new(w.Date, c.Number, c.Slot, reference?.Points ?? detailed, reference?.Outcomes?.Wins ?? group.Count(x => x.Value.Won == true),
+                        reference?.Outcomes?.Losses ?? group.Count(x => x.Value.Won == false), group.Count(), detailed, reference?.Source, c.ScheduleColumn, reference?.Outcomes?.Source));
                 }
             }
             foreach (var (pairId, reference) in w.OfficialPoints)
             {
                 if (history[pairId].Any(row => row.Date == w.Date)) continue;
                 var court = w.Courts.Single(c => c.Seats.Any(seat => seat.PairId == pairId));
-                history[pairId].Add(new(w.Date, court.Number, court.Slot, reference.Points, 0, 0, 0, 0, reference.Source, court.ScheduleColumn));
+                history[pairId].Add(new(w.Date, court.Number, court.Slot, reference.Points, reference.Outcomes?.Wins ?? 0, reference.Outcomes?.Losses ?? 0,
+                    0, 0, reference.Source, court.ScheduleColumn, reference.Outcomes?.Source));
             }
         }
         var rows = Pairs.Select(p =>
@@ -118,7 +120,7 @@ public sealed class RotatingPairsSeason
                 Ratio(points, entries.Length), entries.Max(v => (int?)v.Points), entries);
         }).OrderByDescending(r => r.Points).ThenByDescending(r => r.Wins).ThenBy(r => r.Id);
         var ranked = rows.ToArray();
-        var incompleteWins = ranked.Where(r => r.History.Any(h => h.PointsSource != null && h.Games < 6)).Select(r => r.Points).ToHashSet();
+        var incompleteWins = ranked.Where(r => r.History.Any(h => h.PointsSource != null && h.OutcomeSource == null && h.Games < 6)).Select(r => r.Points).ToHashSet();
         var result = new List<Standing>();
         foreach (var group in ranked.GroupBy(r => (r.Points, Wins: incompleteWins.Contains(r.Points) ? (int?)null : r.Wins)))
         {

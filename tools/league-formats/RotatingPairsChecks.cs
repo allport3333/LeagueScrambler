@@ -135,6 +135,20 @@ internal static class RotatingPairsChecks
         Recover(raw, "First five verified games");
         Check(archive.Standings().All(r => r.History.Single().PointsSource != null && r.Games == 5) &&
             archive.Standings().Sum(r => r.Points) == expected.Sum(v => v.Item1), "Partial scores double-counted.");
+        for (var i = 0; i < ids.Length; i++)
+            recorded.OfficialPoints[ids[i]] = recorded.OfficialPoints[ids[i]] with {
+                Outcomes = new(expected[i].Item2, expected[i].Item3, "Published record") };
+        foreach (var row in archive.Standings())
+        {
+            var index = Array.IndexOf(ids, row.Id);
+            Check(row.Games == 5 && row.Wins == expected[index].Item2 && row.Losses == expected[index].Item3 &&
+                row.Average == (double)row.History.Single().GamePoints / 5, "Weekly outcome doubled a partial score or changed its average.");
+        }
+        var savedReference = recorded.OfficialPoints[ids[0]];
+        recorded.OfficialPoints[ids[0]] = savedReference with { Outcomes = new(3, 3, "Conflicting record") };
+        Recover(sample, "Check points and record independently");
+        Check(recorded.OfficialPoints.Count == 4, "Dropped the conflicting reference because only points agreed.");
+        recorded.OfficialPoints[ids[0]] = savedReference;
         Recover(sample, "New source confirms sixth game");
         Check(recorded.OfficialPoints.Count == 0 && archive.Standings().All(r => r.Games == 6), "Matching aggregates were not replaced.");
         var upcoming = new Court { Number = 1, Seats = sheet.Seats.ToArray() };

@@ -74,7 +74,16 @@ async function run() {
       }
       if (label === 'week-ten') {
         await expect(main.locator('article .rotation')).toHaveCount(0);
-        await expect(main.locator('table.court-credits tbody tr')).toHaveCount(28);
+        const rows = main.locator('table.court-credits tbody tr');
+        await expect(rows).toHaveCount(28);
+        for (const pair of evidence.standings) {
+          const record = pair.history.find(h => h.date === '2026-11-18');
+          assert.equal(record.games, 0);
+          assert.equal(record.wins + record.losses, 6);
+          assert.ok(record.outcomeSource);
+          await expect(rows.filter({ has: page.getByRole('rowheader', { name: pair.name, exact: true }) }).locator('td'))
+            .toHaveText([String(record.points), String(record.wins), String(record.losses)]);
+        }
       }
       if (label === 'playoff-schedule') await expect(main.getByRole('heading', { name: /^Assignment \d/ })).toHaveCount(0);
       console.log(label + ': 7 widths');

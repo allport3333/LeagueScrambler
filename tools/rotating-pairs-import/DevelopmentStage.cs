@@ -70,22 +70,48 @@ internal static class DevelopmentStage
             WHERE LeagueId={league.ID} AND Revision=1 AND Action='source-import' AND Reason LIKE {"Source manifest and inputs " + digest + ".%"}").SingleAsync();
         if (original == 1 && releaseAssignment != null && JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
         {
-            // Release one specifically reviewed score sheet through the normal audited score operation.
-            // Previously recorded values and all other assignments have to agree byte-for-byte.
-            var selected = saved.Weeks.SelectMany(w => w.Courts.Select(c => (Week: w, Court: c)))
-                .Single(v => v.Week.Date + "/" + v.Court.Number == releaseAssignment);
-            var proposed = season.Weeks.Single(w => w.Date == selected.Week.Date).Courts.Single(c => c.Number == selected.Court.Number);
-            if (selected.Week.Status != "Recorded" || selected.Court.SourceSheet != proposed.SourceSheet ||
-                !proposed.Games.Any(g => g != null) || selected.Court.Games.Where((g,i) => g != null &&
-                    JsonSerializer.Serialize(g) != JsonSerializer.Serialize(proposed.Games[i])).Any())
-                throw new InvalidOperationException("Only independently verified missing scores can be released.");
-            var command = new PairsCommand { Action = "scores", Confirm = true, Date = selected.Week.Date,
-                Scores = [new(selected.Court.Number, selected.Court.Slot, proposed.Games)],
-                Reason = "Verified four-pair assignment " + releaseAssignment + ", sheet " + proposed.SourceSheet + ". " + audit };
-            RotatingPairsOperations.Apply(saved, command, []);
-            if (JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))
-                throw new InvalidOperationException("Additional staged differences require separate review.");
-            await RotatingPairsStore.Append(db, league.ID, 0, revision + 1, command, saved);
+            foreach (var key in releaseAssignment.Split(',').Distinct(StringComparer.Ordinal))
+            {
+                if (key == "verified-weekly-outcomes")
+                {
+                    // Only add supported outcome metadata to an existing official point reference.
+                    // Every other field and every existing record must survive the final comparison.
+                    int count = 0;
+                    foreach (var w in saved.Weeks)
+                    foreach (var (id, proposedTotal) in season.Weeks.Single(v => v.Date == w.Date).OfficialPoints)
+                    {
+                        if (proposedTotal.Outcomes == null || !w.OfficialPoints.TryGetValue(id, out var existing) ||
+                            existing == proposedTotal) continue;
+                        if (existing.Outcomes != null || existing != (proposedTotal with { Outcomes = null }) ||
+                            proposedTotal.Outcomes.Wins < 0 || proposedTotal.Outcomes.Losses < 0 ||
+                            proposedTotal.Outcomes.Wins + proposedTotal.Outcomes.Losses != 6 ||
+                            string.IsNullOrWhiteSpace(proposedTotal.Outcomes.Source))
+                            throw new InvalidOperationException("Conflicting historical weekly result.");
+                        w.OfficialPoints[id] = proposedTotal;
+                        count++;
+                    }
+                    if (count > 0)
+                    {
+                        var reportHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(directory, "historical-outcomes.json"))));
+                        var entry = new PairsCommand { Action = "historical-wins", Reason = $"{count} verified weekly records. Review SHA256 {reportHash}. {audit}" };
+                        await RotatingPairsStore.Append(db, league.ID, 0, ++revision, entry, saved);
+                    }
+                    continue;
+                }
+                var selected = saved.Weeks.SelectMany(w => w.Courts.Select(c => (Week: w, Court: c)))
+                    .Single(v => v.Week.Date + "/" + v.Court.Number == key);
+                var proposed = season.Weeks.Single(w => w.Date == selected.Week.Date).Courts.Single(c => c.Number == selected.Court.Number);
+                if (JsonSerializer.Serialize(selected.Court.Games) == JsonSerializer.Serialize(proposed.Games)) continue;
+                if (selected.Week.Status != "Recorded" || selected.Court.SourceSheet != proposed.SourceSheet ||
+                    !proposed.Games.Any(g => g != null) || selected.Court.Games.Where((g,i) => g != null &&
+                        JsonSerializer.Serialize(g) != JsonSerializer.Serialize(proposed.Games[i])).Any())
+                    throw new InvalidOperationException("Only independently verified missing scores can be released.");
+                var command = new PairsCommand { Action = "scores", Confirm = true, Date = selected.Week.Date,
+                    Scores = [new(selected.Court.Number, selected.Court.Slot, proposed.Games)],
+                    Reason = "Verified four-pair assignment " + key + ", sheet " + proposed.SourceSheet + ". " + audit };
+                RotatingPairsOperations.Apply(saved, command, []);
+                await RotatingPairsStore.Append(db, league.ID, 0, ++revision, command, saved);
+            }
             (revision, saved) = await RotatingPairsStore.Read(db, league.ID);
         }
         if (original != 1 || JsonSerializer.Serialize(season) != JsonSerializer.Serialize(saved))

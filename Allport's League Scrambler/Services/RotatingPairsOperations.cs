@@ -260,9 +260,11 @@ public static class RotatingPairsOperations
                         if (!recorded.Games.All(Complete)) continue;
                         var rotations = Rotations(recorded.Seats.Select(x => x.PairId).ToArray());
                         var totals = recorded.Games.SelectMany((game, i) => Credits(game, rotations[i / 2]))
-                            .GroupBy(entry => entry.Key).ToDictionary(group => group.Key, group => group.Sum(entry => entry.Value.Points));
-                        if (totals.All(entry => !w.OfficialPoints.TryGetValue(entry.Key, out var official) || official.Points == entry.Value))
-                            foreach (var id in totals.Keys) w.OfficialPoints.Remove(id);
+                            .ToLookup(entry => entry.Key, entry => entry.Value);
+                        if (totals.All(group => !w.OfficialPoints.TryGetValue(group.Key, out var official) ||
+                            official.Points == group.Sum(c => c.Points) && (official.Outcomes == null ||
+                            official.Outcomes.Wins == group.Count(c => c.Won == true) && official.Outcomes.Losses == group.Count(c => c.Won == false))))
+                            foreach (var group in totals) w.OfficialPoints.Remove(group.Key);
                     }
                 }
                 else if (cmd.Step == 5) Advance(w, 5);

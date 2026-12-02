@@ -652,7 +652,7 @@ export class RotatingPairsComponent implements OnInit {
   share(schedule = false) {
     const cols = schedule
       ? ['Date', 'Round', 'Status', 'Time', 'Court', 'Pairs']
-      : ['Rank', 'Pair', 'Division', 'Points', 'W', 'L', 'Games', 'Avg', 'Win %'];
+      : ['Rank', 'Pair', 'Division', 'Points', 'W', 'L', this.hasOfficialPoints ? 'Scored games' : 'Games', 'Avg', 'Win %'];
     const groups = [];
     let start = 0;
     if (!schedule && this.data.season.divisions.length)
@@ -700,7 +700,7 @@ export class RotatingPairsComponent implements OnInit {
       data: {
         title: this.data.leagueName,
         dialogTitle: schedule ? 'Share Schedule' : 'Share Standings',
-        subtitle: schedule ? 'Rotating Pairs Schedule' : this.hasOfficialPoints ? 'Standings · W/L and game averages cover verified games' : 'Rotating Pairs Standings',
+        subtitle: schedule ? 'Rotating Pairs Schedule' : this.hasOfficialPoints ? 'Standings · W/L includes verified weekly records. Averages use detailed scores.' : 'Rotating Pairs Standings',
         columns: cols,
         groups,
         rows: rows.map((row) => row.map((v) => ({ text: String(v ?? '—') }))),

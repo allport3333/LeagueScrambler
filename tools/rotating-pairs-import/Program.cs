@@ -66,6 +66,7 @@ foreach (var sheet in sheets)
     // Each source's first game means its own first rotation. Never move a score between rotations
     // based on the order of the independent schedule. Hold differing transcriptions for review.
     if (!sameOrder) submitted = null;
+    var approved = new Season.Game?[6];
     var games = sheet.Scores.Select((photograph, index) =>
     {
         var cells = submitted?[index] ?? photograph;
@@ -77,17 +78,19 @@ foreach (var sheet in sheets)
         {
             Season.Validate(game, 21, sheet.PairOrder);
             if (cells.Any(v => !v.HasValue)) status = "Missing or uncertain cell";
-            else scoringCourt.Games[index] = game;
+            else
+            {
+                scoringCourt.Games[index] = game;
+                if (sameOrder && cells.SequenceEqual(photograph)) approved[index] = game;
+            }
         }
         catch (ArgumentException) { status = "Outside ordinary scoring rules"; }
-        return new { game = index + 1, rotation = index / 2 + 1, rotation.Left, rotation.Right,
-            leftScore = cells[0], rightScore = cells[1], photoLeft = photograph[0], photoRight = photograph[1], status };
+        var result = Season.Credits(approved[index], rotation);
+        return new { winningPairs = result.Where(x => x.Value.Won == true).Select(x => x.Key),
+            losingPairs = result.Where(x => x.Value.Won == false).Select(x => x.Key), game = index + 1, rotation = index / 2 + 1, rotation.Left, rotation.Right,
+            leftScore = cells[0], rightScore = cells[1], photoLeft = photograph[0], photoRight = photograph[1], status, verified = approved[index] != null };
     }).ToArray();
     var credits = season.Standings();
-    var approved = (Season.Game?[])scoringCourt.Games.Clone();
-    for (int i = 0; i < games.Length; i++)
-        if (match == null || timeConflict || !sameOrder || games[i].leftScore != games[i].photoLeft || games[i].rightScore != games[i].photoRight)
-            approved[i] = null;
     scoringCourt.Games = approved;
     var verified = season.Standings().ToDictionary(row => row.Id);
     if (match != null && reviewed.Add((match.Date, match.Column)))
@@ -138,6 +141,7 @@ if (reviews.Count == 63 && reviewed.Count == 63)
                 target.OfficialPoints.Add(pair.Key, new(official, "RotatingPairsOfficialPoints.csv/week" + week.Week));
         }
     }
+    HistoricalOutcomes.Reconcile(directory, staged, sheets, schedule, pairs, weeks, json);
     foreach (var row in staged.Standings())
     {
         var expected = pairs[row.Id].WeeklyPoints;
@@ -154,6 +158,7 @@ else if (args.Length >= 4)
 
 record Sheet(string Source, int Strip, int CandidateWeek, string? PrintedDate, string? Time, int? CourtMark,
     int[] PairOrder, int?[][] Scores, string? Note);
-record Pair(int Key, string Label, string Division, int[] WeeklyPoints);
+record Pair(int Key, string Label, string Division, int[] WeeklyPoints, Checkpoint[] Checkpoints);
+record Checkpoint(int Week, int Points, int Wins, string Source);
 record CalendarWeek(int Week, string Date, string Purpose);
 record Assignment(string Source, string Date, string? Time, int Column, int[] PairOrder, int[] ScoreOrder, int?[][]? Scores);

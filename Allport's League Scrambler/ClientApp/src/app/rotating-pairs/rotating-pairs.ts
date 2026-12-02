@@ -79,6 +79,7 @@ export interface Standing {
     court: number;
     scheduleColumn?: boolean;
     pointsSource?: string;
+    outcomeSource?: string;
     slot: string;
     games: number;
     points: number;

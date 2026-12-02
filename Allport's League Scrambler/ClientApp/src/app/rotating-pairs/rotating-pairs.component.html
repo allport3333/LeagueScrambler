@@ -660,8 +660,8 @@
                           <tr>
                             <th scope="row">{{ row.name }}</th>
                             <td>{{ row.result.points }} @if (row.result.pointsSource && c.hasResults) { <small>Official weekly total</small> }</td>
-                            <td>{{ row.result.games ? row.result.wins : '—' }}</td>
-                            <td>{{ row.result.games ? row.result.losses : '—' }}</td>
+                            <td>{{ row.result.games || row.result.outcomeSource ? row.result.wins : '—' }}</td>
+                            <td>{{ row.result.games || row.result.outcomeSource ? row.result.losses : '—' }}</td>
                           </tr>
                         }
                       </tbody>
@@ -766,7 +766,7 @@
             <section>
               <h2>Pair standings</h2>
               @if (hasOfficialPoints) {
-                <p>Points include official weekly totals. Wins, losses and per-game averages cover verified games.</p>
+                <p>Points include official weekly totals. Win–loss records include verified weekly outcomes. Per-game averages use detailed scores.</p>
               }
               @if (data.played !== null) {
                 <p>{{ data.played }} verified individual games</p>
@@ -785,7 +785,7 @@
                               'Points',
                               'Wins',
                               'Losses',
-                              'Games',
+                              hasOfficialPoints ? 'Scored games' : 'Games',
                               'Avg',
                               'Win %',
                             ];
@@ -830,7 +830,10 @@
                         {{ result.date }} · {{ result.scheduleColumn ? 'Assignment' : 'Court' }} {{ result.court }} · {{ result.points }} points
                       </summary>
                       @if (result.pointsSource) { <p>Official weekly points</p> }
-                      @if (result.games) { <p>{{ result.games }} verified games · {{ result.wins }} W / {{ result.losses }} L</p> }
+                      @if (result.outcomeSource) {
+                        <p>{{ result.wins }} W / {{ result.losses }} L · verified weekly record</p>
+                        <small>{{ result.games }} games with detailed scores</small>
+                      } @else if (result.games) { <p>{{ result.games }} verified games · {{ result.wins }} W / {{ result.losses }} L</p> }
                       @else { <p>Game results unavailable</p> }
                       @for (rot of historyRotations(result); track $index) {
                         <p>
