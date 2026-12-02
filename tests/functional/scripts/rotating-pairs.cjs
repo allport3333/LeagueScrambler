@@ -173,20 +173,66 @@ async function run(origin, database) {
         pair: { id: 0, name: names[i], first: members[2 * i], second: members[2 * i + 1], active: true },
       });
     let state = await read();
-    await change('settings', {
-      settings: {
-        ...state.season.settings,
-        seedingWeeks: 1,
-        substitutes: true,
-        signIn: true,
-        reportAvailability: true,
-      },
-    });
+    await page.goto(origin+'/league-management?leagueId='+id+'&view=settings');
+    const settingsForm=page.getByRole('form',{name:'Rotating Pairs league settings'});
+    const labels=[
+      ['Season start','starts','2027-01-01'], ['Season end','ends','2027-03-31'],
+      ['Recurring play day','playDay','Thursday'], ['Courts per time slot','courts','5'],
+      ['Playing time per court (minutes)','sessionMinutes','80'], ['Seeding weeks','seedingWeeks','2'],
+      ['Winning score and cap','target','25'], [/^Default time slots/,'slots','19:00, 20:30, 22:00'],
+      ['Season-specific rules','guidelines','Fixture rule: report shared-player availability.'],
+    ];
+    const options=[['Enable sign in','signIn'],['Allow pair availability reporting','reportAvailability'],['Allow substitutes','substitutes']];
+    const field=label=>settingsForm.getByLabel(label);
+    const original=state.season.settings;
+    for(const [label,prop] of labels){
+      const value=prop==='playDay' ? state.playDay : original[prop] ?? (prop==='sessionMinutes'?90:'');
+      await expect(field(label)).toHaveValue(Array.isArray(value)?value.join(', '):String(value));
+    }
+    const managementTabs=page.locator('.management-tabs [role=tab]');
+    const tabs=await managementTabs.allTextContents();
+    for(const [label,flag] of options) await expect(field(label)).toBeChecked({checked:original[flag]});
+    for(const [label,prop,value] of labels)
+      if(prop==='playDay')await field(label).selectOption(value);else await field(label).fill(value);
+    for(const [label] of options) await field(label).check();
+    await field(/^Default time slots/).fill('invalid slot');
+    const rejectedSettings=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
+    await button('Save Settings').click();
+    assert.equal((await rejectedSettings).status(),400);
+    await expect(settingsForm.getByRole('alert')).toContainText('Check the court count, time slots, scoring target and seeding weeks.');
+    await expect(field(/^Default time slots/)).toHaveValue('invalid slot');
+    await expect(field('Season-specific rules')).toHaveValue(labels.at(-1)[2]);
+    assert.equal((await read()).revision,revision);
+    await field(/^Default time slots/).fill(labels.find(([,prop])=>prop==='slots')[2]);
+    await submit('settings','Save Settings');
+    await expect(settingsForm.getByRole('status')).toHaveText('League settings saved.');
+    await page.reload();
+    for(const [label,,value] of labels) await expect(field(label)).toHaveValue(value);
+    for(const [label] of options) await expect(field(label)).toBeChecked();
+    await capture('league-settings');
+    assert.deepEqual(await managementTabs.allTextContents(),tabs);
+    state=await read();
+    assert.equal(state.calendar.filter(w=>w.purpose==='Seeding').length,2);
+    assert.equal(state.calendar[2].purpose,'Position');
+    // Later score checks use the original scoring target and one seeding week.
+    await field('Winning score and cap').fill('21');
+    await field('Seeding weeks').fill('1');
+    await submit('settings','Save Settings');
     const date = '2027-01-04';
     await change('week', { date, purpose: 'Seeding' });
-    await change('capacity', { date, openCourts: { '19:00': [1], '20:30': [] } });
+    await page.goto(origin+'/rotating-pairs/'+id+'/scheduling?date='+date);
+    await button('Save and Continue').click();
+    await expect(page.locator('.roster thead').getByText('22:00',{exact:true})).toBeVisible();
+    await button('Save and Continue').click();
+    await expect(page.getByRole('checkbox',{name:'Court 5',exact:true})).toHaveCount(3);
+    if(process.argv.includes('--settings')){
+      console.log('PASS all Rotating Pairs settings, rejected-save retention, seven Chrome widths and Scheduling Workspace capacity. '+output);
+      return;
+    }
+    revision=(await read()).revision;
+    await change('capacity', { date, openCourts: { '19:00': [1], '20:30': [], '22:00': [] } });
     await change('suggest', { date });
-    await page.reload();
+    await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Pairs&date='+date);
     await capture('roster');
     await button('Schedule').click();
     await capture('builder');

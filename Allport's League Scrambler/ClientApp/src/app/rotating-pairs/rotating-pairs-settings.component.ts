@@ -11,7 +11,7 @@ import { PageLoadingComponent } from '../page-loading.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, MatButtonModule, PageLoadingComponent],
   templateUrl: './rotating-pairs-settings.component.html',
-  styleUrl: './rotating-pairs.component.css',
+  styleUrl: './rotating-pairs-settings.component.css',
 })
 export class RotatingPairsSettingsComponent implements OnInit {
   @Input({ required: true }) leagueId: number;
