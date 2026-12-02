@@ -16,6 +16,7 @@ module.exports = async function season({
   read,
   capture,
   button,
+  loginAgain,
 }) {
   const goldCount = process.argv.includes('--silver12') ? 16 : 12;
   const withSubs = goldCount === 12;
@@ -121,27 +122,26 @@ module.exports = async function season({
       const first = await one.inputValue(), second = await two.inputValue();
       await one.selectOption(second);
       await expect(two).toHaveValue(first);
-      await button('View Encounter Matrix').click();
-      const report = page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
-      await expect(report.getByText('Weeks included',{exact:true}).locator('..').locator('dd')).toHaveText('0');
-      await report.getByLabel('Include Current Draft').check();
-      await expect(report.getByText('Total pair encounters',{exact:true}).locator('..').locator('dd')).toHaveText('42');
+      const report = page.getByRole('region',{name:'Updated Pair Encounter Matrix',exact:true});
       await expect(report.locator('tbody tr')).toHaveCount(28);
+      await expect(page.getByRole('region',{name:'Scheduling Fairness Review'})).toContainText('42 encounters added');
       await expect(report.locator('td small')).toHaveCount(84);
+      const highlighted=report.locator('td.changed button').first();
+      await highlighted.click();
+      await expect(report.locator('[aria-live]')).toContainText('Proposed');
+      await report.getByLabel('Matrix view').selectOption('Before');
+      await expect(report.locator('td small')).toHaveCount(0);
+      await report.getByLabel('Matrix view').selectOption('Changes');
+      await expect(report.locator('td.changed')).toHaveCount(84);
       await capture('encounter-draft');
-      await button('Close Encounter Matrix').click();
       await expect(one).toHaveValue(second);
       await command('schedule-draft',()=>button('Save Draft').click());
       await page.reload();
       await expect(page.getByRole('heading',{name:/Step 5/})).toBeVisible();
       await expect(one).toHaveValue(second);
       await capture('scheduling-5-assignments');
-      const retained = (await read()).season.weeks.find(w=>w.date===date).courts;
-      await cards.nth(0).getByLabel('Select court to improve').check();
-      await cards.nth(1).getByLabel('Select court to improve').check();
-      await command('improve-encounters',()=>button('Save and improve selected courts').click());
-      const revised = (await read()).season.weeks.find(w=>w.date===date).courts;
-      for(const court of retained.slice(2)) assert.deepEqual(revised.find(c=>c.slot===court.slot && c.number===court.number),court);
+      await expect(page.getByLabel('Select court to improve')).toHaveCount(0);
+      await expect(page.getByRole('region',{name:'Updated Pair Encounter Matrix'}).locator('td small')).toHaveCount(84);
       await command('schedule-draft',()=>button('Save and Continue').click());
       await capture('scheduling-6-publish');
       await command('publish',()=>button('Publish Schedule').click());
@@ -205,14 +205,14 @@ module.exports = async function season({
       const inputs = entries.nth(n).locator('.rotation input');
       for (let i = 0; i < 12; i++) await inputs.nth(i).fill(String(i % 4 < 2 ? 21 : (i + n + index) % 20));
       if (!index && !n) {
-        await page.getByLabel('I verified the participants').check();
+        await expect(page.getByLabel('I verified the participants')).toHaveCount(0);
         await command('scores', () =>
           entries.nth(0).getByRole('button', { name: 'Save Court Scores' }).click(),
         );
       }
     }
     if (!index) await capture('enter-scores');
-    await page.getByLabel('I verified the participants').check();
+    await expect(page.getByLabel('I verified the participants')).toHaveCount(0);
     await command('scores', () => button('Save All Courts').click());
     await next();
     if (!index) {
@@ -284,6 +284,16 @@ module.exports = async function season({
   assert.equal(split.gold.length, goldCount);
   assert.equal(split.silver.length, 28 - goldCount);
   assert.deepEqual((await read()).season.weeks, past);
+  await context.clearCookies();
+  await loginAgain();
+  await page.reload();
+  const goldRoster=page.getByRole('table',{name:'Gold Division',exact:true});
+  await expect(goldRoster.getByRole('row')).toHaveCount(goldCount);
+  await expect(page.getByRole('table',{name:'Silver Division',exact:true}).getByRole('row')).toHaveCount(28-goldCount);
+  await expect(page.getByText('4 of 4 seeding weeks complete',{exact:false})).toBeVisible();
+  await button('Pairs').click();
+  await button('Divisions').click();
+  await expect(goldRoster.getByRole('row')).toHaveCount(goldCount);
   const date = dates[4];
   await change('week', { date, purpose: 'Split' });
   await change('availability', { date, availability: { 1: [slots[0]] } });
@@ -293,11 +303,7 @@ module.exports = async function season({
   assert.equal(courts.length, 7);
   for (const c of courts) assert.equal(new Set(c.seats.map((s) => s.division)).size, 1);
   await goto('management','Schedule',date);
-  const improve = page.locator('details').filter({has:page.getByText('Improve draft court encounters',{exact:true})});
-  await improve.locator('summary').click();
-  await improve.getByRole('checkbox').first().check();
-  await command('improve-encounters',()=>improve.getByRole('button',{name:'Improve selected courts',exact:true}).click());
-  assert.deepEqual(await assigned(),courts,'One selected court and no bench should preserve all assignments.');
+  await expect(page.getByRole('button',{name:'Improve selected courts'})).toHaveCount(0);
   const c = courts[0],
     ids = c.seats.map((s) => s.pairId);
   await change('availability',{date,availability:{[ids[3]]:[]}});
@@ -324,7 +330,7 @@ module.exports = async function season({
   assert.equal(publishedConflict.status(),400);
   assert.deepEqual(
     (await assigned()).filter((x) => x.number !== c.number || x.slot !== c.slot),
-    courts.slice(1),
+    courts.slice(1).map(court => ({...court,generated:false})),
   );
   await button('View Encounter Matrix').click();
   const matrix = page.getByRole('region',{name:'Pair Encounter Matrix',exact:true});
@@ -397,6 +403,28 @@ module.exports = async function season({
     assert.deepEqual(finalView.season.weeks.filter(w=>w.date!==sharedDate).map(w=>w.courts.map(c=>[c.seats,c.games])),
       original.season.weeks.map(w=>w.courts.map(c=>[c.seats,c.games])));
   }
+  // A later correction is effective only from its chosen date and leaves earlier courts intact.
+  const beforeMove=await read();
+  await goto('management','Divisions');
+  await button('Adjust division assignments').click();
+  await page.getByLabel('Effective date').fill('2027-02-09');
+  await page.locator('.allocation input:checked').first().uncheck();
+  await page.reload();
+  await expect(page.getByLabel('Effective date')).toHaveValue('2027-02-09');
+  await expect(page.locator('.allocation input:checked')).toHaveCount(goldCount-1);
+  await button('Preview Split').click();
+  await page.getByLabel('Organizer reason').fill('Verified later change');
+  await command('division',()=>button('Confirm Division Change').click());
+  const afterMove=await read();
+  assert.deepEqual(afterMove.season.weeks,beforeMove.season.weeks);
+  assert.deepEqual(afterMove.season.divisions[0],split);
+  assert.equal(afterMove.season.divisions[1].gold.length,goldCount-1);
+  assert.equal(afterMove.audit[0].reason,'Verified later change');
+  assert.ok(afterMove.audit[0].actorId>0);
+  const stale=await post(endpoint,{revision:beforeMove.revision,action:'division',date:'2027-02-10',
+    ids:split.gold,reason:'Outdated correction',confirm:true});
+  assert.equal(stale.status(),409);
+  assert.equal((await read()).revision,afterMove.revision);
   console.log(
     'PASS 28 pairs, four seeding weeks, ' +
       goldCount +

@@ -29,11 +29,17 @@ public sealed partial class RotatingPairsSeason
         public Game[] Games { get; set; } = new Game[6];
         // No entry on an imported sheet means attendance was never verified.
         public Dictionary<int, int[]> MissedGames { get; set; } = [];
+        // Imported sheets can have a named seat whose Player identity is still unresolved.
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,int[]> UnlinkedAttendance { get; set; }
         public List<Replacement> Replacements { get; set; } = [];
         public string SourceSheet { get; set; }
         public bool ScheduleColumn { get; set; }
+        // Missing on older revisions. Only a proven automatic draft assignment may be regrouped.
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Generated { get; set; }
         public bool HasResults => Games.Any(g => g != null);
-        public bool Protected => HasResults || MissedGames.Count > 0 || Replacements.Count > 0 || SourceSheet != null;
+        public bool Protected => HasResults || MissedGames.Count > 0 || UnlinkedAttendance?.Count > 0 || Replacements.Count > 0 || SourceSheet != null;
     }
     public sealed record OutcomeTotal(int Wins, int Losses, string Source);
     public sealed record OfficialTotal(int Points, string Source, OutcomeTotal Outcomes = null);
@@ -63,6 +69,24 @@ public sealed partial class RotatingPairsSeason
     {
         if (!valid) throw new ArgumentException(message);
     }
+    public string[] CompletedSeedingDates() => Weeks.Where(w => w.Purpose == "Seeding" &&
+        (w.Status == "Complete" || HasRecordedWeekResults(w))).Select(w => w.Date).Distinct().Order().ToArray();
+
+    private static bool HasRecordedWeekResults(Week week)
+    {
+        if (week.Status != "Recorded" || week.Courts.Count == 0) return false;
+        var scheduled = new HashSet<int>();
+        foreach (var court in week.Courts)
+        {
+            if (court.Seats.Length != 4 || !court.Seats.All(s => scheduled.Add(s.PairId))) return false;
+            if (!string.IsNullOrWhiteSpace(court.SourceSheet) && court.Games is { Length: 6 } &&
+                court.Games.All(RotatingPairsOperations.Complete)) continue;
+            if (!court.Seats.All(s => week.OfficialPoints.TryGetValue(s.PairId, out var total) &&
+                !string.IsNullOrWhiteSpace(total.Source))) return false;
+        }
+        return true;
+    }
+
     public string Division(int pair, string date)
     {
         var change = Divisions.Where(d => string.CompareOrdinal(d.Effective, date) <= 0)

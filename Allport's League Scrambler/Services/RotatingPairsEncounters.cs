@@ -46,11 +46,11 @@ public sealed class RotatingPairsEncounters
     }
 
     public sealed record Options(int Revision, string Date, string Scope = "All", string Division = "All",
-        bool IncludeDraft = false, int[][] Draft = null, PairsCommand.CourtKey[] DraftCourts = null);
+        bool IncludeDraft = false, int[][] Draft = null, PairsCommand.CourtKey[] DraftCourts = null, int? Threshold = null);
     public sealed record Axis(int Id, string Name, string Division);
     public sealed record Summary(int Weeks, int Total, int Maximum, int Never, int ThreeOrMore, int IncompletePairs);
     public sealed record Matrix(Axis[] Pairs, string[] Dates, int[][] Previous, int[][] Counts, int[] Totals,
-        Summary Baseline, Summary Summary, bool IncludesDraft, string DivisionDate, string Review);
+        Summary Baseline, Summary Summary, bool IncludesDraft, string DivisionDate, Repetition[] Repeats, int Threshold);
 
     public static Matrix Report(RotatingPairsSeason season, Options options)
     {
@@ -64,7 +64,10 @@ public sealed class RotatingPairsEncounters
         var baseline = From(eligible);
         var include = options.IncludeDraft && (selected?.Status == "Draft" || selected?.Status == "Published" && options.Draft != null);
         var projection = baseline;
-        string review = null;
+        var threshold=options.Threshold ?? Math.Max(4,2+(int)Math.Ceiling(baseline.counts.Values.Sum()/
+            Math.Max(1d,season.Pairs.Count*(season.Pairs.Count-1d)/2)));
+        Require(threshold>=2,"Choose a repeat threshold of at least two.");
+        Repetition[] repeats=[];
         if (include)
         {
             var courts = options.Draft ?? selected.Courts.Select(c => c.Seats.Select(s => s.PairId).ToArray()).ToArray();
@@ -75,8 +78,7 @@ public sealed class RotatingPairsEncounters
             Require(assigned.Length == assigned.Distinct().Count(), "Resolve duplicate draft assignments to preview encounters.");
             projection = From(eligible.Where(w => w.Date != selected.Date));
             projection.Add(selected.Date, courts);
-            if (courts.Any(ids => Combinations(ids).Any(k => baseline.Count(k.First,k.Second) >= 3)))
-                review = season.ReviewDraftRepeats(selected,courts,options.DraftCourts);
+            repeats=season.ExplainRepeats(selected,courts,options.DraftCourts,baseline,projection,threshold);
         }
         var divisionDate = options.Scope == "Through" ? options.Date : projection.dates.LastOrDefault() ?? options.Date ?? "9999-12-31";
         var pairs = season.Pairs.Select(p => new Axis(p.Id, p.Name, season.Division(p.Id,divisionDate)))
@@ -91,6 +93,7 @@ public sealed class RotatingPairsEncounters
         }
         var cells = Values(projection);
         return new(pairs, projection.dates.ToArray(), include ? Values(baseline) : cells, cells,
-            cells.Select(row => row.Sum()).ToArray(), Stats(baseline), Stats(projection), include, divisionDate, review);
+            cells.Select(row => row.Sum()).ToArray(), Stats(baseline), Stats(projection), include, divisionDate,
+            repeats.Where(r=>pairs.Any(p=>p.Id==r.First) && pairs.Any(p=>p.Id==r.Second)).ToArray(),threshold);
     }
 }

@@ -46,6 +46,7 @@ export interface Court {
   seats: Seat[];
   games: (Game | null)[];
   protected: boolean;
+  unlinkedAttendance?: Record<string,number[]>;
   missedGames?: Record<number, number[]>;
   replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
 }
@@ -94,6 +95,7 @@ export interface Standing {
   }[];
 }
 export interface View {
+  isActive: boolean;
   viewerId: number;
   nextCalendarWeek?: { date: string; purpose: string };
   calendar?: { date: string; purpose: string }[];
@@ -114,6 +116,7 @@ export interface View {
   };
   standings: Standing[];
   seeding: Standing[];
+  completedSeedingDates: string[];
   cards: { date: string; number: number; slot: string; rotations: Rotation[] }[];
   audit: { revision: number; action: string; reason: string; actorId: number; changedUtc: string }[];
 }

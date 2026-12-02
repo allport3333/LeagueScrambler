@@ -307,3 +307,24 @@ input[type='checkbox'] {
   padding: 0;
   flex: none;
 }
+
+.division-rosters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; max-width: 52rem; margin: 1rem auto; }
+.division-rosters table { width: 100%; margin: 0; border-collapse: collapse; }
+.division-rosters caption { caption-side:top; padding: .55rem; font-weight: 650; background: #edf1f5; }
+.division-rosters td { text-align: left; padding: .35rem .75rem; border: 1px solid #c7cfd7; overflow-wrap: anywhere; }
+@media (max-width: 580px) { .division-rosters { grid-template-columns: 1fr; } }
+
+.court-attendance { max-width: 48rem; margin: .6rem auto; text-align: left; }
+.court-attendance table { table-layout: fixed; width: 100%; }
+.court-attendance td, .court-attendance th { overflow-wrap: anywhere; padding: .35rem; }
+.court-attendance td > label { display: grid; gap: .15rem; }
+.court-attendance select { min-width: 0; width: 100%; }
+.court-attendance fieldset { min-width: 0; padding: .2rem; margin: .25rem 0 0; }
+.court-attendance fieldset label { display: inline-flex; align-items: center; padding: .2rem; }
+@media (max-width: 580px) {
+  .court-attendance thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .court-attendance table, .court-attendance tbody { display:block; }
+  .court-attendance tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .court-attendance th[scope=row] { grid-column:1 / -1; text-align:left; background:#edf2f7; }
+  .court-attendance td { min-width:0; }
+}

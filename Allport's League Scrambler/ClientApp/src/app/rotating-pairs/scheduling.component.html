@@ -3,7 +3,7 @@
 } @else if (!data) {
   <main><p role="alert">{{error}}</p><button mat-stroked-button (click)="load()">Retry</button></main>
 } @else {
-  <main>
+  <main [class.reviewing]="step===5">
     <header><p>Rotating Pairs Scheduling Workspace</p><h1>{{data.leagueName}}</h1></header>
     <div class="night-workspace">
       <app-wizard-steps label="Scheduling steps" [steps]="steps" [active]="step" [busy]="busy" (selectStep)="navigate($event)" />
@@ -61,11 +61,12 @@
                 <ul>@for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}}</li>}</ul>
               </details>}
               @if(purpose==='Playoff'){<p>Continue to choose the playoff court assignments.</p>} @else{
-              <p>Fill open courts using weekly availability, round rules and previous groupings. Existing court assignments stay in place.</p>
+              <p>Generation can regroup earlier automatic suggestions. Manually assigned, published and scored courts stay in place.</p>
               <button mat-flat-button (click)="save('suggest',{},5)" [disabled]="purpose==='Split' && !divisions">Generate Suggested Schedule</button>
               <p>Continue to review or assign courts manually.</p>}
             }
             @case (5) {
+              <h3>Proposed court assignments</h3>
               <p>Choose a scheduled pair to swap positions. The order sets the six game rotations.</p>
               <div class="court-grid">@for (row of rows; track row) {
                 <article><h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot}}</h3>
@@ -81,15 +82,12 @@
                       </select>
                     </label>
                   }
-                  @if(purpose!=='Playoff' && row.ids.filter(positive).length===4){<label><input type="checkbox" aria-label="Select court to improve" [checked]="improveRows.has(row)" (change)="toggleImprove(row,$any($event.target).checked)"> Select for improvement</label>}
                   <button mat-button (click)="rows.splice($index,1);dirty=true">Remove court</button>
                   </fieldset>
                   @if(row.locked){<p>Protected assignment</p>}
                 </article>
               }</div>
               <button mat-stroked-button (click)="addCourt()">Add court</button>
-              @if(improveRows.size){<p>Selected courts may exchange pairs with each other and with available unscheduled pairs.</p>
-                <button mat-stroked-button (click)="improve()" [disabled]="issues.length>0">Save and improve selected courts</button>}
             }
             @case (6) {
               <h3>{{immutable ? week.status+' schedule' : 'Proposed schedule'}}</h3>
@@ -119,6 +117,7 @@
           @if(week && step>=2 && !immutable){@let review=bookings.identityReview();
             @if(review.length){<details><summary>Review {{review.length}} possible shared-player overlaps</summary>
               <ul>@for(item of review;track item){<li>{{item}}</li>}</ul></details>}}
+          @if(step===5){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="matrixDraft" [embedded]="true"/>}
           <div class="toolbar">
             @if(step>1){<button mat-button (click)="navigate(immutable ? 1 : step-1)">Back</button>}
             @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}
@@ -137,7 +136,7 @@
             }
           </div>
         </fieldset>
-        <app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="matrixDraft" [showImpact]="step>=5"/>
+        @if(step!==5){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="matrixDraft" [showImpact]="step===6"/>}
       </section>
     </div>
   </main>

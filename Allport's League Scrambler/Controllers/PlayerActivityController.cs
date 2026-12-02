@@ -35,10 +35,7 @@ public sealed partial class PlayerActivityController : ControllerBase
         foreach (var league in items.Where(l => performance && l.Format == LeagueFormat.RotatingPairs && RotatingPairsController.CanView(User, db, l.Id)))
         {
             var (_, season) = await RotatingPairsStore.Read(db, league.Id);
-            var pairIds = season.Pairs.Where(p => p.First == playerId || p.Second == playerId ||
-                (season.FormerMembers.GetValueOrDefault(p.Id)?.Contains(playerId) ?? false)).Select(p => p.Id)
-                .Concat(season.Weeks.SelectMany(w => w.Courts).SelectMany(c => c.Seats)
-                    .Where(s => s.First == playerId || s.Second == playerId).Select(s => s.PairId)).ToHashSet();
+            var pairIds = season.Memberships(playerId);
             var played = RotatingPairsStore.Played(season, playerId);
             if (played > 0) playedLeagues.Add(league.Id);
             var partners = season.Pairs.Where(p => p.First == playerId || p.Second == playerId)
@@ -47,10 +44,12 @@ public sealed partial class PlayerActivityController : ControllerBase
             var names = await db.Players.AsNoTracking().Where(p => partnerIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, p => p.FirstName + " " + p.LastName);
             pairs[league.Id] = new { played, season.Settings.Starts, season.Settings.Ends,
-                teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => new {
+                teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => {
+                    var attendance = season.PairAttendance(s.Id, playerId);
+                    return new { personalGames = attendance.Played, attendanceKnown = attendance.Known,
                     s.Id, s.Name, s.Division, s.DivisionRank, s.Rank, s.Points, s.Games, s.Wins, s.Losses, s.WinPercent, s.Average,
                     Partner = partners.GetValueOrDefault(s.Id) is int partnerId ? names.GetValueOrDefault(partnerId) : null
-                }) };
+                }; }).ToArray() };
         }
         var activities = items.Select(row => playedLeagues.Contains(row.Id) ? row with { Participated = true } : row);
         return Ok(new { activities, legacyPickupDates, seasons, pairs });

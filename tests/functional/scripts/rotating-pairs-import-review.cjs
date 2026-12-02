@@ -73,7 +73,7 @@ async function run() {
       }
       if (label === 'october-scorecard') {
         await main.getByRole('button', { name: 'Edit Scores', exact: true }).click();
-        await expect(main.getByLabel('I verified the source and corrected scores')).toBeVisible();
+        await expect(main.getByLabel('Protected correction reason')).toBeVisible();
         await expect(main.getByRole('spinbutton').first()).toBeVisible();
       }
       if (label === 'missing-sixth-game') {
@@ -151,6 +151,7 @@ async function run() {
       await expect(m.getByRole('rowheader')).toHaveCount(12);
       await expect(m.getByRole('columnheader')).toHaveText(['Permanent pair',...await m.getByRole('rowheader').allTextContents(),'Total']);
       console.log('Fall matrix: 28 pairs, 462 encounters, seven Chrome widths, Letter/Tabloid/A3 PDFs.');
+      await require('./rotating-pairs-review-pages.cjs')(context,page,origin,matrixEvidence);
     }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

@@ -53,7 +53,7 @@ internal static class RotatingPairsChecks
         var rotations = Rotations(ids);
         Check(rotations.Length == 3 && ids.All(id => rotations.SelectMany(r => (r.Left.Contains(id) ? r.Left : r.Right).Except([id])).Distinct().Count() == 3), "Partnership coverage");
         Game[] sample = [new(21, 9), new(21, 12), new(20, 21), new(16, 21), new(8, 21), new(14, 21)];
-        void Scores(Court c, Game[] games, string reason = null) => Apply(new() { Action = "scores", Date = week.Date, Confirm = true, Reason = reason, Scores = [new(c.Number, c.Slot, games)] });
+        void Scores(Court c, Game[] games, string reason = null) => Apply(new() { Action = "scores", Date = week.Date, Reason = reason, Scores = [new(c.Number, c.Slot, games)] });
         Scores(court, [new(0, null), null, null, null, null, null]);
         Check(season.Standings().All(s => s.Games == 0), "Partial results were credited");
         Reject(() => Act("complete"));
@@ -67,8 +67,7 @@ internal static class RotatingPairsChecks
         void Attendance(Dictionary<int,int[]> updates, string reason) => Apply(new() { Action = "scores", Date = week.Date, Confirm = true,
             Reason = reason, Scores = [new(court.Number, court.Slot, sample, updates)] });
         Check(RotatingPairsStore.Played(season, memberA) == 6, "Ordinary attendance default");
-        Reject(() => Attendance(new(){[memberB]=[5,6]}, null));
-        Attendance(new(){[memberB]=[5,6]}, "Confirmed games missed");
+        Attendance(new(){[memberB]=[5,6]}, null);
         Check(RotatingPairsStore.Played(season, memberB) == 4, "Partial absence");
         Attendance(new(){[memberA]=[1,2,3,4,5,6],[memberB]=[1,2,3,4,5,6]}, "Both regular members subbed out");
         Check(RotatingPairsStore.Played(season, memberA) == 0 && RotatingPairsStore.Played(season, memberB) == 0, "Full court absence");
@@ -79,11 +78,11 @@ internal static class RotatingPairsChecks
             "Attendance changed standings or created substitute identities");
         var correction = sample.ToArray();
         correction[0] = new(21, 0);
-        Reject(() => Scores(court, correction));
-        Scores(court, correction, "Verified zero");
+        Scores(court, correction);
         Check(season.Standings().Single(r => r.Id == ids[2]).Points == 90, "Losing credits correction");
         Check(season.Standings().Single(r => r.Id == ids[0]).Points == 100, "Unrelated credits changed");
         correction[0] = new(null, null, "Forfeit", ids.ToDictionary(id => id, id => new Credit(id == ids[0] ? 12 : 9, id == ids[0])));
+        Reject(() => Scores(court,correction));
         Scores(court, correction, "Approved split-pair forfeit");
         Check(season.Standings().Single(r => r.Id == ids[0]).Points == 91, "Awarded credit");
         Reject(() => Apply(new() { Action = "assignment", Date = week.Date, Court = court.Number, Slot = court.Slot, Ids = ids.Reverse().ToArray() }));
@@ -130,6 +129,17 @@ internal static class RotatingPairsChecks
             foreach (var c in week.Courts) Scores(c, sample);
             Act("complete");
         }
+        var historical = new RotatingPairsSeason();
+        var replay = new Week { Date="2027-01-04", Purpose="Seeding", Status="Recorded", Courts=[new Court {
+            SourceSheet="fixture", Seats=court.Seats, Games=[.. sample] }] };
+        historical.Weeks.Add(replay);
+        Check(historical.CompletedSeedingDates().Length==1,"Historical detailed scores should count toward seeding.");
+        replay.Courts[0].Games[5]=null;
+        Check(historical.CompletedSeedingDates().Length==0,"Incomplete history was treated as a completed seeding week.");
+        foreach(var seat in court.Seats) replay.OfficialPoints[seat.PairId]=new OfficialTotal(0,"Official weekly sheet");
+        Check(historical.CompletedSeedingDates().Length==1,"Authoritative recorded points were ignored.");
+        replay.Status="Draft";
+        Check(historical.CompletedSeedingDates().Length==0,"An unconfirmed draft counted as a completed seeding week.");
         var baseline = season.Standings().Select(s => (s.Id, s.Points)).ToArray();
         Split("2027-02-01", gold);
         week = season.Weeks.First(w => w.Purpose == "Split");
@@ -167,8 +177,10 @@ internal static class RotatingPairsChecks
         void Recover(Game[] games, string why) => RotatingPairsOperations.Apply(archive, new() { Action = "scores", Date = recorded.Date,
             Confirm = true, Scores = [new(sheet.Number, sheet.Slot, games)], Reason = why }, []);
         Check(archive.Standings().All(r => r.Games == 0 && r.Average == null), "Aggregates fabricated games.");
+        Check(archive.PairCourts(ids[0],archive.Standings().Single(s=>s.Id==ids[0])).Single().Games.Length==0,"Aggregate fabricated a game log.");
         Reject(() => Recover(raw, null));
         Recover(raw, "First five verified games");
+        Check(archive.PairCourts(ids[0],archive.Standings().Single(s=>s.Id==ids[0])).Single().Games.Last().Status=="Awaiting verification","Pending slot hidden.");
         Check(archive.Standings().All(r => r.History.Single().PointsSource != null && r.Games == 5) &&
             archive.Standings().Sum(r => r.Points) == expected.Sum(v => v.Item1), "Partial scores double-counted.");
         for (var i = 0; i < ids.Length; i++)
@@ -187,6 +199,10 @@ internal static class RotatingPairsChecks
         recorded.OfficialPoints[ids[0]] = savedReference;
         Recover(sample, "New source confirms sixth game");
         Check(recorded.OfficialPoints.Count == 0 && archive.Standings().All(r => r.Games == 6), "Matching aggregates were not replaced.");
+        var sourceSeat=sheet.Seats[0].PairId+"/second";
+        RotatingPairsOperations.Apply(archive,new() {Action="scores",Date=recorded.Date,Reason="Recorded missed games",
+            Scores=[new(sheet.Number,sheet.Slot,sample,UnlinkedAttendance:new(){[sourceSeat]=[5,6]})]},[]);
+        Check(sheet.UnlinkedAttendance[sourceSeat].SequenceEqual([5,6]) && sheet.MissedGames.Count==0,"Unlinked seat created a player identity.");
         var upcoming = new Court { Number = 1, Seats = sheet.Seats.ToArray() };
         archive.Weeks.Add(new Week { Date = "2027-01-11", Courts = [upcoming] });
         var sourcePair = archive.Pairs[0];
@@ -199,7 +215,8 @@ internal static class RotatingPairsChecks
             !RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) && upcoming.Seats[0].First == 71 &&
             sheet.Seats[0].First == null && RotatingPairsStore.Played(archive, 71) == 0, "Historical roster linking changed participation or duplicated membership.");
         archive.ImportedRoster[sourcePair.Id] = new("Roster One", "Roster Two", 71, 72);
-        Check(RotatingPairsStore.Played(archive,71) == 0, "Linking a historic player inferred attendance");
+        Check(RotatingPairsStore.Played(archive,71) == 0 && archive.PairAttendance(sourcePair.Id,72)==(4,6),
+            "Historical attendance must follow a verified seat while other seats remain unknown.");
         RotatingPairsOperations.Apply(archive, new PairsCommand { Action = "scores", Date = recorded.Date, Confirm = true,
             Scores = [new(sheet.Number,sheet.Slot,sample,new(){[71]=[],[72]=[5,6]})], Reason="Verified historical attendance" }, []);
         Check(RotatingPairsStore.Played(archive,71) == 6 && RotatingPairsStore.Played(archive,72) == 4,

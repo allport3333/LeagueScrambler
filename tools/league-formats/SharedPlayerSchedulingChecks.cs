@@ -81,6 +81,7 @@ internal static class SharedPlayerSchedulingChecks
         week.Availability.Clear();
         week.Courts=season.Suggest(week);
         Check(week.Courts.Count==2,"Unresolved player IDs excluded eligible pairs.");
+        week.Courts[0].Generated=false; // This assignment was manually fixed.
         Check(week.Courts.Single(c=>c.Seats.Any(s=>s.PairId==1)).Slot!=week.Courts.Single(c=>c.Seats.Any(s=>s.PairId==5)).Slot,
             "Ignored the confirmed imported Crissey mapping.");
         var original=System.Text.Json.JsonSerializer.Serialize(week.Courts);

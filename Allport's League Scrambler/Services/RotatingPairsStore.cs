@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Data;
@@ -19,12 +20,38 @@ public static class RotatingPairsStore
     public static Task Append(DataContext db, int leagueId, int actor, int revision, PairsCommand cmd, RotatingPairsSeason season) =>
         db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Reason,Season)
             VALUES ({leagueId},{revision},{actor},{cmd.Action},{cmd.Reason},COMPRESS(CONVERT(nvarchar(max),{JsonSerializer.Serialize(season)})))");
-    public static int Played(RotatingPairsSeason season, int playerId) => season.Weeks.SelectMany(w => w.Courts)
-        .Where(c => c.Seats.Any(seat =>
+
+    public sealed record CourtRevision(string Action,string Status,string Courts);
+    public static async Task ResolveDraftOrigins(DataContext db,int leagueId,int revision,RotatingPairsSeason.Week week)
+    {
+        if (week?.Status!="Draft" || !week.Courts.Any(c=>!c.Protected && c.Generated==null)) return;
+        var versions=await db.Database.SqlQuery<CourtRevision>($@"
+            SELECT r.Action,w.Status,w.Courts FROM dbo.RotatingPairsRevision r
+            OUTER APPLY (SELECT Status,Courts FROM OPENJSON(CONVERT(nvarchar(max),DECOMPRESS(r.Season)),'$.Weeks')
+                WITH (Date varchar(10), Status nvarchar(32), Courts nvarchar(max) AS JSON) WHERE Date={week.Date}) w
+            WHERE r.LeagueId={leagueId} AND r.Revision<={revision}
+            ORDER BY r.Revision").ToListAsync();
+        var prior=new Dictionary<(string,int),(string Seats,bool Generated)>();
+        foreach (var version in versions)
         {
-            var members = season.ScheduledMembers(c, seat);
-            return members.First == playerId || members.Second == playerId;
-        })).Sum(c => c.Games.Where((game, index) => game?.Kind is "Ordinary" or "Award" && game.Left.HasValue && game.Right.HasValue &&
-            (c.MissedGames.TryGetValue(playerId, out var missed) ? !missed.Contains(index + 1) :
-                c.SourceSheet == null && !c.Replacements.Any(r => r.Original == playerId && r.FromGame <= index + 1 && r.ThroughGame >= index + 1))).Count());
+            var next=new Dictionary<(string,int),(string Seats,bool Generated)>();
+            foreach(var court in JsonSerializer.Deserialize<RotatingPairsSeason.Court[]>(version.Courts ?? "[]") ?? [])
+            {
+                var key=(court.Slot,court.Number);
+                var seats=string.Join(",",court.DraftPositions ?? court.Seats.Select(s=>s.PairId).ToArray());
+                bool retained=prior.TryGetValue(key,out var old) && old.Seats==seats;
+                bool generated=court.Generated ?? (retained ? old.Generated : version.Action=="suggest");
+                next[key]=(seats,version.Status=="Draft" && !court.Protected && generated);
+            }
+            // Older manual saves without a seat delta did not identify which court was approved.
+            if (version.Action is "assignment" or "schedule-draft" && next.Count==prior.Count &&
+                next.All(entry=>prior.TryGetValue(entry.Key,out var old) && old.Seats==entry.Value.Seats))
+                foreach (var key in next.Keys.ToArray()) next[key]=(next[key].Seats,false);
+            prior=next;
+        }
+        foreach(var c in week.Courts.Where(c=>c.Generated==null && !c.Protected))
+            c.Generated=prior.GetValueOrDefault((c.Slot,c.Number)).Generated;
+    }
+    public static int Played(RotatingPairsSeason season, int playerId) => season.Weeks.Sum(w => w.Courts
+        .Sum(c => Enumerable.Range(0,c.Games.Length).Count(i => season.Appearance(w,c,playerId,i) == true)));
 }

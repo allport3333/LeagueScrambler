@@ -374,16 +374,6 @@
                   @if(week.purpose==='Playoff'){<p>Choose the playoff assignments in the court editor.</p>}
                   @else{<button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>}
                 </div>
-                @if(week?.status==='Draft' && week?.purpose!=='Playoff' && eligibleDraftCourts.length){
-                  <details><summary>Improve draft court encounters</summary>
-                    <p>Select the courts that can exchange pairs. Available unscheduled pairs may also be considered.</p>
-                    <div class="toolbar">@for(c of eligibleDraftCourts;track key(c)){
-                      <label><input type="checkbox" [checked]="improvementSelection.has(key(c))" (change)="selectForImprovement(c,$any($event.target).checked)">{{c.slot}} · {{assignmentName(c)}}</label>
-                    }</div>
-                    @if(encounterDraft){<p>Save your pending court edit before comparing the saved assignments.</p>}
-                    <button mat-stroked-button [disabled]="!improvementSelection.size || !!encounterDraft" (click)="improveDraftCourts()">Improve selected courts</button>
-                  </details>
-                }
                 <details [open]="!!originCourt">
                   <summary>Manual court assignments</summary>
                   <div class="toolbar">
@@ -511,13 +501,8 @@
               @if (manager && tab === 'Scores' && ['Complete', 'Recorded'].includes(week.status)) {
                 <button mat-stroked-button (click)="scoreEdit = !scoreEdit">Edit Scores</button>
               }
-              @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit)) {
-                <div class="toolbar">
-                  <label>Correction or award reason<input [(ngModel)]="reason" maxlength="400" /></label>
-                  <label
-                    ><input type="checkbox" [(ngModel)]="confirmed" /> {{ week.status === 'Recorded' ? 'I verified the source and corrected scores' : 'I verified the participants and entered results' }}</label
-                  >
-                </div>
+              @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit) && protectedScoreEdit) {
+                <div class="toolbar"><label>Protected correction reason<input [(ngModel)]="reason" maxlength="400" /></label></div>
               }
               @for (c of courts; track key(c)) {
                 <article>
@@ -585,29 +570,27 @@
                     tab === 'Scores' &&
                     (week.status === 'Published' || (['Complete', 'Recorded'].includes(week.status) && scoreEdit))
                   ) {
-                    @if (settings.substitutes) {
-                      <details><summary>Player Attendance / Subs</summary>
-                        <table><thead><tr><th>Pair</th><th>Registered player</th><th>Attendance</th></tr></thead><tbody>
-                          @for (seat of c.seats; track seat.pairId) {
-                            @for (m of members(seat.pairId,c); track $index) {
-                              <tr>@if (!$index){<th rowspan="2">{{seat.name}}</th>}<td>{{m.name}}</td>
-                                <td>@if (m.id) {
-                                  <select [attr.aria-label]="m.name+' attendance'" [ngModel]="attendanceStatus(c,m.id)" (ngModelChange)="setAttendance(c,m.id,$event)">
-                                    @if(c.sourceSheet){<option>Unknown</option>}
-                                    <option>Played</option><option>Subbed Out</option><option>Some games</option>
-                                  </select>
-                                  @if(attendanceStatus(c,m.id)==='Some games'){
-                                    <div class="toolbar">Games missed @for(n of gameNumbers;track n){<label>
-                                      <input type="checkbox" [checked]="missed(c,m.id)?.includes(n)" (change)="toggleMissed(c,m.id,n,$any($event.target).checked)" />{{n}}
-                                    </label>}</div>
-                                  }
-                                } @else {Identity under review}</td>
-                              </tr>
+                    <details class="court-attendance"><summary>Player Attendance / Subs</summary>
+                      <table aria-label="Regular player attendance"><thead><tr><th>Permanent pair</th><th>Player 1</th><th>Player 2</th></tr></thead><tbody>
+                        @for (seat of c.seats; track seat.pairId) {
+                          <tr><th scope="row">{{seat.name}}</th>
+                            @for (m of members(seat.pairId,c); track m.key) {
+                              <td><label>{{m.name}}
+                                <select [attr.aria-label]="m.name+' attendance'" [ngModel]="attendanceStatus(c,m.key)" (ngModelChange)="setAttendance(c,m.key,$event)">
+                                  @if(c.sourceSheet || week.status === 'Recorded'){<option>Unknown</option>}
+                                  <option>Played</option><option>Subbed Out</option><option>Some games</option>
+                                </select></label>
+                                @if(attendanceStatus(c,m.key)==='Some games'){
+                                  <fieldset><legend>Games missed</legend>@for(n of gameNumbers;track n){<label>
+                                    <input type="checkbox" [checked]="missed(c,m.key)?.includes(n)" (change)="toggleMissed(c,m.key,n,$any($event.target).checked)"/>{{n}}
+                                  </label>}</fieldset>
+                                }
+                              </td>
                             }
-                          }
-                        </tbody></table>
-                      </details>
-                    }
+                          </tr>
+                        }
+                      </tbody></table>
+                    </details>
                     <button mat-stroked-button [disabled]="!dirty.has(key(c))" (click)="saveScores([c])">
                       Save Court Scores
                     </button>
@@ -794,6 +777,7 @@
                     @if (m.id) { <a [routerLink]="['/profile',m.id]">{{m.name}}</a> }
                     @else { {{m.name}} @if(data.canManage){<small>(identity under review)</small>} }
                   }</p>
+                  <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'stats']" [queryParams]="{pair:r.id,view:'games'}">View Games</a>
                   <p>Overall rank {{r.rank}} · {{r.points}} points · {{r.wins}} W / {{r.losses}} L</p>
                   <p>
                     Average court points {{ (r.sessionAverage | number: '1.1-1') ?? '—' }} · Highest court
@@ -826,19 +810,38 @@
           }
           @if (tab === 'Divisions' && manager) {
             <section>
-              <h2>Review Division Split</h2>
-              <p>{{ seedingComplete }} of {{ settings.seedingWeeks }} seeding weeks complete</p>
+              @if (confirmedSplit; as split) {
+                <h2>Confirmed division split</h2>
+                <p><strong>{{split.gold.length}} Gold · {{split.silver.length}} Silver</strong></p>
+                <p>Effective <time [attr.datetime]="split.effective">{{ split.effective }}</time> · {{ seedingComplete }} of {{ settings.seedingWeeks }} seeding weeks complete</p>
+                <div class="division-rosters">
+                  @for (group of ['Gold', 'Silver']; track group) {
+                    @let ids = group === 'Gold' ? split.gold : split.silver;
+                    <table [attr.aria-label]="group + ' Division'"><caption>{{ group }} Division · {{ ids.length }} pairs</caption>
+                      <tbody>@for (id of ids; track id) {<tr><td>{{ pairName(id) }}</td></tr>}</tbody>
+                    </table>
+                  }
+                </div>
+                @if (!editingDivisions) {
+                  <div class="toolbar"><button mat-stroked-button (click)="editingDivisions = true">Adjust division assignments</button></div>
+                }
+              }
+              @if (!confirmedSplit || editingDivisions) {
+              <h2>{{ confirmedSplit ? 'Proposed division changes' : 'Review Division Split' }}</h2>
+              @if (!confirmedSplit) {<p>{{ seedingComplete }} of {{ settings.seedingWeeks }} seeding weeks complete</p>}
+              @if (divisionDirty) {<p role="status">Unsaved division changes</p>}
+              @if (staleDivisionDraft) {<p role="alert">The league has a newer revision. Your proposal is shown below. Discard it to edit the latest saved divisions.</p>}
               <div class="toolbar">
                 <label
                   >Effective date<input
                     type="date"
                     [(ngModel)]="effective"
-                    (ngModelChange)="divisionPreview = false"
+                    (ngModelChange)="rememberDivisionDraft()"
                 /></label>
-                <label
-                  >Gold pairs<input type="number" min="1" [max]="active.length - 1" [(ngModel)]="goldCount"
-                /></label>
-                <button mat-stroked-button (click)="suggestSplit()">Suggest Placement</button>
+                @if (!confirmedSplit) {
+                  <label>Gold pairs<input type="number" min="1" [max]="active.length - 1" [(ngModel)]="goldCount" (ngModelChange)="rememberDivisionDraft()"/></label>
+                  <button mat-stroked-button (click)="suggestSplit()" [disabled]="goldCount < 1 || goldCount >= active.length">Suggest Placement</button>
+                }
               </div>
               <table class="division-choices">
                 <thead>
@@ -871,7 +874,8 @@
                 </tbody>
               </table>
               <div class="toolbar">
-                <button mat-stroked-button (click)="divisionPreview = true">Preview Split</button>
+                <button mat-stroked-button [disabled]="!effective || !gold.length || gold.length >= active.length || staleDivisionDraft || (!confirmedSplit && seedingComplete < settings.seedingWeeks)" (click)="divisionPreview = true">Preview Split</button>
+                @if (divisionDirty || editingDivisions) {<button mat-button (click)="resetDivisions(true)">Discard proposal</button>}
               </div>
               @if (divisionPreview) {
                 <h3>{{ gold.length }} Gold · {{ active.length - gold.length }} Silver</h3>
@@ -882,19 +886,19 @@
                   </p>
                 }
                 <p>
-                  {{ impacted.length }} mixed-division future Split courts would return to the Schedule
-                  Builder.
+                  {{ impacted.length }} future Split courts would need review. Affected weeks return to draft with their assignments retained.
                 </p>
                 @for (c of impacted; track c) {
                   <p>{{ c }}</p>
                 }
-                <label>Organizer reason<input [(ngModel)]="reason" /></label
+                <label>Organizer reason<input [(ngModel)]="divisionReason" (ngModelChange)="rememberDivisionDraft(false)" /></label
                 ><button
                   mat-flat-button
-                  (click)="save('division', { date: effective, ids: gold, confirm: true }, closePreview)"
+                  [disabled]="busy || staleDivisionDraft || !divisionReason.trim()" (click)="confirmDivisions()"
                 >
                   Confirm Division Change
                 </button>
+              }
               }
             </section>
             @if (ties.length) {
@@ -963,7 +967,7 @@
                   (click)="advance()"
                   [disabled]="week.status === 'Cancelled' || (step === 2 && week.status === 'Draft')"
                 >
-                  {{ ['Complete', 'Recorded'].includes(week.status) ? 'Continue' : 'Save and Continue' }}
+                  {{ ['Complete', 'Recorded'].includes(week.status) && !dirty.size ? 'Continue' : 'Save and Continue' }}
                 </button>
               }
             </footer>

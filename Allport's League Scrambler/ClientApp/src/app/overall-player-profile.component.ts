@@ -62,7 +62,7 @@ interface Activity {
     hasFixedTeams?: boolean;
 }
 
-interface PairsHistory { played: number; starts?: string; ends?: string; teams: {partner?: string; id: number; name: string; division: string; divisionRank: number; rank: number; points: number; games: number; wins: number; losses: number; winPercent: number; average: number}[]; }
+interface PairsHistory { played: number; starts?: string; ends?: string; teams: {attendanceKnown: number; personalGames: number; partner?: string; id: number; name: string; division: string; divisionRank: number; rank: number; points: number; games: number; wins: number; losses: number; winPercent: number; average: number}[]; }
 interface ActivityHistory { pairs?: Record<number, PairsHistory>; activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
 
 interface PickupHistory {
@@ -186,9 +186,22 @@ interface PickupHistory {
                             @if(pair.winPercent != null){ · {{pair.winPercent | number:'1.0-1'}}% wins }
                             @if(pair.average != null){ · {{pair.average | number:'1.0-1'}} points per scored game }
                           </p>
-                          <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'standings']" [queryParams]="{player: playerId(), pair: pair.id}">View Rotating Pairs Results</a>
+                          <p>{{pair.games}} pair games recorded</p>
+                          @if (pair.attendanceKnown) {
+                            <small>{{pair.personalGames}} personally verified games · attendance recorded for {{pair.attendanceKnown}} games</small>
+                          } @else { <small>Personal attendance not recorded.</small> }
+                          <div class="profile-navigation">
+                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pair:pair.id}">View League Stats</a>
+                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pair:pair.id,view:'games'}">View Games</a>
+                          </div>
                         }
-                        <p>{{result.played}} verified individual games</p>
+                        @if (!result.teams.length) {
+                          <p>Permanent pair membership has not been linked.</p>
+                          <div class="profile-navigation">
+                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']">View League Stats</a>
+                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{view:'games'}">Browse League Games</a>
+                          </div>
+                        }
                       }
                     } @else {
                       <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId()]" [queryParams]="{seasonLeague: league.id}">View Season Stats</a>
@@ -376,6 +389,11 @@ export class OverallPlayerProfileComponent {
             add('Tournaments played', this.tournamentAppearances());
         if (this.states.legacyPickup() === 'ready' && this.states.pickup() === 'ready')
             add('Pickup sessions', this.pickups().length + this.legacyPickupDates());
+        const pairSeasons = this.leagues().filter(l => this.pairsHistory()[l.id]?.teams.length);
+        add('Rotating Pairs roster seasons', pairSeasons.length);
+        const placements = pairSeasons.filter(l => l.leagueStatus === 'Completed').flatMap(l =>
+            this.pairsHistory()[l.id].teams.filter(t => t.games && t.divisionRank).map(t => t.divisionRank));
+        if (placements.length) add('Best final Rotating Pairs division rank', Math.min(...placements));
         const best = this.bestKingQueenFinish();
         if (best) cards.push({label: 'Best K/Q Finish', value: best.rank, seasons: best.seasons});
         const verifiedTournaments = this.tournaments().filter(event => event.tournamentStatus === 'Completed' &&
@@ -475,6 +493,7 @@ export class OverallPlayerProfileComponent {
     }
 
     private resetHistory() {
+        this.pairsHistory.set({});
         this.leagues.set([]);
         this.archive.set([]);
         this.tournaments.set([]);

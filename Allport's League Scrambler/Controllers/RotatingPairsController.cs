@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Services;
@@ -72,17 +73,44 @@ public sealed class RotatingPairsController : ControllerBase
             nextCalendarWeek = calendar
                 .FirstOrDefault(candidate => s.Weeks.All(week => string.CompareOrdinal(week.Date, candidate.Date) < 0)),
             league.LeagueName,
+            league.IsActive,
             revision = version,
             canManage = manager && !revision.HasValue,
             season = s,
             players = await Roster(db, leagueId),
             standings = s.Standings(),
             seeding = s.Standings(seeding: true),
+            completedSeedingDates = s.CompletedSeedingDates(),
             cards,
             audit,
             played = playerId.HasValue ? (int?)RotatingPairsStore.Played(s, playerId.Value) : null
         });
     }
+    [HttpGet("statistics")]
+    public async Task<IActionResult> Statistics(int leagueId, int? pairId = null, int? playerId = null)
+    {
+        await using var db = new DataContext();
+        if (!CanView(User, db, leagueId)) return Forbid();
+        var league = await db.Leagues.AsNoTracking().Where(l => l.ID == leagueId && l.Format == LeagueFormat.RotatingPairs)
+            .Select(l => new { l.LeagueName, l.IsActive }).SingleOrDefaultAsync();
+        if (league == null) return NotFound();
+        var (_, season) = await RotatingPairsStore.Read(db,leagueId);
+        var pair = season.Pairs.Find(p => p.Id == pairId);
+        if (pairId.HasValue && pair == null) return NotFound();
+        var standing = pair == null ? null : season.Standings().Single(s => s.Id == pair.Id);
+        var source = pair == null ? null : season.ImportedRoster.GetValueOrDefault(pair.Id);
+        var members = new[] { (Id:pair?.First, Source:source?.FirstName), (Id:pair?.Second, Source:source?.SecondName) };
+        var ids = members.Select(m => m.Id).OfType<int>().ToArray();
+        var names = await db.Players.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id,p => p.FirstName+" "+p.LastName);
+        var linked = pair != null && playerId.HasValue && season.Memberships(playerId.Value).Contains(pair.Id);
+        var attendance = linked ? season.PairAttendance(pair.Id, playerId.Value) : default;
+        return Ok(new { league.LeagueName, league.IsActive, season.Settings.Starts, season.Settings.Ends,
+            pairs = season.Pairs.OrderBy(p => p.Name).Select(p => new { p.Id,p.Name }), standing,
+            members = members.Select(m => new { m.Id, Name = m.Id is int id ? names.GetValueOrDefault(id) : m.Source }),
+            linked, attendanceKnown = attendance.Known, personalGames = attendance.Played,
+            courts = standing == null ? [] : season.PairCourts(pair.Id,standing).ToArray() });
+    }
+
     [HttpPost("encounters"), SameOrigin]
     public async Task<IActionResult> Encounters(int leagueId, RotatingPairsEncounters.Options options)
     {
@@ -90,7 +118,10 @@ public sealed class RotatingPairsController : ControllerBase
         if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
         var (revision, season) = await RotatingPairsStore.Read(db, leagueId);
         if (options.Revision != revision) return Conflict(new { message = "The schedule has changed. Reload the current week." });
-        try { return Ok(RotatingPairsEncounters.Report(season, options)); }
+        try {
+            if(options.IncludeDraft) await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,revision,season.Weeks.Find(w=>w.Date==options.Date));
+            return Ok(RotatingPairsEncounters.Report(season, options));
+        }
         catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
     }
 
@@ -107,7 +138,8 @@ public sealed class RotatingPairsController : ControllerBase
         {
             // The preview uses a deserialized snapshot and never appends a revision.
             RotatingPairsOperations.Apply(season, new PairsCommand { Action = "availability", Date = week.Date, Availability = request.Availability }, new());
-            var courts = week.Courts.Concat(season.Suggest(week)).ToArray();
+            await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,revision,week);
+            var courts = season.Suggest(week);
             return Ok(new {
                 available = season.Pairs.Count(p => season.Settings.Slots.Any(slot => season.Available(week, p, slot))),
                 schedulable = courts.Where(c => c.Seats.Length == 4 && season.FitsAvailability(week,c)).Sum(c => c.Seats.Length)
@@ -163,6 +195,7 @@ public sealed class RotatingPairsController : ControllerBase
         try
         {
             var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
+            if (command.Action=="suggest") await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,version,s.Weeks.Find(w=>w.Date==command.Date));
             RotatingPairsOperations.Apply(s, command, players);
         }
         catch (RotatingPairsSeason.PlayerBookingConflict e)

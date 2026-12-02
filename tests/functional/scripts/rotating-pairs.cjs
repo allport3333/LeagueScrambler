@@ -119,7 +119,8 @@ async function run(origin, database) {
       revision = res.revision;
     };
     if (process.argv.includes('--season')) {
-      return await require('./rotating-pairs-season.cjs')({origin, page, context, id, token, name, endpoint, output, post, ok, read, capture, button});
+      return await require('./rotating-pairs-season.cjs')({origin, page, context, id, token, name, endpoint, output, post, ok, read, capture, button,
+        loginAgain: () => post('/api/login/login',{email,password}).then(ok)});
     }
     const members = [];
     for (let i = 0; i < 10; i++) {
@@ -250,12 +251,13 @@ async function run(origin, database) {
     await page.getByRole('navigation',{name:'Rotating Pairs steps'}).getByRole('button',{name:/Enter Scores/}).click();
     await page.getByText('Player Attendance / Subs', {exact:true}).click();
     const playerRow = page.getByRole('row').filter({has:page.getByLabel('RP 1 '+token+' attendance')});
-    await playerRow.getByRole('combobox').selectOption('Some games');
+    await page.getByLabel('RP 1 '+token+' attendance').selectOption('Some games');
     await playerRow.getByRole('checkbox',{name:'6',exact:true}).check();
     const inputs = page.locator('.rotation input');
     const scores = [21, 21, 9, 12, 20, 16, 21, 21, 8, 14, 21, 21];
     for (let i = 0; i < scores.length; i++) await inputs.nth(i).fill(String(scores[i]));
-    await page.getByLabel('I verified the participants and entered results').check();
+    await expect(page.getByLabel('I verified the participants')).toHaveCount(0);
+    await expect(page.getByLabel('Protected correction reason')).toHaveCount(0);
     await capture('scores');
     const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(endpoint));
     await button('Save and Continue').click();
@@ -285,6 +287,31 @@ async function run(origin, database) {
       assert.equal(pair.best,pair.points);
       assert.equal(pair.history[0].date,date);
     }
+    await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Scores&date='+date);
+    const processed=async click=>{
+      const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST'),click()]);
+      revision=(await ok(response)).revision;
+      await expect(page.locator('fieldset:disabled')).toHaveCount(0);
+    };
+    const score=page.locator('.rotation input').nth(2);
+    for(const value of ['10','9']){
+      await score.fill(value);
+      await processed(()=>button('Save Court Scores').click());
+      assert.equal((await read()).season.weeks[0].courts[0].games[0].right,Number(value));
+    }
+    await page.getByText('Player Attendance / Subs',{exact:true}).click();
+    const regular=page.getByLabel('RP 1 '+token+' attendance');
+    await regular.selectOption('Subbed Out');
+    await processed(()=>button('Save Court Scores').click());
+    await page.reload();
+    await page.getByText('Player Attendance / Subs',{exact:true}).click();
+    await expect(regular).toHaveValue('Subbed Out');
+    assert.deepEqual((await read()).standings,state.standings);
+    await regular.selectOption('Played');
+    await regular.selectOption('Some games');
+    await regular.locator('xpath=ancestor::td').getByRole('checkbox',{name:'6',exact:true}).check();
+    await processed(()=>button('Save All Courts').click());
+    await page.goto(origin+'/rotating-pairs/'+id+'/management?tab=Results&date='+date);
     await context.addInitScript(() => {
       window.print = () => {};
     });
@@ -303,8 +330,7 @@ async function run(origin, database) {
     await page.getByText('Player Attendance / Subs',{exact:true}).click();
     await expect(page.getByLabel('RP 1 '+token+' attendance')).toHaveValue('Some games');
     await page.locator('.rotation input').nth(2).fill('10');
-    await page.getByLabel('Correction or award reason').fill('Reviewed scorecard');
-    await page.getByLabel('I verified the participants').check();
+    await page.getByLabel('Protected correction reason').fill('Reviewed scorecard');
     const corrected = page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
     await button('Save Court Scores').click();
     const correctionResponse=await corrected;
@@ -347,12 +373,31 @@ async function run(origin, database) {
     assert.equal(profile.activities.find(event=>event.id===id).participated, true);
     assert.equal(profile.pairs[id].teams[0].points, 100);
     await page.goto(origin + '/profile/' + members[0]);
-    await expect(page.getByRole('link', { name: 'View Rotating Pairs Results' })).toBeVisible();
+    await expect(page.getByText('5 personally verified games',{exact:false})).toBeVisible();
+    await page.getByRole('link',{name:'View Games',exact:true}).click();
+    await expect(page.getByRole('region',{name:'Game history'}).locator('details[open] .game')).toHaveCount(6);
+    const stats=await ok(await context.request.get(origin+endpoint+'/statistics?pairId=1&playerId='+members[0]));
+    assert.equal(stats.standing.points,100);
+    assert.equal(stats.personalGames,5);
+    assert.equal(stats.attendanceKnown,6);
+    const partner=await ok(await context.request.get(origin+endpoint+'/statistics?pairId=1&playerId='+members[1]));
+    assert.deepEqual(partner.courts,stats.courts);
     sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='"+memberEmail+"' AND LastName='"+token+"'; IF @@ROWCOUNT<>1 THROW 51000,'Expected fixture account',1;");
     await ok(await post('/api/login/login',{email:memberEmail,password},member));
     await memberPage.goto(origin+'/rotating-pairs/'+id+'/management');
     await expect(memberPage.getByRole('heading',{name:'Season overview'})).toBeVisible();
     await member.close();
+    const anonymous=await browser.newContext({ignoreHTTPSErrors:true});
+    const denied=await anonymous.request.get(origin+endpoint+'/statistics?pairId=1');
+    assert.ok([401,403].includes(denied.status()));
+    await anonymous.close();
+    sql("UPDATE dbo.LeagueType SET IsActive=0 WHERE ID="+id+" AND LeagueName='"+name+"' AND Format=5; IF @@ROWCOUNT<>1 THROW 51000,'Expected isolated league',1;");
+    const ended=await ok(await context.request.get(origin+endpoint+'/statistics?pairId=1&playerId='+members[0]));
+    assert.equal(ended.isActive,false);
+    assert.deepEqual(ended.courts,stats.courts);
+    await page.goto(origin+'/profile/'+members[0]);
+    await page.getByRole('link',{name:'View League Stats',exact:true}).click();
+    await expect(page.getByRole('region',{name:'Season performance'})).toContainText('Recorded rank');
     console.log(
       'PASS ' +
         database +

@@ -215,6 +215,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
+            { path: 'rotating-pairs/:leagueId/stats', loadComponent: () => import('./rotating-pairs/pair-statistics.component').then(m => m.PairStatisticsComponent) },
             { path: 'rotating-pairs/:leagueId/scheduling', canActivate: [nightManagementGuard],
               canDeactivate: [(component: import('./rotating-pairs/scheduling.component').SchedulingComponent) => component.canLeave()],
               loadComponent: () => import('./rotating-pairs/scheduling.component').then(m => m.SchedulingComponent) },

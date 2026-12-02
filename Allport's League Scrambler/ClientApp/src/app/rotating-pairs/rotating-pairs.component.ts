@@ -77,12 +77,11 @@ export class RotatingPairsComponent implements OnInit {
   reason = '';
   search = '';
   pair = blankPair();
-  attendanceChanges: Record<string, Record<number, number[] | null>> = {};
+  attendanceChanges: Record<string, Record<string, number[] | null>> = {};
   partialMode = new Set<string>();
   readonly gameNumbers = [1,2,3,4,5,6];
   scoreDrafts: Record<string, Game[]> = {};
   dirty = new Set<string>();
-  confirmed = false;
   availability: Record<number, string[]> = {};
   openCourts: Record<string, number[]> = {};
   get courtNumbers() {
@@ -105,17 +104,6 @@ export class RotatingPairsComponent implements OnInit {
   tieOrder: number[] = [];
   tieKey = '';
   originCourt: Court;
-  improvementSelection = new Set<string>();
-  get eligibleDraftCourts() { return this.courts.filter(c => !c.protected && c.seats.length === 4); }
-  selectForImprovement(c: Court, on: boolean) {
-    if (on) this.improvementSelection.add(courtKey(c));
-    else this.improvementSelection.delete(courtKey(c));
-  }
-  improveDraftCourts() {
-    const improveCourts = this.eligibleDraftCourts.filter(c => this.improvementSelection.has(courtKey(c)))
-      .map(c => ({number:c.number,slot:c.slot}));
-    return this.save('improve-encounters',{assignments:[],improveCourts});
-  }
   destinationDate = '';
   skillException = false;
   splitPair = false;
@@ -129,11 +117,57 @@ export class RotatingPairsComponent implements OnInit {
   scoreEdit = false;
   readonly nonzero = (id: number) => id > 0;
   readonly sides = ['left', 'right'] as const;
-  readonly closePreview = () => {
-    this.divisionPreview = false;
-  };
+  editingDivisions = false;
+  divisionDirty = false;
+  divisionRevision = 0;
+  divisionReason = '';
+  get confirmedSplit() {
+    return this.data.season.divisions.reduce<(typeof this.data.season.divisions)[number] | undefined>(
+      (latest, split) => !latest || split.effective > latest.effective ? split : latest, undefined);
+  }
+  get staleDivisionDraft() { return this.divisionDirty && this.divisionRevision !== this.data.revision; }
+  private get divisionDraftKey() { return 'rotating-pairs:divisions:' + this.id + ':' + this.data.viewerId; }
+  resetDivisions(discard = false) {
+    const saved = this.confirmedSplit;
+    this.divisionRevision = this.data.revision;
+    this.goldCount = saved?.gold.length ?? Math.floor(this.active.length / 2);
+    this.gold = saved ? saved.gold.filter(id => this.active.some(p => p.id === id)) :
+      this.splitRows.slice(0,this.goldCount).map(r => r.id);
+    this.effective = '';
+    this.divisionReason = '';
+    this.divisionDirty = this.divisionPreview = this.editingDivisions = false;
+    if (discard) sessionStorage.removeItem(this.divisionDraftKey);
+  }
+  private restoreDivisionDraft() {
+    this.resetDivisions();
+    if (this.mode !== 'management' || !this.manager) return;
+    const draft = sessionStorage.getItem(this.divisionDraftKey);
+    if (!draft) return;
+    try {
+      const entry = JSON.parse(draft);
+      if (!Array.isArray(entry.gold) || !Number.isInteger(entry.revision)) return;
+      this.gold = entry.gold;
+      this.goldCount = entry.count;
+      this.effective = entry.effective;
+      this.divisionReason = entry.reason;
+      this.divisionRevision = entry.revision;
+      this.divisionDirty = this.editingDivisions = true;
+    } catch { sessionStorage.removeItem(this.divisionDraftKey); }
+  }
+  rememberDivisionDraft(resetPreview = true) {
+    if (!this.manager || this.archived) return;
+    if (resetPreview) this.divisionPreview = false;
+    this.divisionDirty = true;
+    sessionStorage.setItem(this.divisionDraftKey, JSON.stringify({revision:this.divisionRevision,
+      gold:this.gold, count:this.goldCount, effective:this.effective, reason:this.divisionReason}));
+  }
+  confirmDivisions() {
+    if (!this.divisionPreview || this.staleDivisionDraft) return;
+    void this.save('division', {date:this.effective, ids:this.gold, reason:this.divisionReason,
+      confirm:true, revision:this.divisionRevision}, () => this.resetDivisions(true));
+  }
   get seedingComplete() {
-    return this.weeks.filter((w) => w.status === 'Complete' && w.purpose === 'Seeding').length;
+    return this.data.completedSeedingDates.length;
   }
   get splitRows() {
     return (this.data.season.divisions.length ? this.data.standings : this.data.seeding).filter((r) =>
@@ -272,6 +306,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   advance() {
     const next = this.step === 2 && this.optionalParticipants ? 4 : this.step + 1;
+    if (this.step === 4 && this.dirty.size) { this.saveScores(this.courts,true); return; }
     if (['Recorded', 'Complete'].includes(this.week?.status)) {
       this.moveStep(next);
       return;
@@ -368,6 +403,7 @@ export class RotatingPairsComponent implements OnInit {
       const initial = !this.data;
       this.data = view;
       this.settings = structuredClone(view.season.settings);
+      if (initial || !this.divisionDirty) this.restoreDivisionDraft();
       const today = new Date().toLocaleDateString('sv-SE');
       if (!this.week) {
         const open = this.weeks.filter((w) => !['Complete', 'Recorded', 'Cancelled'].includes(w.status));
@@ -432,9 +468,7 @@ export class RotatingPairsComponent implements OnInit {
         Object.fromEntries(this.data.season.settings.slots.map((t) => [t, this.courtNumbers])),
     );
     this.originCourt = null;
-    this.improvementSelection.clear();
     this.destinationDate = this.date;
-    this.confirmed = false;
     this.selectedCourt = this.courts[0] ? courtKey(this.courts[0]) : '';
     this.splitPair = false;
     this.skillException = false;
@@ -531,7 +565,6 @@ export class RotatingPairsComponent implements OnInit {
   }
   resetCourt() {
     this.originCourt = null;
-    this.improvementSelection.clear();
     this.destinationDate = this.date;
     this.assignment = [0, 0, 0, 0];
   }
@@ -598,29 +631,31 @@ export class RotatingPairsComponent implements OnInit {
     const imported = this.data.season.importedRoster?.[pairId];
     return (['first','second'] as const).map((pos,index) => {
       const id = pair?.[pos] ?? (court?.sourceSheet ? imported?.[pos] : null);
-      return {id, name: id ? this.playerName(id) : (imported?.[index === 0 ? 'firstName':'secondName'] ?? 'Unlinked member')};
+      return {id, key:id ? String(id) : pairId+'/'+pos, position:pairId+'/'+pos, name: id ? this.playerName(id) : (imported?.[index === 0 ? 'firstName':'secondName'] ?? 'Unlinked member')};
     });
   }
-  missed(c: Court, id: number): number[] | null {
+  missed(c: Court, id: string): number[] | null {
     const changes = this.attendanceChanges[courtKey(c)];
     if (changes && Object.hasOwn(changes,id)) return changes[id];
-    return c.missedGames?.[id] ?? (c.sourceSheet ? null : this.gameNumbers.filter(n => c.replacements.some(r => r.original === id && r.fromGame <= n && r.throughGame >= n)));
+    const member = c.seats.flatMap(s => this.members(s.pairId,c)).find(m => m.key === id);
+    return c.missedGames?.[Number(id)] ?? c.unlinkedAttendance?.[member?.position ?? id] ??
+      (c.sourceSheet || this.week?.status === 'Recorded' ? null : this.gameNumbers.filter(n => c.replacements.some(r => r.original === Number(id) && r.fromGame <= n && r.throughGame >= n)));
   }
-  attendanceStatus(c: Court, id: number) {
+  attendanceStatus(c: Court, id: string) {
     const missed = this.missed(c,id);
     if (this.partialMode.has(courtKey(c)+'/'+id)) return 'Some games';
     return missed == null ? 'Unknown' : missed.length === 6 ? 'Subbed Out' : missed.length ? 'Some games' : 'Played';
   }
-  setAttendance(c: Court,id: number, status: string) {
+  setAttendance(c: Court,id: string, status: string) {
     const k = courtKey(c)+'/'+id;
     if (status === 'Some games') this.partialMode.add(k); else this.partialMode.delete(k);
     this.changeMissed(c,id,status === 'Unknown' ? null : status === 'Subbed Out' ? [...this.gameNumbers] : status === 'Some games' ? this.missed(c,id) ?? [] : []);
   }
-  changeMissed(c: Court,id: number,missed: number[] | null) {
+  changeMissed(c: Court,id: string,missed: number[] | null) {
     (this.attendanceChanges[courtKey(c)] ??= {})[id] = missed;
     this.mark(c);
   }
-  toggleMissed(c: Court,id: number,game: number,on:boolean) {
+  toggleMissed(c: Court,id: string,game: number,on:boolean) {
     const current = this.missed(c,id) || [];
     this.changeMissed(c,id,on ? [...current,game] : current.filter(g => g !== game));
   }
@@ -629,14 +664,19 @@ export class RotatingPairsComponent implements OnInit {
     else g.awards = Object.fromEntries(c.seats.map((s) => [s.pairId, { points: null, won: null }]));
     this.mark(c);
   }
+  attendancePayload(c:Court,unlinked:boolean) {
+    const entries=Object.entries(this.attendanceChanges[courtKey(c)] ?? {}).filter(([key]) => key.includes('/') === unlinked);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  get protectedScoreEdit() {
+    return this.data.isActive === false || ['Recorded','Complete'].includes(this.week?.status) ||
+      this.courts.some(c => this.dirty.has(courtKey(c)) && (c.sourceSheet || this.scoreDrafts[courtKey(c)].some((g,i) =>
+        g.kind !== 'Ordinary' && JSON.stringify(g) !== JSON.stringify(c.games[i]))));
+  }
   saveScores(courts: Court[], next = false) {
     const changed = courts.filter((c) => this.dirty.has(courtKey(c)));
     if (!changed.length) {
       if (next) void this.save('progress', { step: 5 }, () => this.selectTab('Results'));
-      return;
-    }
-    if (!this.confirmed) {
-      this.error = 'Confirm the participants and entered results before saving.';
       return;
     }
     if (
@@ -652,20 +692,20 @@ export class RotatingPairsComponent implements OnInit {
     void this.save(
       'scores',
       {
-        step: next ? 5 : 0,
+        step: next && this.week.status === 'Published' ? 5 : 0,
         scores: changed.map((c) => ({
           number: c.number,
           slot: c.slot,
           games: this.scoreDrafts[courtKey(c)],
-          attendance: this.attendanceChanges[courtKey(c)],
+          attendance: this.attendancePayload(c,false),
+          unlinkedAttendance: this.attendancePayload(c,true),
         })),
-        confirm: true,
       },
       () => {
         changed.forEach(c => {
           this.dirty.delete(courtKey(c));
           delete this.attendanceChanges[courtKey(c)];
-          for (const seat of c.seats) for (const member of this.members(seat.pairId,c)) this.partialMode.delete(courtKey(c)+'/'+member.id);
+          for (const seat of c.seats) for (const member of this.members(seat.pairId,c)) this.partialMode.delete(courtKey(c)+'/'+member.key);
         });
         if (next) this.selectTab('Results');
       },
@@ -696,11 +736,12 @@ export class RotatingPairsComponent implements OnInit {
       .filter((s) => this.active.some((p) => p.id === s.id))
       .slice(0, this.goldCount)
       .map((s) => s.id);
-    this.divisionPreview = false;
+    this.rememberDivisionDraft();
   }
   toggleGold(id: number, on: boolean) {
     this.gold = on ? [...this.gold, id] : this.gold.filter((v) => v !== id);
-    this.divisionPreview = false;
+    this.goldCount = this.gold.length;
+    this.rememberDivisionDraft();
   }
   get impacted() {
     return this.weeks

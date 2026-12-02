@@ -44,17 +44,18 @@ internal static class EncounterChecks
         Check(swap.Summary.Total==90 && !swap.Counts.SelectMany(x=>x).SequenceEqual(preview.Counts.SelectMany(x=>x)),
             "Live draft double counted saved courts or ignored a swap.");
         var locked=JsonSerializer.Serialize(next.Courts[2]);
-        RotatingPairsOperations.Apply(s,new(){Action="improve-encounters",Date=next.Date,Assignments=[],
-            ImproveCourts=[new(1,"19:00"),new(2,"19:00")]},new());
-        Check(JsonSerializer.Serialize(next.Courts[2])==locked && Report(s,all with {IncludeDraft=true}).Counts
-            .SelectMany(row=>row).Count(n=>n==5) < preview.Counts.SelectMany(row=>row).Count(n=>n==5),"Selected improvement did not reduce repeats or moved a locked court.");
+        next.Courts[0].Generated=next.Courts[1].Generated=true;
+        RotatingPairsOperations.Apply(s,new(){Action="suggest",Date=next.Date,SchedulingStep=5},new());
+        Check(next.Courts.Any(c=>JsonSerializer.Serialize(c)==locked) && next.SchedulingStep==5 &&
+            Report(s,all with {IncludeDraft=true}).Counts.SelectMany(row=>row).Count(n=>n==5) <
+            preview.Counts.SelectMany(row=>row).Count(n=>n==5),"Generation left a known improvement unapplied or moved a fixed court.");
         next.Courts.Clear();
         var built=s.Suggest(next);
         Check(built.Count==3 && JsonSerializer.Serialize(built)==JsonSerializer.Serialize(s.Suggest(next)),"Coverage or deterministic generation failed.");
         next.Courts=built;
         var proposal=Report(s,all with {IncludeDraft=true});
         Check(proposal.Summary.Maximum<=5 && proposal.Counts.SelectMany(x=>x).Count(n=>n==5)<12,"Avoidable repeats left throughout proposal.");
-        Check(s.Suggest(next).Count==0,"Repeated generation duplicated a court.");
+        Check(s.Suggest(next).Count==3,"Repeated generation duplicated a court.");
         next.Status="Published";
         Check(Report(s,all).Summary.Total==90 && Report(s,all with {Scope="Completed"}).Summary.Total==72 &&
             Report(s,all with {Scope="Through",Date="2026-09-08"}).Summary.Total==36,"Published, completed or through-week filter failed.");
@@ -106,6 +107,7 @@ internal static class EncounterChecks
             "James/Jenny & Matt/Casey","Andrew/Andrea & Sean/Stephany","Hemory/Tara & Nick/Jamie"]),"Fall reference pair distribution differs.");
         var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);
         Directory.CreateDirectory(output);
+        await FallProfileChecks.Run(s,output);
         foreach(var scope in new[]{"All","Completed","Through"})
         foreach(var division in new[]{"All","Gold","Silver"})
         {
@@ -125,7 +127,7 @@ internal static class EncounterChecks
             december.OpenCourts?.Values.Sum(c=>c.Length)==11 && december.Courts.Count==1 && december.Courts[0].Seats.Length==4)
         {
             var retained=JsonSerializer.Serialize(december.Courts[0]);
-            december.Courts.AddRange(sim.Suggest(december));
+            december.Courts=sim.Suggest(december);
             Check(december.Courts.Count==7 && december.Courts.SelectMany(c=>c.Seats).Select(s=>s.PairId).Distinct().Count()==28,
                 "Imported week lost eligible pairs with unresolved roster positions.");
             foreach(var c in december.Courts)sim.ValidateBooking(december,c);
@@ -151,6 +153,32 @@ internal static class EncounterChecks
         }
         var (latest,after)=await RotatingPairsStore.Read(db,521);
         Check(revision==latest && raw==JsonSerializer.Serialize(after),"Development revision changed during read-only verification.");
+        if(revision>=19)
+        {
+            // Replay the archived screenshot revision in memory. Later organizer changes stay intact.
+            var (originalRevision,review)=await RotatingPairsStore.Read(db,521,19);
+            var draft=review.Weeks.Single(w=>w.Date=="2026-12-09");
+            await RotatingPairsStore.ResolveDraftOrigins(db,521,originalRevision,draft);
+            var settings=new Options(originalRevision,draft.Date,"Through",IncludeDraft:true);
+            void Describe(string label,Matrix report) {
+                Console.WriteLine($"{label}: max {report.Baseline.Maximum} to {report.Summary.Maximum}; 3+ {report.Baseline.ThreeOrMore} to {report.Summary.ThreeOrMore}; {report.Summary.Total-report.Baseline.Total} encounters.");
+                foreach(var r in report.Repeats.Where(r=>r.Proposed>=5))
+                    Console.WriteLine($"{review.Pairs.Find(p=>p.Id==r.First).Name} & {review.Pairs.Find(p=>p.Id==r.Second).Name}, court {r.Court} at {r.Slot}, {r.Previous} to {r.Proposed}. {r.Reason}");
+            }
+            var before=Report(review,settings);
+            Describe("Saved proposal",before);
+            Check(before.Summary.Maximum==5 && before.Baseline.Maximum==4 && before.Summary.ThreeOrMore==76 &&
+                before.Repeats.Count(r=>r.Proposed==5)==1, "Screenshot revision reproduction failed.");
+            var fixedCourts=draft.Courts.Where(c=>c.Generated!=true).Select(c=>JsonSerializer.Serialize(c)).ToArray();
+            Console.WriteLine($"Audit identified {fixedCourts.Length} fixed and {draft.Courts.Count-fixedCourts.Length} automatically generated courts.");
+            RotatingPairsOperations.Apply(review,new(){Action="suggest",Date=draft.Date,SchedulingStep=5},[]);
+            var updated=Report(review,settings);
+            Describe("Regenerated proposal",updated);
+            Check(draft.Courts.Count==7 && draft.Courts.SelectMany(c=>c.Seats).Select(s=>s.PairId).Distinct().Count()==28 &&
+                fixedCourts.All(original=>draft.Courts.Any(c=>JsonSerializer.Serialize(c)==original)),"Coverage or fixed courts changed.");
+            foreach(var c in draft.Courts)review.ValidateBooking(draft,c);
+            File.WriteAllText(Path.Combine(output,"December-review.json"),JsonSerializer.Serialize(new {revision=originalRevision,season=review,report=updated},json));
+        }
         Console.WriteLine($"{target}, league 521 revision {revision}. 11 weeks, 462 occurrences, 378 combinations: {string.Join(", ",frequencies)}. All 28 row and column totals are 33.");
     }
 }

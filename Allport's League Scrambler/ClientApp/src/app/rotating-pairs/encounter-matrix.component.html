@@ -1,52 +1,68 @@
-<div class="actions">
+@if(!embedded){<div class="actions">
   <button mat-stroked-button type="button" (click)="toggle()" [attr.aria-expanded]="open">{{open ? 'Close Encounter Matrix' : 'View Encounter Matrix'}}</button>
   <button mat-button type="button" (click)="print()" [disabled]="loading">Print Encounter Matrix</button>
-</div>
-@if(open || (showImpact && draft)) {
-  <section [attr.aria-label]="open ? 'Pair Encounter Matrix' : 'Proposed encounter distribution'">
-    <h3>{{open ? 'Pair Encounter Matrix' : 'Proposed encounter distribution'}}</h3>
-    @if(open) {
+</div>}
+@if(expanded || (showImpact && draft)) {
+  @if(loading && !report){<p role="status">Loading encounter counts…</p>}
+  @if(error){<p role="alert">{{error}} <button mat-button (click)="fetch()">Retry</button></p>}
+  @if(report;as m){
+    @if(m.includesDraft && expanded){
+      <section class="review" aria-label="Scheduling Fairness Review" [attr.aria-busy]="loading">
+        <h3>Scheduling Fairness Review</h3>
+        <p><strong>{{m.summary.total-m.baseline.total}} encounters added.</strong> Each full court groups four pairs in six distinct combinations.</p>
+        <table class="comparison"><thead><tr><th>Metric</th><th>Before</th><th>Proposed</th><th>Change</th></tr></thead>
+          <tbody>@for(metric of metrics;track metric.label){<tr><th scope="row">{{metric.label}}</th><td>{{metric.before}}</td><td>{{metric.after}}</td>
+            <td [class.increase]="metric.after>metric.before" [class.decrease]="metric.after<metric.before">{{metric.after===metric.before?'—':(metric.after>metric.before?'+':'')+(metric.after-metric.before)}}</td></tr>}</tbody></table>
+        @if(m.repeats?.length){<h4>Pairs reaching {{threshold}} or more encounters</h4>
+          <div class="repeat-scroll"><table class="repetitions"><thead><tr><th>Permanent pair A</th><th>Permanent pair B</th><th>Before</th><th>Proposed</th><th>Court and time</th><th>Reason for repetition</th></tr></thead>
+            <tbody>@for(r of m.repeats;track r.first+'/'+r.second){<tr><td>{{name(m,r.first)}}</td><td>{{name(m,r.second)}}</td><td>{{r.previous}}</td><td>{{r.proposed}}</td><td>Court {{r.court}} · {{r.slot}}</td><td>{{r.reason}}</td></tr>}</tbody>
+          </table></div>
+        }@else{<p>No combination increased to {{threshold}} or more encounters.</p>}
+        <p class="note">Generation compares whole schedules. It prioritizes coverage and round rules, then encounter variety. The search tests a limited set of alternatives.</p>
+      </section>
+    }
+    @if(expanded){<section [attr.aria-label]="embedded?'Updated Pair Encounter Matrix':'Pair Encounter Matrix'" [attr.aria-busy]="loading">
+      <h3>{{embedded?'Updated Pair Encounter Matrix':'Pair Encounter Matrix'}}</h3>
       <p>{{explanation}}</p>
       <div class="filters">
-        <label>Weeks<select aria-label="Weeks" [(ngModel)]="scope" (ngModelChange)="fetch()"><option value="All">All scheduled weeks</option>
-          <option value="Completed">Completed weeks only</option><option value="Through" [disabled]="!date">Through selected week</option></select></label>
-        @if(hasDivisions){<label>Division<select aria-label="Division" [(ngModel)]="division" (ngModelChange)="fetch()"><option value="All">All pairs</option><option>Gold</option><option>Silver</option></select></label>}
-        @if(draft){<label class="check"><input type="checkbox" [(ngModel)]="includeDraft" (ngModelChange)="fetch()">Include Current Draft</label>}
-        <label>Highlight at<select aria-label="Highlight at" [(ngModel)]="threshold">@for(n of [3,4,5,6,7,8,9,10];track n){<option [ngValue]="n">{{n}} encounters</option>}</select></label>
+        @if(!embedded){<label>Weeks<select aria-label="Weeks" [(ngModel)]="scope" (ngModelChange)="fetch()"><option value="All">All scheduled weeks</option>
+          <option value="Completed">Completed weeks only</option><option value="Through" [disabled]="!date">Through selected week</option></select></label>}
+        @if(hasDivisions && !embedded){<label>Division<select aria-label="Division" [(ngModel)]="division" (ngModelChange)="fetch()"><option value="All">All pairs</option><option>Gold</option><option>Silver</option></select></label>}
+        @if(draft && !embedded){<label class="check"><input type="checkbox" [(ngModel)]="includeDraft" (ngModelChange)="fetch()">Include Current Draft</label>}
+        @if(m.includesDraft){<label>Matrix view<select aria-label="Matrix view" [(ngModel)]="mode"><option value="Before">Before Proposed Schedule</option>
+          <option value="After">After Proposed Schedule</option><option value="Changes">Changes Only</option></select></label>}
+        <label>Highlight at<select aria-label="Highlight at" [(ngModel)]="requestedThreshold" (ngModelChange)="fetch(true)"><option [ngValue]="null">Season default</option>
+          @for(n of [3,4,5,6,7,8,9,10];track n){<option [ngValue]="n">{{n}} encounters</option>}</select></label>
         <label>Print paper<select aria-label="Print paper" [(ngModel)]="paper"><option>Tabloid</option><option>A3</option><option>Letter</option></select></label>
+        @if(embedded){<button mat-stroked-button type="button" (click)="print()" [disabled]="loading">Print Encounter Matrix</button>}
       </div>
+      @if(!embedded){<dl><div><dt>Weeks included</dt><dd>{{m.summary.weeks}}</dd></div>
+        <div><dt>Total pair encounters</dt><dd>{{m.summary.total}}</dd></div><div><dt>Highest count</dt><dd>{{m.summary.maximum}}</dd></div>
+        <div><dt>Never grouped</dt><dd>{{m.summary.never}}</dd></div><div><dt>Grouped 3+ times</dt><dd>{{m.summary.threeOrMore}}</dd></div>
+        <div><dt>Pairs without a full schedule</dt><dd>{{m.summary.incompletePairs}}</dd></div></dl>}
+      <p class="legend"><span class="none">0</span><span class="once">1</span><span class="twice">2</span>@if(threshold>3){<span class="often">3{{threshold>4?'–'+(threshold-1):''}}</span>}
+        <span class="high">{{threshold}}+</span>@if(m.includesDraft && mode!=='Before'){<span>+ / − draft change</span>}</p>
+      @if(m.includesDraft && selected){<p aria-live="polite">{{details(selected.i,selected.j)}}</p>}
+      @if(m.pairs.length){
+        <div class="scroll-grid" role="region" aria-label="Scrollable court encounter counts" tabindex="0">
+          <table><caption>Pair encounters · {{division==='All'||embedded?'All pairs':division}}</caption>
+            <thead><tr><th scope="col">Permanent pair</th>@for(p of m.pairs;track p.id){<th scope="col" class="pair-heading"><span>{{p.name}}</span></th>}<th scope="col" class="pair-heading"><span>Total</span></th></tr></thead>
+            <tbody>@for(p of m.pairs;track p.id;let i=$index){<tr><th scope="row">{{p.name}}</th>
+              @for(q of m.pairs;track q.id;let j=$index){@if(i===j){<td class="self" aria-label="Same permanent pair">X</td>}@else{
+                @let change=m.counts[i][j]-m.previous[i][j];
+                <td [class]="shade(activeCells[i][j])" [class.changed]="m.includesDraft && mode!=='Before' && change!==0" [class.unchanged]="m.includesDraft && mode==='Changes' && change===0">
+                  @if(m.includesDraft){<button type="button" class="cell" [attr.data-row]="i" [attr.data-col]="j" [attr.title]="details(i,j)"
+                    [attr.aria-label]="details(i,j)" [attr.tabindex]="(selected?selected.i===i && selected.j===j:i===0 && j===1)?0:-1" (keydown)="moveFocus($event,i,j)" (click)="selected={i,j}">
+                      {{activeCells[i][j]}}@if(mode!=='Before' && change){<small>{{change>0?'+':''}}{{change}}</small>}</button>}
+                  @else{<span [title]="p.name+' and '+q.name">{{m.counts[i][j]}}</span>}
+                </td>}}
+              <td class="total">{{m.includesDraft && mode==='Before'?previousTotals[i]:m.totals[i]}}</td></tr>}</tbody>
+          </table>
+        </div>
+      }@else{<p>No permanent pairs in this selection.</p>}
+    </section>}@else{
+      <p>{{m.summary.total-m.baseline.total}} encounters added · Highest count {{m.baseline.maximum}} → {{m.summary.maximum}} ·
+        Combinations grouped 3+ times {{m.baseline.threeOrMore}} → {{m.summary.threeOrMore}}</p>
     }
-    @if(loading){<p role="status">Counting scheduled court encounters…</p>}
-    @if(error){<p role="alert">{{error}} <button mat-button (click)="fetch()">Retry</button></p>}
-    @if(report;as m){
-      @if(open){
-        <dl><div><dt>Weeks included</dt><dd>{{m.summary.weeks}}</dd></div>
-          <div><dt>Total pair encounters</dt><dd>{{m.summary.total}}</dd></div>
-          <div><dt>Highest count</dt><dd>{{m.summary.maximum}}</dd></div>
-          <div><dt>Never grouped</dt><dd>{{m.summary.never}}</dd></div>
-          <div><dt>Grouped 3+ times</dt><dd>{{m.summary.threeOrMore}}</dd></div>
-          <div><dt title="Pairs missing a four-pair court on one or more included dates">Pairs without a full schedule</dt><dd>{{m.summary.incompletePairs}}</dd></div></dl>
-        <p class="legend"><span class="none">0</span><span class="once">1</span><span class="twice">2</span>@if(threshold>3){<span class="often">3{{threshold>4?'–'+(threshold-1):''}}</span>}
-          <span class="high">{{threshold}}+</span>@if(m.includesDraft){<span>+ / − draft change</span>}</p>
-        @if(m.pairs.length){
-          <div class="scroll-grid" role="region" aria-label="Scrollable court encounter counts" tabindex="0">
-            <table><caption>Pair encounters · {{division==='All'?'All pairs':division}}</caption>
-              <thead><tr><th scope="col">Permanent pair</th>@for(p of m.pairs;track p.id){<th scope="col" class="pair-heading"><span>{{p.name}}</span></th>}<th scope="col" class="pair-heading"><span>Total</span></th></tr></thead>
-              <tbody>@for(p of m.pairs;track p.id;let i=$index){<tr><th scope="row">{{p.name}}</th>
-                @for(q of m.pairs;track q.id;let j=$index){@if(i===j){<td class="self" aria-label="Same permanent pair">X</td>}@else{
-                  <td [class]="shade(m.counts[i][j])" [attr.title]="p.name+' / '+q.name+': '+m.previous[i][j]+' previous, '+m.counts[i][j]+' in this view'">
-                    {{m.counts[i][j]}}@if(m.counts[i][j]!==m.previous[i][j]){<small>{{m.counts[i][j]>m.previous[i][j]?'+':''}}{{m.counts[i][j]-m.previous[i][j]}}</small>}
-                  </td>}}
-                <td class="total">{{m.totals[i]}}</td></tr>}</tbody>
-            </table>
-          </div>
-        }@else{<p>No permanent pairs in this selection.</p>}
-      }@else{
-        <p>{{m.summary.total-m.baseline.total}} encounters added · Highest count {{m.baseline.maximum}} → {{m.summary.maximum}} ·
-          Combinations grouped 3+ times {{m.baseline.threeOrMore}} → {{m.summary.threeOrMore}}</p>
-      }
-      @if(m.includesDraft && repeats.length){@if(m.review){<p>{{m.review}}</p>}<details><summary>{{repeats.length}} repeated combinations at {{threshold}} or more encounters</summary>
-        <ul>@for(r of repeats;track $index){<li>{{r.a}} and {{r.b}} · {{r.previous}} → {{r.count}}</li>}</ul></details>}
-    }
-  </section>
+  }
 } @else if(error){<p role="alert">{{error}}</p>}

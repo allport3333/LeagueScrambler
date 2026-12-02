@@ -59,15 +59,7 @@ export class SchedulingComponent {
   availability: Record<number, string[]> = {};
   capacity: Record<string, number[]> = {};
   rows: DraftCourt[] = [];
-  readonly positive = (id:number) => id > 0;
-  improveRows = new Set<DraftCourt>();
   get matrixDraft() { return this.week?.status === 'Draft' ? JSON.stringify(this.rows.map(r => ({number:r.number,slot:r.slot,ids:r.ids}))) : ''; }
-  toggleImprove(row: DraftCourt, checked: boolean) { if (checked) this.improveRows.add(row); else this.improveRows.delete(row); }
-  improve() {
-    if (new Set(this.rows.map(key)).size !== this.rows.length) { this.error = 'Choose a different court or time for each assignment.'; return; }
-    const improveCourts = this.rows.filter(r => this.improveRows.has(r)).map(r => ({number:r.number,slot:r.slot}));
-    return this.save('improve-encounters',{assignments:this.edits(),improveCourts},5);
-  }
   positions = [0, 1, 2, 3];
   purposes = ['Seeding', 'Position', 'Split', 'Interdivision', 'Playoff'];
   titles = ['Select League Week', 'Review Pair Availability', 'Review Courts and Round', 'Generate Suggested Schedule', 'Review Assignments', 'Review and Publish'];
@@ -168,7 +160,6 @@ export class SchedulingComponent {
     ++this.previewVersion;
     this.confirmedAvailable = this.schedulable = null;
     this.previewMessage = '';
-    this.improveRows.clear();
     this.availability = structuredClone(this.week?.availability ?? {});
     const openings = this.week?.openCourts;
     this.capacity = Object.fromEntries(this.slots.map(t => [t,this.numbers.filter(n=>!openings || openings[t]?.includes(n))]));
@@ -259,7 +250,7 @@ export class SchedulingComponent {
       this.data = view;
       this.restore();
       this.go(next);
-      this.message = action === 'improve-encounters' ? 'Reviewed the selected courts and saved the best arrangement found.' : action === 'publish' ? 'Schedule published.' : stayed ? 'Draft saved.' : '';
+      this.message = action === 'publish' ? 'Schedule published.' : stayed ? 'Draft saved.' : '';
     } catch (e) { if (token === this.generation) this.error = this.failure(e); }
     finally { if (token === this.generation) this.busy = false; }
   }
