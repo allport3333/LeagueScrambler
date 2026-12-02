@@ -793,6 +793,11 @@ export class SignInComponent implements OnInit {
             return;
         }
         const leagueId = Number(this.route.snapshot.queryParamMap.get('leagueId'));
+        const pairsReturn = this.route.snapshot.queryParamMap.get('pairsReturn');
+        if (['workspace','management'].includes(pairsReturn) && this.routeDate && leagueId > 0) {
+            await this.router.navigate(['/rotating-pairs', leagueId, pairsReturn], {queryParams:{date:this.routeDate, tab:'Participants'}});
+            return;
+        }
         const date = this.route.snapshot.queryParamMap.get('wizardDate');
         if (Number.isSafeInteger(leagueId) && leagueId > 0 && leagueId === this.selectedLeague?.id &&
             date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {

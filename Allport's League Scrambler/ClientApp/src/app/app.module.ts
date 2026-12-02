@@ -214,6 +214,12 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
                     { path: 'league-management', component: WorkspaceRouteComponent, canActivate: [LeagueManagementGuard], canDeactivate: [(component: WorkspaceRouteComponent) => component.canLeave()] }
                 ] },
             { path: 'fetch-data', component: FetchDataComponent },
+            ...['dashboard','workspace','management','standings','schedule'].map(view => ({
+                path: 'rotating-pairs/:leagueId/' + view, data: {view},
+                canActivate: ['workspace','management'].includes(view) ? [nightManagementGuard] : [],
+                canDeactivate: [(component: import('./rotating-pairs/rotating-pairs.component').RotatingPairsComponent) => component.canLeave()],
+                loadComponent: () => import('./rotating-pairs/rotating-pairs.component').then(m => m.RotatingPairsComponent)
+            })),
             { path: 'ladder/:leagueId/play', component: LadderComponent, data: {playerView: 'Ladder Standings'} },
             { path: 'ladder/:leagueId/play/results', component: LadderComponent, data: {playerView: 'Results'}, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },
             { path: 'ladder/:leagueId/play/games', component: LadderComponent, data: {playerView: 'Weekly Games'}, runGuardsAndResolvers: 'paramsOrQueryParamsChange' },

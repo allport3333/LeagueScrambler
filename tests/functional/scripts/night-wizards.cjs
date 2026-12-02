@@ -174,13 +174,13 @@ withPickupTestHost(async origin => {
         assert.match((await overCapacity.json()).message,/Only 1 courts/);
         const savedConfiguration = JSON.parse(beforeDraw.configuration);
         savedConfiguration.players[0].bye = true;
-        const changed = await json(api('put',kqRoot+'/'+today,{version:beforeDraw.version,step:6,
+        const updatedDraw = await json(api('put',kqRoot+'/'+today,{version:beforeDraw.version,step:6,
             configuration:JSON.stringify(savedConfiguration),complete:false}));
-        const illegalBye = await api('post',kqRoot+'/'+today+'/scrambles',{requestId:randomUUID(),version:changed.version,
+        const illegalBye = await api('post',kqRoot+'/'+today+'/scrambles',{requestId:randomUUID(),version:updatedDraw.version,
             expectedRounds:5,teams:[members.slice(1,4),members.slice(4)],byes:[members[0]],avoidScrambles:[],allowRepeats:false});
         assert.equal(illegalBye.status(),409);
         assert.match((await illegalBye.json()).message,/bye rules/);
-        await json(api('put',kqRoot+'/'+today,{version:changed.version,step:6,configuration:beforeDraw.configuration,complete:false}));
+        await json(api('put',kqRoot+'/'+today,{version:updatedDraw.version,step:6,configuration:beforeDraw.configuration,complete:false}));
         await page.reload({waitUntil:'domcontentloaded'}); await step(6);
         await capture('king-queen-history',1440);
         await expect(page.getByRole('checkbox',{name:'Prioritize fewer previous teammates',exact:true})).toBeVisible();

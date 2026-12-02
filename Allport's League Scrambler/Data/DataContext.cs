@@ -164,7 +164,7 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<LeagueType>().Property(e => e.IsActive).HasDefaultValue(true);
             modelBuilder.Entity<LeagueType>().Property(e => e.Format).HasDefaultValue(LeagueFormat.TeamPlayAndKingQueen);
             modelBuilder.Entity<LeagueType>().ToTable(table => table.HasCheckConstraint("CK_LeagueType_Format",
-                "[Format] BETWEEN 0 AND 4 AND (EventTypeId = 1 OR [Format] = 0)"));
+                "[Format] BETWEEN 0 AND 5 AND (EventTypeId = 1 OR [Format] = 0)"));
             modelBuilder.Entity<EventType>().ToTable("EventType", "dbo");
             var tournament = modelBuilder.Entity<TournamentConfiguration>().ToTable("TournamentConfiguration", "dbo");
             tournament.HasKey(details => details.LeagueId);

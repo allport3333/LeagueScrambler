@@ -29,6 +29,7 @@ import { LeagueFormat } from '../data-models/league-format';
     standalone: false
 })
 export class HomeComponent implements OnInit {
+    readonly rotatingFormat = LeagueFormat.RotatingPairs;
     readonly ladderFormat = LeagueFormat.IndividualLadder;
     @ViewChild('claimProfileDialog', { static: true }) claimProfileDialog: TemplateRef<unknown>;
     loginEmail: string = '';

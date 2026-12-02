@@ -31,6 +31,11 @@ namespace Allport_s_League_Scrambler.Security
         {
             var format = await context.Leagues.Where(league => league.ID == leagueId)
                 .Select(league => league.Format).FirstOrDefaultAsync();
+            if (format == LeagueFormat.RotatingPairs)
+            {
+                var (_, season) = await RotatingPairsStore.Read(context, leagueId);
+                return season.Settings.SignIn ? season.Weeks.Where(w => w.Status == "Published").Select(w => w.Date).Order().ToArray() : [];
+            }
             if (format == LeagueFormat.IndividualLadder)
                 return (await LadderCalendar.Read(context, leagueId)).Where(entry => !entry.Canceled)
                     .Select(entry => entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Distinct().Order().ToArray();
@@ -50,6 +55,14 @@ namespace Allport_s_League_Scrambler.Security
         public static async Task<LeagueAttendanceAvailability> ForDate(DataContext context, int leagueId,
             DateTime now, DateTime date, bool canManage)
         {
+            if (await context.Leagues.AnyAsync(l => l.ID == leagueId && l.Format == LeagueFormat.RotatingPairs))
+            {
+                var (_, season) = await RotatingPairsStore.Read(context, leagueId);
+                var selected = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                bool available = season.Settings.SignIn && season.Weeks.Any(w => w.Date == selected && w.Status == "Published");
+                return new("dated", !available ? "Sign in requires an enabled, published Rotating Pairs week." :
+                    canManage || date.Date == now.Date ? null : "An organizer can update attendance for this date.", selected, selected);
+            }
             if (now.Date == date.Date) return await Read(context, leagueId, now);
             var day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             return new("dated", canManage ? null : "An organizer can update attendance for this date.", day, day);
@@ -66,7 +79,10 @@ namespace Allport_s_League_Scrambler.Security
             var legacyLock = saved == null && await context.LeagueSignInLocked
                 .AnyAsync(s => s.LeagueId == leagueId && s.SignInLocked);
             var fallback = Resolve(day, saved, legacyLock, now);
-            if (!await context.Leagues.AnyAsync(league => league.ID == leagueId && league.Format == LeagueFormat.IndividualLadder))
+            var format = await context.Leagues.Where(l => l.ID == leagueId).Select(l => l.Format).FirstOrDefaultAsync();
+            if (format == LeagueFormat.RotatingPairs)
+                return await ForDate(context, leagueId, now, now.Date, false);
+            if (format != LeagueFormat.IndividualLadder)
             {
                 if (fallback.Mode != "automatic") return fallback;
                 var dates = await ScheduledDates(context, leagueId);

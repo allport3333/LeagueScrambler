@@ -1,0 +1,198 @@
+:host {
+  display: block;
+  color: var(--hub-text, inherit);
+}
+main {
+  max-width: 74rem;
+  margin: auto;
+  padding: 1rem;
+  text-align: center;
+}
+header,
+section,
+article,
+details {
+  border: 1px solid var(--hub-border, #c9d4df);
+  border-radius: 0.6rem;
+  padding: 0.85rem;
+  background: var(--hub-surface, Canvas);
+  margin: 0.65rem auto;
+}
+header p,
+h1,
+h2,
+h3,
+h4 {
+  margin: 0.35rem auto;
+}
+header p {
+  font-weight: 600;
+}
+nav,
+.toolbar,
+.pair-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.7rem auto;
+}
+nav [aria-current='page'] {
+  background: var(--hub-section, #e3edf6);
+  font-weight: 700;
+}
+fieldset {
+  min-width: 0;
+  padding: 0;
+  border: none;
+}
+button,
+a {
+  max-width: 100%;
+}
+label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  font-weight: 550;
+}
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.35rem;
+  font: inherit;
+  color: inherit;
+  background: var(--hub-surface, Canvas);
+  border: 1px solid var(--hub-border, #aebcca);
+  border-radius: 0.3rem;
+}
+.fields {
+  max-width: 52rem;
+  margin: 0.8rem auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.65rem;
+}
+.fields label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+}
+.fields label:has([type='checkbox']) {
+  flex-direction: row;
+  align-items: center;
+}
+details {
+  max-width: 65rem;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.availability,
+.allocation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  padding: 0.35rem;
+  border-bottom: 1px solid var(--hub-border, #ccd8df);
+}
+.rotations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.6rem;
+}
+.rotation {
+  min-width: 0;
+}
+.rotation th:first-child {
+  width: 60%;
+  overflow-wrap: anywhere;
+}
+.rotation input {
+  width: 100%;
+  text-align: center;
+  padding: 0.3rem 0.1rem;
+}
+.win {
+  font-weight: 750;
+  color: var(--hub-success, #23713d);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.4rem auto;
+}
+th,
+td {
+  padding: 0.38rem;
+  border: 1px solid var(--hub-border, #ccd7e0);
+}
+thead {
+  background: var(--hub-section, #e9eff6);
+}
+td,
+th {
+  overflow-wrap: anywhere;
+}
+.table-scroll {
+  max-width: 65rem;
+  margin: auto;
+  overflow: auto;
+}
+.table-scroll table {
+  min-width: 32rem;
+}
+.link {
+  background: none;
+  border: none;
+  color: var(--hub-link, #245f94);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.pair-list span {
+  padding: 0.3rem 0.6rem;
+}
+.notes {
+  white-space: pre-line;
+}
+p[role='alert'] {
+  font-weight: 600;
+}
+section:fullscreen {
+  overflow: auto;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  box-sizing: border-box;
+  font-size: 1.4rem;
+}
+@media (max-width: 550px) {
+  main {
+    padding: 0.45rem;
+  }
+  section,
+  article,
+  details {
+    padding: 0.55rem;
+  }
+  nav {
+    gap: 0.15rem;
+  }
+  .toolbar label {
+    max-width: 100%;
+  }
+  th,
+  td {
+    padding: 0.3rem 0.18rem;
+  }
+}

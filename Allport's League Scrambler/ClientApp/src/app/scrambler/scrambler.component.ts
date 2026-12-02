@@ -3417,7 +3417,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                         this.createdLeagueId = created.id;
                         this.leaguesAvailable = leagues;
                         this.leagueService.setSelectedLeague(created.id);
-                        if (created.eventTypeId === 2) this.router.navigate(['/tournament', created.id]);
+                        if (leagues.find(league => league.id === created.id)?.format === LeagueFormat.RotatingPairs) this.router.navigate(['/rotating-pairs', created.id, 'management']);
+                        else if (created.eventTypeId === 2) this.router.navigate(['/tournament', created.id]);
                     },
                     error: () => {
                         this.leagueCreationPending = false;

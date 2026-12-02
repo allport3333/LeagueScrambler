@@ -1,0 +1,105 @@
+export interface Pair {
+  id: number;
+  name: string;
+  first: number;
+  second: number;
+  active: boolean;
+}
+export interface Player {
+  id: number;
+  name: string;
+  male: boolean;
+}
+export interface Settings {
+  courts: number;
+  slots: string[];
+  seedingWeeks: number;
+  target: number;
+  signIn: boolean;
+  substitutes: boolean;
+  reportAvailability: boolean;
+  starts: string;
+  ends: string;
+  guidelines: string;
+}
+export interface Seat {
+  pairId: number;
+  first: number;
+  second: number;
+  division: string;
+  name: string;
+}
+export interface Game {
+  kind: string;
+  left: number | null;
+  right: number | null;
+  awards?: Record<number, { points: number; won: boolean | null }>;
+}
+export interface Court {
+  number: number;
+  slot: string;
+  seats: Seat[];
+  games: (Game | null)[];
+  protected: boolean;
+  replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
+}
+export interface Week {
+  date: string;
+  purpose: string;
+  status: string;
+  courts: Court[];
+  availability: Record<number, string[]>;
+  openCourts?: Record<string, number[]>;
+  target: number;
+}
+export interface Rotation {
+  left: number[];
+  right: number[];
+}
+export interface Standing {
+  id: number;
+  name: string;
+  rank: number;
+  tie: string;
+  division: string;
+  points: number;
+  wins: number;
+  losses: number;
+  average: number;
+  winPercent: number;
+  games: number;
+  sessionAverage: number;
+  best: number;
+  history: {
+    date: string;
+    court: number;
+    slot: string;
+    games: number;
+    points: number;
+    wins: number;
+    losses: number;
+  }[];
+}
+export interface View {
+  attendance: Record<string, number[]>;
+  ownPairs: number[];
+  playDay: string;
+  revision: number;
+  canManage: boolean;
+  leagueName: string;
+  players: Player[];
+  played: number | null;
+  season: {
+    settings: Settings;
+    pairs: Pair[];
+    weeks: Week[];
+    divisions: { effective: string; gold: number[]; silver: number[] }[];
+  };
+  standings: Standing[];
+  seeding: Standing[];
+  cards: { date: string; number: number; slot: string; rotations: Rotation[] }[];
+  audit: { revision: number; action: string; reason: string; actorId: number; changedUtc: string }[];
+}
+export const blankPair = (): Pair => ({ id: 0, name: '', first: null, second: null, active: true });
+export const blankGame = (): Game => ({ kind: 'Ordinary', left: null, right: null });
+export const courtKey = (c: Court) => c.slot + '/' + c.number;

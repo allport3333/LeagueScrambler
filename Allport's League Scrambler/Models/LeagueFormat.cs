@@ -7,6 +7,7 @@ namespace Allport_s_League_Scrambler.Models
         TeamPlayOnly = 1,
         KingQueenOnly = 2,
         IndividualLadder = 3,
-        Casual = 4
+        Casual = 4,
+        RotatingPairs = 5
     }
 }

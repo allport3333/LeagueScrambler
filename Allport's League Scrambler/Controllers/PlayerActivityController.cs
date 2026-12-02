@@ -30,7 +30,22 @@ public sealed partial class PlayerActivityController : ControllerBase
                 .Select(row => row.Id).ToArray(),
             leagues.Where(row => row.Format is LeagueFormat.TeamPlayAndKingQueen or LeagueFormat.TeamPlayOnly)
                 .Select(row => row.Id).ToArray()) : null;
-        return Ok(new { activities = items, legacyPickupDates, seasons });
+        var pairs = new Dictionary<int, object>();
+        var playedLeagues = new HashSet<int>();
+        foreach (var league in items.Where(l => performance && l.Format == LeagueFormat.RotatingPairs && RotatingPairsController.CanView(User, db, l.Id)))
+        {
+            var (_, season) = await RotatingPairsStore.Read(db, league.Id);
+            var pairIds = season.Pairs.Where(p => p.First == playerId || p.Second == playerId ||
+                (season.FormerMembers.GetValueOrDefault(p.Id)?.Contains(playerId) ?? false)).Select(p => p.Id)
+                .Concat(season.Weeks.SelectMany(w => w.Courts).SelectMany(c => c.Seats)
+                    .Where(s => s.First == playerId || s.Second == playerId).Select(s => s.PairId)).ToHashSet();
+            var played = RotatingPairsStore.Played(season, playerId);
+            if (played > 0) playedLeagues.Add(league.Id);
+            pairs[league.Id] = new { played,
+                teams = season.Standings().Where(s => pairIds.Contains(s.Id)).Select(s => new {s.Name,s.Rank,s.Points,s.Games}) };
+        }
+        var activities = items.Select(row => playedLeagues.Contains(row.Id) ? row with { Participated = true } : row);
+        return Ok(new { activities, legacyPickupDates, seasons, pairs });
     }
 
     private static async Task<(ActivityHistoryItem[] Items, int LegacyPickupDates)> ActivityHistory(

@@ -1,0 +1,124 @@
+using Allport_s_League_Scrambler.Services;
+using static Allport_s_League_Scrambler.Services.RotatingPairsSeason;
+
+internal static class RotatingPairsChecks
+{
+    internal static void Run()
+    {
+        void Check(bool ok, string why)
+        {
+            if (!ok) throw new Exception(why);
+        }
+        void Reject(Action change)
+        {
+            try { change(); }
+            catch (ArgumentException) { return; }
+            throw new Exception("Expected validation failure");
+        }
+        var season = new RotatingPairsSeason();
+        var roster = Enumerable.Range(1, 56).ToDictionary(p => p, p => p % 2 == 1);
+        void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, roster);
+        for (int p = 1; p <= 28; p++) Apply(new() { Action = "pair", Pair = new(0, "Pair " + p, p * 2 - 1, p * 2, true) });
+        Reject(() => Apply(new() { Action = "pair", Pair = new(0, "Conflict", 1, 4, true) }));
+        Apply(new() { Action = "settings", Settings = season.Settings with { Courts = 7, Starts = "2027-01-04", Ends = "2027-02-22", Substitutes = true } });
+        Apply(new() { Action = "calendar", PlayDay = "Monday" });
+        Check(season.Weeks.Count == 8 && season.Weeks.Count(w => w.Purpose == "Seeding") == 4, "Weekly calendar");
+        var week = season.Weeks[0];
+        void Act(string action) => Apply(new() { Action = action, Date = week.Date });
+        Apply(new() { Action = "availability", Date = week.Date, Availability = new() { [25] = ["20:30"], [26] = ["20:30"], [27] = ["20:30"], [28] = ["20:30"] } });
+        Act("suggest");
+        Check(week.Courts.Count == 7 && week.Courts.Single(c => c.Slot == "20:30").Seats.All(s => s.PairId >= 25), "Time slot restriction");
+        Act("publish");
+        var court = week.Courts[0];
+        var ids = court.Seats.Select(s => s.PairId).ToArray();
+        var rotations = Rotations(ids);
+        Check(rotations.Length == 3 && ids.All(id => rotations.SelectMany(r => (r.Left.Contains(id) ? r.Left : r.Right).Except([id])).Distinct().Count() == 3), "Partnership coverage");
+        Game[] sample = [new(21, 9), new(21, 12), new(20, 21), new(16, 21), new(8, 21), new(14, 21)];
+        void Scores(Court c, Game[] games, string reason = null) => Apply(new() { Action = "scores", Date = week.Date, Confirm = true, Reason = reason, Scores = [new(c.Number, c.Slot, games)] });
+        Scores(court, [new(0, null), null, null, null, null, null]);
+        Check(season.Standings().All(s => s.Games == 0), "Partial results were credited");
+        Reject(() => Act("complete"));
+        Scores(court, sample, "Complete verified scorecard");
+        var expected = new[] { (100, 2, 4), (126, 6, 0), (99, 2, 4), (85, 2, 4) };
+        foreach (var row in season.Standings().Where(s => ids.Contains(s.Id)))
+            Check((row.Points, row.Wins, row.Losses) == expected[Array.IndexOf(ids, row.Id)] && row.Games == 6, "Supplied scorecard");
+        var correction = sample.ToArray();
+        correction[0] = new(21, 0);
+        Reject(() => Scores(court, correction));
+        Scores(court, correction, "Verified zero");
+        Check(season.Standings().Single(r => r.Id == ids[2]).Points == 90, "Losing credits correction");
+        Check(season.Standings().Single(r => r.Id == ids[0]).Points == 100, "Unrelated credits changed");
+        correction[0] = new(null, null, "Forfeit", ids.ToDictionary(id => id, id => new Credit(id == ids[0] ? 12 : 9, id == ids[0])));
+        Scores(court, correction, "Approved split-pair forfeit");
+        Check(season.Standings().Single(r => r.Id == ids[0]).Points == 91, "Awarded credit");
+        Reject(() => Apply(new() { Action = "assignment", Date = week.Date, Court = court.Number, Slot = court.Slot, Ids = ids.Reverse().ToArray() }));
+        var second = week.Courts[1];
+        var original = second.Seats[0].First;
+        Apply(new() { Action = "substitute", Date = week.Date, Court = second.Number, Slot = second.Slot, Reason = "Approved", Replacement = new(original, null, 2, 6, "") });
+        Check(RotatingPairsOperations.Participants(second, 1).Contains(original) && !RotatingPairsOperations.Participants(second, 2).Contains(original), "Mid-session absence");
+        var filling = second.Seats[2].First;
+        var missing = second.Seats[0].Second;
+        var fill = new Replacement(missing, filling, 2, 2, "Approved six-player court", Split: true);
+        void Move(Replacement move) => Apply(new()
+        {
+            Action = "substitute",
+            Date = week.Date,
+            Court = second.Number,
+            Slot = second.Slot,
+            Reason = fill.Reason,
+            Replacement = move
+        });
+        Reject(() => Move(fill with { Split = false }));
+        Reject(() => Move(fill with { FromGame = 3, ThroughGame = 3 }));
+        Move(fill);
+        var six = RotatingPairsOperations.Participants(second, 2);
+        Check(six.Length == 6 && six.Distinct().Count() == 6 && six.Contains(filling) && !six.Contains(missing), "Six-player split participation");
+        Check(RotatingPairsOperations.Participants(second, 3).Length == 7, "Split expired after its approved game");
+        foreach (var c in week.Courts.Skip(1)) Scores(c, sample);
+        var adjusted = sample.ToArray();
+        var pairIds = second.Seats.Select(x => x.PairId).ToArray();
+        adjusted[1] = new Game(21, 12, "Award", pairIds.ToDictionary(id => id,
+            id => new Credit(id == pairIds[0] ? 0 : 21, id != pairIds[0])));
+        Scores(second, adjusted, "Verified raw score and six-player split credits");
+        Check(second.Games[1].Right == 12 && Credits(second.Games[1], Rotations(pairIds)[0])[pairIds[2]].Points == 21,
+            "Raw scores and the split pair's awarded points remain independent");
+        Check(RotatingPairsStore.Played(season, filling) == 6, "Split player should receive one personal game per recorded game");
+        Act("complete");
+        var gold = Enumerable.Range(1, 12).ToArray();
+        void Split(string date, int[] ids) => Apply(new() { Action = "division", Date = date, Ids = ids, Confirm = true, Reason = "Reviewed assignments" });
+        Reject(() => Split("2027-02-01", gold));
+        foreach (var w in season.Weeks.Skip(1).Take(3))
+        {
+            week = w;
+            Act("suggest");
+            Act("publish");
+            foreach (var c in week.Courts) Scores(c, sample);
+            Act("complete");
+        }
+        var baseline = season.Standings().Select(s => (s.Id, s.Points)).ToArray();
+        Split("2027-02-01", gold);
+        week = season.Weeks.First(w => w.Purpose == "Split");
+        Act("suggest");
+        Check(week.Courts.Count == 7 && week.Courts.All(c => c.Seats.Select(s => s.Division).Distinct().Count() == 1), "12/16 split");
+        Split("2027-02-02", Enumerable.Range(1, 16).ToArray());
+        Check(season.Divisions.Last().Silver.Length == 12 && baseline.SequenceEqual(season.Standings().Select(s => (s.Id, s.Points))), "Division change altered results");
+        var tie = season.Standings().First(s => s.Tie != null).Tie;
+        var ordered = season.Standings().Where(s => s.Tie == tie).Select(s => s.Id).Reverse().ToArray();
+        Apply(new() { Action = "rolloff", Tie = tie, Ids = ordered, Reason = "Physical roll-off" });
+        Check(season.Standings().Where(s => s.Tie == tie).Select(s => s.Id).SequenceEqual(ordered), "Physical roll-off order");
+        week = season.Weeks.Last();
+        Apply(new() { Action = "capacity", Date = week.Date, OpenCourts = new() { ["20:30"] = [2] } });
+        Act("suggest");
+        Check(week.Courts.Single().Number == 2 && week.Courts.Single().Slot == "20:30", "Week-specific court availability");
+        var playoff = week.Courts.Single();
+        var playoffIds = playoff.Seats.Select(s => s.PairId).ToArray();
+        Apply(new() { Action = "capacity", Date = week.Date, OpenCourts = new() { ["20:30"] = [2, 3] } });
+        Apply(new() { Action = "assignment", Date = week.Date, FromDate = week.Date, FromSlot = "20:30", FromCourt = 2, Slot = "20:30", Court = 3, Ids = playoffIds });
+        Check(week.Courts.Single().Number == 3, "Atomic court reschedule");
+        Act("publish");
+        Scores(week.Courts.Single(), sample);
+        Act("complete");
+        Check(week.Status == "Complete" && season.Standings().Sum(r => r.Games) == baseline.Length * 4 * 6 + 24, "Explicit playoff results");
+        Console.WriteLine("Rotating pairs scoring, adjustments, mixed rosters, calendar, availability, court protection, 28-pair division changes, playoffs and roll-offs passed.");
+    }
+}

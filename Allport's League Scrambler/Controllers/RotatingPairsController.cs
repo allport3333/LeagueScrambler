@@ -1,0 +1,130 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Allport_s_League_Scrambler.Data;
+using Allport_s_League_Scrambler.Services;
+using Allport_s_League_Scrambler.Security;
+using Allport_s_League_Scrambler.Models;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Allport_s_League_Scrambler.Controllers;
+
+[Authorize, ApiController, Route("api/leagues/{leagueId:int}/rotating-pairs")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class RotatingPairsController : ControllerBase
+{
+    public sealed record PlayerRow(int Id, string Name, bool Male);
+    public sealed record RevisionRow(int Revision, string Action, string Reason, DateTime ChangedUtc, int ActorId);
+    private static Task<PlayerRow[]> Roster(DataContext db, int leagueId) => db.Players.AsNoTracking()
+        .Where(p => db.PlayersLeagues.Any(m => m.LeagueID == leagueId && m.PlayerID == p.Id))
+        .OrderBy(p => p.LastName).ThenBy(p => p.FirstName).Select(p => new PlayerRow(p.Id, p.FirstName + " " + p.LastName, p.IsMale)).ToArrayAsync();
+    internal static bool CanView(System.Security.Claims.ClaimsPrincipal user, DataContext db, int leagueId) =>
+        LeagueAccess.CanManage(user, db, leagueId) || LeagueAccess.TryGetAccountId(user, out var actor) &&
+            db.UsersPlayer.Any(u => u.UserId == actor && db.PlayersLeagues.Any(p => p.LeagueID == leagueId && p.PlayerID == u.PlayerId));
+    [HttpGet]
+    public async Task<IActionResult> ViewSeason(int leagueId, int? revision = null, int? playerId = null)
+    {
+        await using var db = new DataContext();
+        if (!CanView(User, db, leagueId)) return Forbid();
+        var league = await db.Leagues.AsNoTracking().SingleOrDefaultAsync(l => l.ID == leagueId && l.Format == LeagueFormat.RotatingPairs);
+        if (league == null) return NotFound();
+        bool manager = LeagueAccess.CanManage(User, db, leagueId);
+        if (revision.HasValue && !manager) return Forbid();
+        var (version, s) = await RotatingPairsStore.Read(db, leagueId, revision);
+        if (revision.HasValue && revision != version) return NotFound();
+        var linked = LeagueAccess.TryGetAccountId(User, out var viewer) ? await db.UsersPlayer.Where(x => x.UserId == viewer).Select(x => x.PlayerId).ToArrayAsync() : [];
+        var ownPairs = s.Pairs.Where(p => p.Active && (linked.Contains(p.First) || linked.Contains(p.Second))).Select(p => p.Id).ToArray();
+        if (!manager)
+        {
+            foreach (var w in s.Weeks)
+            {
+                if (w.Status == "Draft") w.Courts.RemoveAll(c => !c.HasResults);
+                w.Availability = w.Availability.Where(a => ownPairs.Contains(a.Key)).ToDictionary();
+                foreach (var c in w.Courts) c.Replacements = c.Replacements.Select(r => r with { Reason = null }).ToList();
+            }
+        }
+        var audit = manager ? await db.Database.SqlQuery<RevisionRow>($@"SELECT Revision,Action,Reason,ChangedUtc,ActorId FROM dbo.RotatingPairsRevision
+            WHERE LeagueId={leagueId} ORDER BY Revision DESC").ToArrayAsync() : [];
+        var cards = s.Weeks.SelectMany(w => w.Courts.Where(c => c.Seats.Length == 4).Select(c => new
+        {
+            w.Date,
+            c.Number,
+            c.Slot,
+            Rotations = RotatingPairsSeason.Rotations(c.Seats.Select(x => x.PairId).ToArray())
+        })).ToArray();
+        var playDay = await db.LeagueSettings.Where(v => v.LeagueId == leagueId && v.SettingName == "dayOfLeague")
+            .OrderBy(v => v.LeagueSettingsId).Select(v => v.SettingValue).FirstOrDefaultAsync() ?? "Monday";
+        var attendance = manager && s.Settings.SignIn && !revision.HasValue
+            ? (await db.PlayerSignIn.AsNoTracking().Where(x => x.LeagueId == leagueId)
+                .Select(x => new { Date = x.DateTime.Date, x.PlayerId }).Distinct().ToListAsync())
+                .GroupBy(x => x.Date.ToString("yyyy-MM-dd")).ToDictionary(g => g.Key, g => g.Select(x => x.PlayerId).ToArray())
+            : new();
+        return Ok(new
+        {
+            attendance,
+            ownPairs,
+            playDay,
+            league.LeagueName,
+            revision = version,
+            canManage = manager && !revision.HasValue,
+            season = s,
+            players = await Roster(db, leagueId),
+            standings = s.Standings(),
+            seeding = s.Standings(seeding: true),
+            cards,
+            audit,
+            played = playerId.HasValue ? (int?)RotatingPairsStore.Played(s, playerId.Value) : null
+        });
+    }
+    [HttpGet("guidelines")]
+    public async Task<IActionResult> Guidelines(int leagueId)
+    {
+        await using var db = new DataContext();
+        if (!CanView(User, db, leagueId)) return Forbid();
+        if (!await db.Leagues.AnyAsync(l => l.ID == leagueId && l.Format == LeagueFormat.RotatingPairs)) return NotFound();
+        return File(typeof(RotatingPairsController).Assembly.GetManifestResourceStream("RotatingPairsGuidelines.pdf"), "application/pdf");
+    }
+    [HttpPost, SameOrigin]
+    public async Task<IActionResult> Change(int leagueId, PairsCommand command)
+    {
+        await using var db = new DataContext();
+        if (!LeagueAccess.TryGetAccountId(User, out int actor)) return Forbid();
+        var manage = LeagueAccess.CanManage(User, db, leagueId);
+        if (!manage && (command.Action != "availability" || !CanView(User, db, leagueId))) return Forbid();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var resource = "LeagueScrambler:MatchupScores:" + leagueId;
+        await db.Database.ExecuteSqlInterpolatedAsync($@"DECLARE @result int; EXEC @result=sys.sp_getapplock @Resource={resource},
+            @LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=5000; IF @result<0 THROW 51100,'League is busy.',1;");
+        var league = await db.Leagues.SingleOrDefaultAsync(v => v.ID == leagueId && v.Format == LeagueFormat.RotatingPairs);
+        if (league == null) return NotFound();
+        if (!league.IsActive && command.Action != "scores") return Conflict(new { message = "Only audited score corrections are available for an ended season." });
+        if (!league.IsActive && string.IsNullOrWhiteSpace(command.Reason)) return BadRequest(new { message = "A historical correction requires a reason." });
+        var (version, s) = await RotatingPairsStore.Read(db, leagueId);
+        if (!manage)
+        {
+            var linked = await db.UsersPlayer.Where(x => x.UserId == actor).Select(x => x.PlayerId).ToArrayAsync();
+            var own = s.Pairs.Where(p => p.Active && (linked.Contains(p.First) || linked.Contains(p.Second))).Select(p => p.Id);
+            if (!s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
+        }
+        if (version != command.Revision) return Conflict(new { message = "The league changed. Reload and review the latest revision." });
+        try
+        {
+            var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
+            RotatingPairsOperations.Apply(s, command, players);
+        }
+        catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
+        if (command.Action == "settings" && command.PlayDay != null)
+        {
+            if (!Enum.GetNames<DayOfWeek>().Contains(command.PlayDay)) return BadRequest(new { message = "Choose a recurring play day." });
+            var day = await db.LeagueSettings.FirstOrDefaultAsync(x => x.LeagueId == leagueId && x.SettingName == "dayOfLeague");
+            if (day == null) { day = new LeagueSettings { LeagueId = leagueId, SettingName = "dayOfLeague" }; db.LeagueSettings.Add(day); }
+            day.SettingValue = command.PlayDay;
+            await db.SaveChangesAsync();
+        }
+        await RotatingPairsStore.Append(db, leagueId, actor, version + 1, command, s);
+        await tx.CommitAsync();
+        return Ok(new { revision = version + 1 });
+    }
+}

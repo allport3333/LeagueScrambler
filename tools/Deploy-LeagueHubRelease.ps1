@@ -153,6 +153,7 @@ SELECT name FROM (VALUES
  ('017-HistoricalActivityClassification.sql',CASE WHEN OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL THEN 1 ELSE 0 END),
  ('018-HistoricalEventClosure.sql',CASE WHEN OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THEN 1 ELSE 0 END),
  ('019-PickupSeries.sql',CASE WHEN COL_LENGTH('dbo.PickupSession','SeriesId') IS NULL OR OBJECT_ID('dbo.PickupScoreRevision','U') IS NULL OR COL_LENGTH('dbo.PickupSeriesPlayer','DisplayName') IS NULL THEN 1 ELSE 0 END),
+ ('021-RotatingPairs.sql',CASE WHEN OBJECT_ID('dbo.RotatingPairsRevision','U') IS NULL THEN 1 ELSE 0 END),
  ('020-PickupSeriesRegistration.sql',CASE WHEN COL_LENGTH('dbo.PickupSeries','RegistrationEnabled') IS NULL OR COL_LENGTH('dbo.PickupRegistration','SeriesRsvp') IS NULL THEN 1 ELSE 0 END),
  ('002-team-score-corrections.sql',CASE WHEN COL_LENGTH('dbo.LeagueTeamScore','GameNumber') IS NULL
    OR COL_LENGTH('dbo.LeagueTeamScore','CorrectionVersion') IS NULL OR OBJECT_ID('dbo.LeagueTeamScoreCorrection','U') IS NULL THEN 1 ELSE 0 END)
@@ -171,7 +172,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|020)-|002-team-score-corrections\.sql$)' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[01])-|002-team-score-corrections\.sql$)' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $pickupConversion = if ($SaturdayPickupOrganizerId) {
     (Resolve-Path -LiteralPath (Join-Path $root 'migrations\Convert-SaturdayPickupSeries.sql')).Path

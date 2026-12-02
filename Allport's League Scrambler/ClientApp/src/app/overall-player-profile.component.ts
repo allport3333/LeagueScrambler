@@ -61,7 +61,8 @@ interface Activity {
     hasFixedTeams?: boolean;
 }
 
-interface ActivityHistory { activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
+interface PairsHistory { played: number; teams: {name: string; rank: number; points: number; games: number}[]; }
+interface ActivityHistory { pairs?: Record<number, PairsHistory>; activities: Activity[]; legacyPickupDates: number; seasons?: SeasonPerformance[]; }
 
 interface PickupHistory {
     id: string;
@@ -174,7 +175,15 @@ interface PickupHistory {
                       }
                       @if (league.scoredRounds) { <small>{{ league.scoredRounds }} scored K/Q rounds</small> }
                     }
-                    <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId()]" [queryParams]="{seasonLeague: league.id}">View Season Stats</a>
+                    @if (league.format === rotating) {
+                      @if (pairsHistory()[league.id]; as result) {
+                        @for (pair of result.teams; track $index) { <p>{{ pair.name }} · {{ pair.points }} pair points @if (pair.games) { · Rank {{ pair.rank }} }</p> }
+                        <p>{{ result.played }} verified individual games</p>
+                        <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'standings']" [queryParams]="{player: playerId()}">View Rotating Pairs Results</a>
+                      }
+                    } @else {
+                      <a mat-stroked-button [routerLink]="['/player-stats-tabs', playerId()]" [queryParams]="{seasonLeague: league.id}">View Season Stats</a>
+                    }
                   </article>
                 }
                 @for (finish of archive(); track finish.slug + ':' + finish.division) {
@@ -271,6 +280,8 @@ export class OverallPlayerProfileComponent {
     readonly formats = leagueFormatLabels;
     readonly playerId = signal(0);
     readonly profile = signal<{firstName: string; lastName: string; gender?: string} | null>(null);
+    readonly pairsHistory = signal<Record<number, PairsHistory>>({});
+    readonly rotating = 5;
     readonly leagues = signal<Activity[]>([]);
     readonly tournaments = signal<Activity[]>([]);
     readonly legacyPickups = signal<Activity[]>([]);
@@ -544,6 +555,7 @@ export class OverallPlayerProfileComponent {
                         this.loadStandings(tournaments, id),
                         this.load('events', () => activity(1), history => {
                             const entries = history.activities.filter(event => event.activityType === 1);
+                            this.pairsHistory.set(history.pairs ?? {});
                             this.leagues.set(entries);
                             this.seasons.set(history.seasons ?? []);
                             leagues.next([...entries].sort((a, b) => Number(!!b.kingQueenFinal) - Number(!!a.kingQueenFinal)));

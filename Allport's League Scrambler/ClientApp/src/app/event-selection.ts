@@ -32,6 +32,7 @@ export function isHistoricalEvent(event: Leagues, now: Date): boolean {
 
 export function eventDestination(router: Router, event: Leagues) {
     const id = event.id;
+    if (event.eventTypeId === 1 && event.format === LeagueFormat.RotatingPairs) return router.createUrlTree(['/rotating-pairs', id, 'schedule']);
     if (event.eventTypeId === 1 && (event.format === LeagueFormat.KingQueenOnly || event.format === LeagueFormat.IndividualLadder))
         return router.createUrlTree(['/'], {queryParams: {leagueId: id}});
     if (event.eventTypeId !== 2) return router.createUrlTree(['/league-dashboard'], {queryParams: {leagueId: id}});

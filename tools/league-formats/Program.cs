@@ -15,6 +15,8 @@ static void Reject<T>(Action work) where T : Exception
 
 Require(new LeagueType().Format == LeagueFormat.TeamPlayAndKingQueen, "Legacy default changed.");
 Require((int)LeagueFormat.Casual == 4, "Casual is the fifth format.");
+Require((int)LeagueFormat.RotatingPairs == 5, "Rotating Pairs must retain its saved format ID.");
+RotatingPairsChecks.Run();
 var random = new Random(217);
 for (var trial = 0; trial < 100; trial++)
 {
@@ -151,4 +153,4 @@ Require(CasualCompetition.Rank(CasualCompetition.Scoring.Lowest, scoresOnly)[0].
 Require(CasualCompetition.Rank(CasualCompetition.Scoring.WinsAndLosses, [new(1, [3], 2), new(2, [3], 0)])[0].PlayerId == 2,
     "Wins and losses rank failed.");
 Reject<ArgumentException>(() => CasualCompetition.Rank(CasualCompetition.Scoring.DiscGolf, scoresOnly, [3, 3]));
-Console.WriteLine("Checked five format IDs, 100 exhaustive court draws, scoring, movement, eight in-memory weeks, and casual rankings.");
+Console.WriteLine("Checked league format IDs, 100 exhaustive court draws, scoring, movement, eight in-memory weeks, and casual rankings.");

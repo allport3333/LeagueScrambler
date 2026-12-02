@@ -1,0 +1,321 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { mkdirSync } = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { chromium, expect } = require('@playwright/test');
+const { withPickupTestHost } = require('../helpers/pickup-test-host.cjs');
+
+async function run(origin, database) {
+  const dev = database === 'LeagueScramblerDev';
+  assert.ok(
+    dev
+      ? origin === 'https://localhost:5027'
+      : database === 'LeagueScramblerPickupTest' && origin === 'https://localhost:5003',
+  );
+  const token = randomUUID().slice(0, 12);
+  const name = 'RP verification ' + token,
+    email = 'rp-' + token + '@example.invalid',
+    password = randomUUID() + 'Aa1!';
+  const memberEmail = 'rp-member-' + token + '@example.invalid';
+  const output = path.join(os.tmpdir(), 'LeagueHub-RotatingPairs-' + token);
+  mkdirSync(output, { recursive: true });
+  const sql = (query) =>
+    execFileSync(
+      'sqlcmd.exe',
+      [
+        '-I',
+        '-S',
+        'lpc:localhost',
+        '-E',
+        '-C',
+        '-d',
+        database,
+        '-b',
+        '-Q',
+        "IF DB_NAME() <> '" + database + "' THROW 51000,'Wrong database',1; " + query,
+      ],
+      { encoding: 'utf8' },
+    );
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' });
+    const page = await context.newPage();
+    const button = (n) => page.getByRole('button', { name: n, exact: true });
+    const post = (url, data, ctx = context) =>
+      ctx.request.post(origin + url, { headers: { Origin: origin }, data });
+    const ok = async (response) => {
+      assert.ok(response.ok(), response.status() + ' ' + (await response.text()).slice(0, 280));
+      return response.json();
+    };
+    await ok(await post('/api/login/register', { email, password, firstName: 'Pairs', lastName: token }));
+    sql(
+      "UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='" +
+        email +
+        "' AND LastName='" +
+        token +
+        "'; IF @@ROWCOUNT<>1 THROW 51000,'Debug target mismatch',1;",
+    );
+    await ok(await post('/api/login/login', { email, password }));
+    await page.goto(origin + '/league-management?view=create');
+    await page.getByLabel('Event Name', { exact: true }).fill(name);
+    await page
+      .locator('select')
+      .filter({ has: page.getByRole('option', { name: 'Rotating Pairs League', exact: true }) })
+      .selectOption({ label: 'Rotating Pairs League' });
+    const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
+    async function capture(view) {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
+            timeout: 3000,
+            message: view + ' at ' + width,
+          })
+          .toBeLessThanOrEqual(width)
+          .catch(async (error) => {
+            console.log(
+              await page.evaluate(() =>
+                [...document.querySelectorAll('main *,nav *')]
+                  .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+                  .slice(0, 20)
+                  .map((e) => [e.tagName, e.className, e.clientWidth]),
+              ),
+            );
+            throw error;
+          });
+        await page.screenshot({ path: path.join(output, view + '-' + width + '.png'), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await capture('creation');
+    const created = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().toLowerCase().includes('/addnewleague/'),
+    );
+    await button('Create League').click();
+    const league = await ok(await created);
+    const id = league.id;
+    await expect(page).toHaveURL(new RegExp('/rotating-pairs/' + id + '/management'));
+    await expect(page.getByRole('heading', { name: 'Permanent pairs', exact: true })).toBeVisible();
+    const endpoint = '/api/leagues/' + id + '/rotating-pairs';
+    const read = async () => ok(await context.request.get(origin + endpoint));
+    let revision = (await read()).revision;
+    const change = async (action, fields = {}) => {
+      const res = await ok(await post(endpoint, { revision, action, ...fields }));
+      revision = res.revision;
+    };
+    const members = [];
+    for (let i = 0; i < 10; i++) {
+      const player = await ok(
+        await post('/api/ScrambleData/AddPlayer/' + encodeURIComponent(name), {
+          firstName: 'RP ' + String(i + 1),
+          lastName: token,
+          gender: i % 2 ? 'Female' : 'Male',
+          isMale: i % 2 === 0,
+        }),
+      );
+      members.push(player.id);
+    }
+    const names = ['Zac / Sami', 'Todd / Crissey', 'Aaron / Danielle', 'Mike T / Alana'];
+    for (let i = 0; i < 4; i++)
+      await change('pair', {
+        pair: { id: 0, name: names[i], first: members[2 * i], second: members[2 * i + 1], active: true },
+      });
+    let state = await read();
+    await change('settings', {
+      settings: {
+        ...state.season.settings,
+        seedingWeeks: 1,
+        substitutes: true,
+        signIn: true,
+        reportAvailability: true,
+      },
+    });
+    const date = '2027-01-04';
+    await change('week', { date, purpose: 'Seeding' });
+    await change('capacity', { date, openCourts: { '19:00': [1], '20:30': [] } });
+    await change('suggest', { date });
+    await page.reload();
+    await capture('roster');
+    await button('Schedule').click();
+    await capture('builder');
+    await page.setViewportSize({width:1920,height:1080});
+    await button('Fullscreen').click();
+    await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
+    await page.screenshot({path:path.join(output,'schedule-tv-1080p.png')});
+    await page.evaluate(()=>document.exitFullscreen());
+    await page.goto(origin+'/rotating-pairs/'+id+'/dashboard');
+    await expect(page.getByRole('heading',{name:'Season overview'})).toBeVisible();
+    const race = { revision, action: 'publish', date };
+    const attempts = await Promise.all([post(endpoint, race), post(endpoint, race)]);
+    assert.deepEqual(attempts.map((r) => r.status()).sort(), [200, 409]);
+    revision++;
+    await change('substitute', {
+      date,
+      court: 1,
+      slot: '19:00',
+      reason: 'Approved for game 6',
+      replacement: { original: members[0], player: members[8], fromGame: 6, throughGame: 6 },
+    });
+    await change('substitute', {
+      date, court: 1, slot: '19:00', reason: 'Approved split on the same court for game 2',
+      replacement: { original: members[4], player: members[2], fromGame: 2, throughGame: 2, split: true },
+    });
+    const member = await browser.newContext({ ignoreHTTPSErrors: true });
+    await ok(
+      await post(
+        '/api/login/register',
+        { email: memberEmail, password, firstName: 'Member', lastName: token },
+        member,
+      ),
+    );
+    assert.equal((await member.request.get(origin + endpoint)).status(), 403);
+    sql(
+      'INSERT dbo.UsersPlayer(UserId,PlayerId) SELECT UserId,' +
+        members[0] +
+        " FROM dbo.[User] WHERE Email='" +
+        memberEmail +
+        "'",
+    );
+    assert.equal((await member.request.get(origin + endpoint)).status(), 200);
+    assert.equal((await post(endpoint, race, member)).status(), 403);
+    assert.equal(
+      (
+        await post(endpoint, { revision, action: 'availability', date, availability: { 2: ['19:00'] } }, member)
+      ).status(),
+      403,
+    );
+    revision = (
+      await ok(
+        await post(endpoint, { revision, action: 'availability', date, availability: { 1: ['19:00'] } }, member),
+      )
+    ).revision;
+    const attendance = await ok(
+      await context.request.get(origin + '/api/login/LeagueAttendanceAvailability/' + id + '?date=' + date),
+    );
+    assert.equal(attendance.locked, false);
+    assert.equal(
+      (await context.request.get(origin + endpoint + '/guidelines')).headers()['content-type'],
+      'application/pdf',
+    );
+    await page.goto(origin + '/rotating-pairs/' + id + '/workspace?date=' + date);
+    await expect(page.getByRole('heading', { name: name })).toBeVisible();
+    await capture('workspace');
+    await button('Participants').click();
+    await expect(page.getByText(/\(split pair\)/)).toBeVisible();
+    await page.getByRole('link', {name:'Open Sign In Mode'}).click();
+    await button('Exit Sign In Mode').click();
+    await expect(page).toHaveURL(new RegExp('/workspace.*date='+date));
+    await button('Scores').click();
+    const inputs = page.locator('.rotation input');
+    const scores = [21, 21, 9, 12, 20, 16, 21, 21, 8, 14, 21, 21];
+    for (let i = 0; i < scores.length; i++) await inputs.nth(i).fill(String(scores[i]));
+    await page.getByLabel('I verified the participants and entered results').check();
+    await capture('scores');
+    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(endpoint));
+    await button('Save and Continue').click();
+    revision = (await ok(await saved)).revision;
+    await expect(page.getByRole('heading', { name: 'Court results' })).toBeVisible();
+    await capture('results');
+    state = await read();
+    assert.deepEqual(
+      state.standings.map((r) => [r.name, r.points, r.wins, r.losses]),
+      [
+        [names[1], 126, 6, 0],
+        [names[0], 100, 2, 4],
+        [names[2], 99, 2, 4],
+        [names[3], 85, 2, 4],
+      ],
+    );
+    await context.addInitScript(() => {
+      window.print = () => {};
+    });
+    const popupEvent = page.waitForEvent('popup');
+    await button('Print Scorecards').click();
+    const popup = await popupEvent;
+    await popup.emulateMedia({ media: 'print' });
+    await expect(popup.locator('.rotations table')).toHaveCount(3);
+    await popup.pdf({ path: path.join(output, 'scorecard.pdf'), preferCSSPageSize: true });
+    await popup.screenshot({ path: path.join(output, 'print.png') });
+    await popup.close();
+    await change('complete', { date });
+    const c = state.season.weeks[0].courts[0];
+    c.games[0].right = 10;
+    await change('scores', {
+      date,
+      scores: [{ number: c.number, slot: c.slot, games: c.games }],
+      reason: 'Reviewed scorecard',
+      confirm: true,
+    });
+    assert.equal((await read()).standings.find((r) => r.id === 3).points, 100);
+    await page.goto(origin + '/rotating-pairs/' + id + '/management?tab=Divisions');
+    await page.getByLabel('Effective date').fill('2027-01-11');
+    await page.getByLabel('Gold pairs').fill('2');
+    await button('Suggest Placement').click();
+    await button('Preview Split').click();
+    await capture('division-preview');
+    await change('division', { date: '2027-01-11', ids: [1, 2], reason: 'Reviewed seeding', confirm: true });
+    await page.goto(origin + '/rotating-pairs/' + id + '/standings');
+    await expect(page.getByRole('heading', { name: 'Gold' })).toBeVisible();
+    await capture('standings');
+    await button('Share Standings').click();
+    await expect(page.getByRole('link', { name: 'Download Image' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await button(names[0]).click();
+    await capture('pair-stats');
+    const profile = await ok(
+      await context.request.get(origin + '/api/player-activity/' + members[0] + '?category=1&performance=true'),
+    );
+    assert.equal(profile.pairs[id].played, 5);
+    assert.equal(profile.activities.find(event=>event.id===id).participated, true);
+    assert.equal(profile.pairs[id].teams[0].points, 100);
+    await page.goto(origin + '/profile/' + members[0]);
+    await expect(page.getByRole('link', { name: 'View Rotating Pairs Results' })).toBeVisible();
+    await member.close();
+    console.log(
+      'PASS ' +
+        database +
+        ' · scorecard, partial participation, correction, completion, revision race, permissions, split, Profile, Chrome and print. Evidence ' +
+        output,
+    );
+  } catch (error) {
+    console.error('Workflow failed', error);
+    throw error;
+  } finally {
+    await browser.close();
+    sql(
+      "SET XACT_ABORT ON; BEGIN TRAN; DECLARE @id int=(SELECT ID FROM dbo.LeagueType WHERE LeagueName='" +
+        name +
+        "' AND Format=5); " +
+        'DELETE FROM dbo.RotatingPairsRevision WHERE LeagueId=@id; DELETE FROM dbo.PlayersLeague WHERE LeagueID=@id; ' +
+        'DELETE FROM dbo.LeagueSettings WHERE LeagueId=@id; DELETE FROM dbo.UserLeague WHERE LeagueTypeId=@id; DELETE FROM dbo.LeagueType WHERE ID=@id; ' +
+        "DELETE FROM dbo.UsersPlayer WHERE UserId IN (SELECT UserId FROM dbo.[User] WHERE Email IN ('" +
+        email +
+        "','" +
+        memberEmail +
+        "') AND LastName='" +
+        token +
+        "'); " +
+        "DELETE FROM dbo.Player WHERE LastName='" +
+        token +
+        "' AND FirstName LIKE 'RP %'; DELETE FROM dbo.[User] WHERE Email IN ('" +
+        email +
+        "','" +
+        memberEmail +
+        "') AND LastName='" +
+        token +
+        "'; COMMIT;",
+    );
+  }
+}
+if (require.main === module) {
+  const task = process.argv.includes('--verified-development')
+    ? run('https://localhost:5027', 'LeagueScramblerDev')
+    : withPickupTestHost((origin) => run(origin, 'LeagueScramblerPickupTest'));
+  task.catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

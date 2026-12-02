@@ -129,6 +129,22 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
                 {label:'Ladder Workspace', icon:'checklist', route:['/ladder', this.selectedLeagueId, 'wizard']},
                 {label:'Ladder Management', icon:'format_list_numbered', route:['/ladder', this.selectedLeagueId]});
         }
+        if (this.loggedIn && this.selectedEvent?.format === LeagueFormat.RotatingPairs) {
+            const base = ['/rotating-pairs', this.selectedLeagueId];
+            const manager = this.managedLeagueId === this.selectedLeagueId;
+            return [
+                items.find(item => item.route === '/'),
+                {label: 'League Dashboard', icon: 'dashboard', route: [...base, 'dashboard']},
+                ...(manager ? [
+                    {label: 'Rotating Pairs Workspace', icon: 'checklist', route: [...base, 'workspace']},
+                    {label: 'Rotating Pairs Management', icon: 'settings', route: [...base, 'management']}
+                ] : []),
+                {label: 'Standings', icon: 'emoji_events', route: [...base, 'standings']},
+                ...items.filter(item => item.route === '/fetch-data'),
+                {label: 'Schedule', icon: 'calendar_month', route: [...base, 'schedule']},
+                ...(manager ? items.filter(item => item.route === '/league-management') : [])
+            ].filter(Boolean);
+        }
         if (tournament && this.loggedIn) {
             const standings = items.findIndex(item => item.route === '/standings');
             if (standings >= 0) items[standings] = {

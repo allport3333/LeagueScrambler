@@ -13,7 +13,9 @@
       }
       @case ('pickup') { <app-event-home [pickupSession]="context.sessionId"></app-event-home> }
       @case ('league') {
-        @if (context.event?.format === ladderFormat) {
+        @if (context.event?.format === rotatingFormat) {
+          <section class="text-center"><h1>{{ context.event.leagueName }}</h1><p>Rotating Pairs League</p><a mat-raised-button [routerLink]="['/rotating-pairs', context.event.id, 'schedule']">Weekly Schedule</a> <a mat-stroked-button [routerLink]="['/rotating-pairs', context.event.id, 'standings']">Pair Standings</a></section>
+        } @else if (context.event?.format === ladderFormat) {
           @for (id of [context.event.id]; track id) { <app-ladder [leagueId]="id" [home]="true" (claimPlayer)="openClaimModal()" /> }
         } @else {
           <app-player-home-dashboard (claimPlayer)="openClaimModal()"></app-player-home-dashboard>

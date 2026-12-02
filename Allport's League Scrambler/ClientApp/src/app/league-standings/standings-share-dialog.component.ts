@@ -7,7 +7,7 @@ import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderSta
     selector: 'app-standings-share-dialog',
     imports: [MatButtonModule, MatDialogModule],
     template: `
-        <h2 mat-dialog-title>Share Standings</h2>
+        <h2 mat-dialog-title>{{ dialogTitle }}</h2>
         <mat-dialog-content>
             <div class="preview-tools" role="group" aria-label="Preview size">
                 <button mat-button type="button" [attr.aria-pressed]="!readableSize" (click)="setReadableSize(false)">Fit Entire Standings</button>
@@ -48,6 +48,7 @@ import { StandingsImageData, fitStandingsImage, measureStandingsImage, renderSta
 })
 export class StandingsShareDialogComponent implements AfterViewInit, OnDestroy {
     private data = inject<StandingsImageData>(MAT_DIALOG_DATA);
+    get dialogTitle(): string { return this.data.dialogTitle || 'Share Standings'; }
     private readonly preview = viewChild.required<ElementRef<HTMLElement>>('preview');
     private readonly changeDetector = inject(ChangeDetectorRef);
     private observer?: ResizeObserver;

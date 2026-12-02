@@ -1,0 +1,798 @@
+@if (loading) {
+  <app-page-loading label="Loading rotating pairs…" />
+} @else if (!data) {
+  <p role="alert">{{ error }}</p>
+  <button mat-button (click)="load()">Retry</button>
+} @else {
+  <main>
+    <header>
+      <p>
+        {{
+          mode === 'workspace'
+            ? 'Rotating Pairs Workspace'
+            : mode === 'management'
+              ? 'Rotating Pairs Management'
+              : 'Rotating Pairs League'
+        }}
+      </p>
+      <h1>{{ data.leagueName }}</h1>
+      @if (archived) {
+        <strong>Historical revision {{ data.revision }}</strong>
+        <button mat-button (click)="load()">Return to current season</button>
+      }
+    </header>
+    <nav aria-label="Rotating Pairs sections">
+      @for (t of tabs; track t) {
+        <button mat-button [attr.aria-current]="tab === t ? 'page' : null" (click)="selectTab(t)">{{ t }}</button>
+      }
+    </nav>
+    @if (error) {
+      <p role="alert">
+        {{ error }}
+        @if (error.includes('Reload')) {
+          <button mat-button (click)="load()">Reload latest revision</button>
+        }
+      </p>
+    }
+    @if (message) {
+      <p role="status">{{ message }}</p>
+    }
+    @if (!['Settings', 'Pairs', 'History', 'Rules', 'Divisions', 'Standings'].includes(tab) && weeks.length) {
+      <div class="toolbar">
+        <label
+          >League week<select [ngModel]="date" (ngModelChange)="changeWeek($event)">
+            @for (w of weeks; track w.date) {
+              <option [value]="w.date">{{ w.date }} · {{ w.purpose }} · {{ w.status }}</option>
+            }
+          </select></label
+        >
+      </div>
+    }
+    <fieldset [disabled]="busy">
+      @if (tab === 'Overview') {
+        <section><h2>Season overview</h2>
+          <p>{{active.length}} active pairs · {{weeks.length}} league weeks · {{playDay}} play</p>
+          @if (week) {<h3>{{date}} · {{week.purpose}}</h3><p>{{week.status}} · {{courts.length}} courts</p>}
+          <div class="toolbar"><button mat-stroked-button (click)="selectTab('Schedule')">View Schedule</button>
+            <button mat-stroked-button (click)="selectTab('Standings')">View Pair Standings</button></div>
+        </section>
+      }
+      @if (tab === 'Pairs') {
+        <section>
+          <h2>Permanent pairs</h2>
+          <div class="pair-list">
+            @for (p of pairs; track p.id) {
+              <button mat-stroked-button (click)="editPair(p)">
+                {{ p.name }}
+                @if (!p.active) {
+                  · Withdrawn
+                }
+              </button>
+            }
+          </div>
+          <h3>{{ pair.id ? 'Edit permanent pair' : 'Register permanent pair' }}</h3>
+          <div class="fields">
+            <label>Find roster players<input type="search" [(ngModel)]="search" /></label>
+            <label
+              >First player<select [(ngModel)]="pair.first">
+                <option [ngValue]="null">Choose player</option>
+                @for (p of players; track p.id) {
+                  <option [ngValue]="p.id">{{ p.name }}</option>
+                }
+              </select></label
+            >
+            <label
+              >Second player<select [(ngModel)]="pair.second">
+                <option [ngValue]="null">Choose player</option>
+                @for (p of players; track p.id) {
+                  <option [ngValue]="p.id">{{ p.name }}</option>
+                }
+              </select></label
+            >
+            <label
+              >Pair name<input maxlength="100" [(ngModel)]="pair.name" placeholder="Defaults to both player names"
+            /></label>
+            <label><input type="checkbox" [(ngModel)]="pair.active" /> Active pair</label>
+            <label>Organizer exception or change reason<input [(ngModel)]="reason" maxlength="400" /></label>
+          </div>
+          <div class="toolbar">
+            <button mat-flat-button (click)="savePair()">Save Pair</button>
+            @if (pair.id) {
+              <button mat-button (click)="editPair()">New Pair</button>
+            }
+            <a mat-button routerLink="/league-management" [queryParams]="{ leagueId: id }"
+              >Add or register league players</a
+            >
+          </div>
+        </section>
+      }
+      @if (tab === 'Settings' || tab === 'Rules') {
+        <section>
+          <h2>League rules</h2>
+          <a [href]="endpoint + '/guidelines'" target="_blank" rel="noopener"
+            >Rotating Pairs Co-Ed Wallyball Guidelines · Version 5 (PDF)</a
+          >
+          @if (settings.guidelines) {
+            <p class="notes">{{ settings.guidelines }}</p>
+          }
+          @if (manager) {
+            <h3>Season settings</h3>
+            <div class="fields">
+              <label>Season start<input type="date" [(ngModel)]="settings.starts" /></label
+              ><label>Season end<input type="date" [(ngModel)]="settings.ends" /></label>
+              <label
+                >Recurring play day<select [(ngModel)]="playDay">
+                  @for (d of weekdays; track d) {
+                    <option>{{ d }}</option>
+                  }
+                </select></label
+              >
+              <label
+                >Courts per time slot<input type="number" min="1" max="40" [(ngModel)]="settings.courts"
+              /></label>
+              <label>Time slots (24-hour, comma separated)<input [(ngModel)]="slots" /></label>
+              <label>Seeding weeks<input type="number" min="1" [(ngModel)]="settings.seedingWeeks" /></label>
+              <label
+                >Winning score and cap<input type="number" min="1" max="99" [(ngModel)]="settings.target"
+              /></label>
+              <label><input type="checkbox" [(ngModel)]="settings.signIn" /> Enable sign in</label>
+              <label
+                ><input type="checkbox" [(ngModel)]="settings.reportAvailability" /> Allow pair availability
+                reporting</label
+              >
+              <label><input type="checkbox" [(ngModel)]="settings.substitutes" /> Allow substitutes</label>
+              <label>Season-specific rules<textarea [(ngModel)]="settings.guidelines"></textarea></label>
+            </div>
+            <button mat-flat-button (click)="saveSettings()">Save Settings</button>
+            <button mat-stroked-button (click)="save('calendar', { playDay })">Create Weekly Calendar</button>
+          }
+        </section>
+      }
+      @if (manager && (tab === 'Week' || tab === 'Schedule')) {
+        <details [open]="!week">
+          <summary>Schedule a league week</summary>
+          <div class="toolbar">
+            <label>Date<input type="date" [(ngModel)]="newDate" /></label
+            ><label
+              >Round purpose<select [(ngModel)]="purpose">
+                @for (t of purposes; track t) {
+                  <option>{{ t }}</option>
+                }
+              </select></label
+            >
+            <button mat-flat-button (click)="createWeek()">Add Week</button>
+          </div>
+          @if (week) {
+            <details>
+              <summary>Reschedule or cancel {{ date }}</summary>
+              <div class="toolbar">
+                <label>Reason<input [(ngModel)]="reason" /></label>
+                <button mat-button (click)="save('reschedule', { newDate, purpose })">
+                  Reschedule to selected date
+                </button>
+                <button mat-button (click)="save('cancel')">Cancel Week</button>
+              </div>
+            </details>
+          }
+        </details>
+      }
+      @if (tab === 'Week' && week) {
+        <section>
+          <h2>{{ date }} · {{ week.purpose }}</h2>
+          <p>{{ week.status }} · {{ courts.length }} scheduled courts</p>
+          <button mat-flat-button (click)="selectTab('Schedule')">Review Court Assignments</button>
+        </section>
+      }
+      @if (tab === 'Schedule') {
+        <section #schedulePanel>
+          <h2>Weekly schedule</h2>
+          <div class="toolbar">
+            <label><input type="checkbox" [(ngModel)]="showSeason" /> Season overview</label
+            ><button mat-button (click)="print(true)">Print Schedule</button>
+            <button mat-button (click)="share(true)">Share Schedule</button
+            ><button mat-button (click)="fullscreen(schedulePanel)">Fullscreen</button>
+          </div>
+          <div #scheduleSheet>
+            @for (w of scheduleWeeks(); track w.date) {
+              <section>
+                <h3>{{ w.date }} · {{ w.purpose }} · {{ w.status }}</h3>
+                @if (w.courts.length) {
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Court</th>
+                        <th>Permanent pairs</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (c of w.courts; track key(c)) {
+                        <tr>
+                          <td>{{ c.slot }}</td>
+                          <td>{{ c.number }}</td>
+                          <td>{{ seatNames(c) }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                } @else {
+                  <p>No published courts for this week.</p>
+                }
+              </section>
+            }
+          </div>
+          @if (!weeks.length) {
+            <p>No weeks scheduled yet.</p>
+          }
+        </section>
+        @if (
+          !manager &&
+          week &&
+          (week.status === 'Published' || week.status === 'Draft') &&
+          settings.reportAvailability &&
+          data.ownPairs.length
+        ) {
+          <section>
+            <h2>My pair availability</h2>
+            @for (pid of data.ownPairs; track pid) {
+              <div class="availability">
+                <strong>{{ pairName(pid) }}</strong>
+                @for (t of settings.slots; track t) {
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="available(pid, t)"
+                      (change)="toggleSlot(pid, t, $any($event.target).checked)"
+                    />
+                    {{ t }}</label
+                  >
+                }
+              </div>
+            }
+            <button mat-stroked-button (click)="save('availability', { availability })">
+              Save My Availability
+            </button>
+          </section>
+        }
+        @if (manager && week && week.status !== 'Complete' && week.status !== 'Cancelled') {
+          <section>
+            <h2>Schedule Builder</h2>
+            <details>
+              <summary>Available courts and times</summary>
+              @for (t of data.season.settings.slots; track t) {
+                <div class="availability">
+                  <strong>{{ t }}</strong>
+                  @for (n of courtNumbers; track n) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="openCourts[t]?.includes(n)"
+                        (change)="toggleCourt(t, n, $any($event.target).checked)"
+                      />
+                      Court {{ n }}</label
+                    >
+                  }
+                </div>
+              }
+              <button mat-stroked-button (click)="save('capacity', { openCourts })">Save Week Capacity</button>
+            </details>
+            <details>
+              <summary>Pair availability</summary>
+              @for (p of active; track p.id) {
+                <div class="availability">
+                  <strong>{{ p.name }}</strong>
+                  @for (t of settings.slots; track t) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="available(p.id, t)"
+                        (change)="toggleSlot(p.id, t, $any($event.target).checked)"
+                      />
+                      {{ t }}</label
+                    >
+                  }
+                </div>
+              }
+              <button mat-stroked-button (click)="save('availability', { availability })">
+                Save Availability
+              </button>
+            </details>
+            <div class="toolbar">
+              <button mat-stroked-button (click)="save('suggest')">Generate Suggested Schedule</button>
+            </div>
+            <details open>
+              <summary>Manual court assignments</summary>
+              <div class="toolbar">
+                @for (c of courts; track key(c)) {
+                  <button mat-button [disabled]="c.protected" (click)="editCourt(c)">
+                    {{ c.slot }} · Court {{ c.number }}
+                  </button>
+                }
+              </div>
+              <div class="fields">
+                @if (originCourt) {
+                  <label
+                    >Destination week<select [(ngModel)]="destinationDate">
+                      @for (w of weeks; track w.date) {
+                        @if (w.status === 'Draft' || w.status === 'Published') {
+                          <option>{{ w.date }}</option>
+                        }
+                      }
+                    </select></label
+                  >
+                }
+                <label
+                  >Time<select [(ngModel)]="slot">
+                    @for (t of settings.slots; track t) {
+                      <option>{{ t }}</option>
+                    }
+                  </select></label
+                >
+                <label>Court<input type="number" min="1" [max]="settings.courts" [(ngModel)]="number" /></label>
+                @for (i of seats; track i) {
+                  <label
+                    >Pair {{ i + 1
+                    }}<select [(ngModel)]="assignment[i]">
+                      <option [ngValue]="0">Open</option>
+                      @for (p of active; track p.id) {
+                        <option [ngValue]="p.id">{{ p.name }}</option>
+                      }
+                    </select></label
+                  >
+                }
+              </div>
+              <button mat-stroked-button (click)="saveCourt()">Save Draft Court</button>
+              <button mat-button (click)="resetCourt()">New Court</button>
+            </details>
+            <p>
+              {{ unscheduled.length }} unscheduled
+              @if (unscheduled.length) {
+                · {{ unscheduled.join(', ') }}
+              }
+            </p>
+            <button mat-flat-button (click)="save('publish')">Publish Schedule</button>
+          </section>
+        }
+        @if (mode === 'workspace' && week) {
+          <button
+            mat-flat-button
+            (click)="selectTab(settings.signIn || settings.substitutes ? 'Participants' : 'Scores')"
+          >
+            Continue
+          </button>
+        }
+      }
+      @if (tab === 'Participants' && week) {
+        <section>
+          <h2>Participants</h2>
+          @if (settings.signIn) {
+            <a
+              mat-stroked-button
+              routerLink="/sign-in/player"
+              [queryParams]="{ leagueId: id, date, pairsReturn: mode }"
+              >Open Sign In Mode</a
+            >
+          }
+          @for (c of courts; track key(c)) {
+            <h3>{{ c.slot }} · Court {{ c.number }}</h3>
+            <div class="pair-list">
+              @for (s of c.seats; track s.pairId) {
+                <span
+                  >{{ playerName(s.first) }} / {{ playerName(s.second) }}
+                  @if (settings.signIn && !archived) {
+                    <small
+                      >{{
+                        +!!data.attendance[date]?.includes(s.first) + +!!data.attendance[date]?.includes(s.second)
+                      }}
+                      of 2 signed in</small
+                    >
+                  }
+                </span>
+              }
+            </div>
+            @for (r of c.replacements; track $index) {
+              <p>
+                Games {{ r.fromGame }}–{{ r.throughGame }} · {{ playerName(r.original) }} ·
+                {{ r.player ? playerName(r.player) : 'Absent' }}
+                @if (r.split) { (split pair) }
+              </p>
+            }
+          }
+          @if (settings.substitutes && manager && courts.length) {
+            <details>
+              <summary>Approve a substitute or absence</summary>
+              <div class="fields">
+                <label
+                  >Court<select [(ngModel)]="selectedCourt">
+                    @for (c of courts; track key(c)) {
+                      <option [value]="key(c)">{{ c.slot }} · Court {{ c.number }}</option>
+                    }
+                  </select></label
+                >
+                <label
+                  >Scheduled player<select [(ngModel)]="original">
+                    @for (s of subCourt?.seats; track s.pairId) {
+                      @for (pid of [s.first, s.second]; track pid) {
+                        <option [ngValue]="pid">{{ playerName(pid) }}</option>
+                      }
+                    }
+                  </select></label
+                >
+                <label
+                  >Replacement<select [(ngModel)]="substitute">
+                    <option [ngValue]="null">Absent</option>
+                    @for (p of data.players; track p.id) {
+                      <option [ngValue]="p.id">{{ p.name }}</option>
+                    }
+                  </select></label
+                >
+                <label>First game<input type="number" min="1" max="6" [(ngModel)]="from" /></label
+                ><label>Last game<input type="number" min="1" max="6" [(ngModel)]="through" /></label>
+                <label
+                  ><input type="checkbox" [(ngModel)]="splitPair" /> Move the replacement from the opposing side on this court</label>
+                <label
+                  ><input type="checkbox" [(ngModel)]="skillException" /> Approve a Gold-to-Silver skill
+                  exception</label
+                ><label>Approval reason<input [(ngModel)]="reason" /></label>
+              </div>
+              <button mat-button (click)="approveSub()">Approve Participation Change</button>
+            </details>
+          }
+          @if (mode === 'workspace') {
+            <button mat-flat-button (click)="selectTab('Scores')">Continue to Scores</button>
+          }
+        </section>
+      }
+      @if ((tab === 'Scores' || tab === 'Results') && week) {
+        <section>
+          <h2>{{ tab === 'Scores' ? 'Court scorecards' : 'Court results' }}</h2>
+          <div class="toolbar">
+            <label
+              >Print courts<select [(ngModel)]="printCourt">
+                <option value="">All courts</option>
+                @for (c of courts; track key(c)) {
+                  <option [value]="key(c)">{{ c.slot }} · Court {{ c.number }}</option>
+                }
+              </select></label
+            >
+            <button mat-stroked-button (click)="print()">Print Scorecards</button>
+          </div>
+          @if (manager && tab === 'Scores' && week.status === 'Complete') {
+            <button mat-stroked-button (click)="scoreEdit = !scoreEdit">Edit Scores</button>
+          }
+          @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit)) {
+            <div class="toolbar">
+              <label>Correction or award reason<input [(ngModel)]="reason" maxlength="400" /></label>
+              <label
+                ><input type="checkbox" [(ngModel)]="confirmed" /> I verified the participants and entered
+                results</label
+              >
+            </div>
+          }
+          @for (c of courts; track key(c)) {
+            <article>
+              <h3>{{ date }} · {{ c.slot }} · Court {{ c.number }}</h3>
+              <div class="rotations">
+                @for (r of rotations(c); track $index; let n = $index) {
+                  <div class="rotation">
+                    <h4>Rotation {{ n + 1 }}</h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Permanent pairs</th>
+                          @for (i of rounds; track i) {
+                            <th>G{{ n * 2 + i + 1 }}</th>
+                          }
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (side of sides; track side) {
+                          <tr>
+                            <th>{{ courtTeam(c, r[side]) }}</th>
+                            @for (i of rounds; track i; let index = $index) {
+                              <td>
+                                @if (
+                                  manager &&
+                                  tab === 'Scores' &&
+                                  (week.status === 'Published' || (week.status === 'Complete' && scoreEdit))
+                                ) {
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    [max]="week.target"
+                                    [attr.aria-label]="'Game ' + (n * 2 + i + 1) + ' ' + courtTeam(c, r[side])"
+                                    [(ngModel)]="scoreDrafts[key(c)][n * 2 + i][side]"
+                                    (ngModelChange)="mark(c)"
+                                  />
+                                } @else {
+                                  <span [class.win]="isWinner(c.games[n * 2 + i], side)">{{
+                                    c.games[n * 2 + i]?.[side] ?? '—'
+                                  }}</span>
+                                }
+                              </td>
+                            }
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                    @for (i of rounds; track i) {
+                      @if (c.games[n * 2 + i]?.kind && c.games[n * 2 + i].kind !== 'Ordinary') {
+                        <small>G{{ n * 2 + i + 1 }} · {{ c.games[n * 2 + i].kind }}</small>
+                      }
+                    }
+                  </div>
+                }
+              </div>
+              @if (
+                manager &&
+                tab === 'Scores' &&
+                (week.status === 'Published' || (week.status === 'Complete' && scoreEdit))
+              ) {
+                <details>
+                  <summary>Forfeits and awarded credits</summary>
+                  @for (g of scoreDrafts[key(c)]; track $index; let i = $index) {
+                    <div class="toolbar">
+                      <label
+                        >Game {{ i + 1
+                        }}<select [(ngModel)]="g.kind" (ngModelChange)="gameKind(c, g)">
+                          <option>Ordinary</option>
+                          <option>Forfeit</option>
+                          <option>Award</option>
+                        </select></label
+                      >
+                      @if (g.kind !== 'Ordinary') {
+                        @for (s of c.seats; track s.pairId) {
+                          <label
+                            >{{ pairName(s.pairId) }} · points<input
+                              type="number"
+                              min="0"
+                              [(ngModel)]="g.awards[s.pairId].points"
+                              (ngModelChange)="mark(c)"
+                          /></label>
+                          <label
+                            >Result<select [(ngModel)]="g.awards[s.pairId].won" (ngModelChange)="mark(c)">
+                              <option [ngValue]="null">Points only</option>
+                              <option [ngValue]="true">Win</option>
+                              <option [ngValue]="false">Loss</option>
+                            </select></label
+                          >
+                        }
+                      }
+                    </div>
+                  }
+                </details>
+                <button mat-stroked-button [disabled]="!dirty.has(key(c))" (click)="saveScores([c])">
+                  Save Court Scores
+                </button>
+              }
+              @if (tab === 'Results') {
+                <div class="pair-list">
+                  @for (row of courtResults(c); track row.id) {
+                    <span
+                      >{{ row.name }} · {{ row.result.points }} pts · {{ row.result.wins }} W /
+                      {{ row.result.losses }} L</span
+                    >
+                  }
+                </div>
+              }
+            </article>
+          }
+          @if (manager && tab === 'Scores') {
+            <div class="toolbar">
+              <button mat-stroked-button [disabled]="!dirty.size" (click)="saveScores(courts)">
+                Save All Courts
+              </button>
+              @if (dirty.size) {
+                <button mat-button (click)="setWeek()">Discard Score Edits</button>
+              }
+              @if (mode === 'workspace') {
+                <button mat-flat-button (click)="saveScores(courts, true)">Save and Continue</button>
+              }
+            </div>
+          }
+          @if (tab === 'Results' && mode === 'management' && week.status === 'Published') {
+            <button mat-flat-button (click)="save('complete')">Complete Week</button>
+          }
+          @if (tab === 'Results' && mode === 'workspace') {
+            <button mat-flat-button (click)="selectTab('Complete')">Review Week Completion</button>
+          }
+        </section>
+        <div hidden #sheets>
+          @for (c of courts; track key(c)) {
+            @if (!printCourt || printCourt === key(c)) {
+              <section>
+                <h2>{{ data.leagueName }}</h2>
+                <p>{{ date }} · {{ week.purpose }} · {{ c.slot }} · Court {{ c.number }}</p>
+                <div class="rotations">
+                  @for (r of rotations(c); track $index; let n = $index) {
+                    <div>
+                      <h3>Rotation {{ n + 1 }}</h3>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Pairs</th>
+                            <th>G{{ n * 2 + 1 }}</th>
+                            <th>G{{ n * 2 + 2 }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (side of sides; track side) {
+                            <tr>
+                              <th>
+                                @for (pid of r[side]; track pid) {
+                                  <small>{{ courtTeam(c, [pid]) }}</small>
+                                }
+                              </th>
+                              <td></td>
+                              <td></td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                </div>
+              </section>
+            }
+          }
+        </div>
+      }
+      @if (tab === 'Complete' && week) {
+        <section>
+          <h2>Complete league week</h2>
+          <p>{{ date }} · {{ week.purpose }} · {{ week.status }}</p>
+          <button mat-flat-button [disabled]="week.status !== 'Published'" (click)="save('complete')">
+            Complete Week
+          </button>
+        </section>
+      }
+      @if (tab === 'Standings' || (tab === 'Results' && mode === 'workspace')) {
+        <section>
+          <h2>Pair standings</h2>
+          @if (data.played !== null) {
+            <p>{{ data.played }} verified individual games</p>
+          }
+          @for (group of groups; track group) {
+            @if (rows(group).length) {
+              <h3>{{ group }}</h3>
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      @for (
+                        h of ['Overall rank', 'Pair', 'Points', 'Wins', 'Losses', 'Games', 'Avg', 'Win %'];
+                        track h
+                      ) {
+                        <th>{{ h }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (r of rows(group); track r.id) {
+                      <tr>
+                        <td>{{ r.games ? r.rank : '—' }}</td>
+                        <td>
+                          <button class="link" (click)="selectedStats = r.id">{{ r.name }}</button>
+                        </td>
+                        <td>{{ r.points }}</td>
+                        <td>{{ r.wins }}</td>
+                        <td>{{ r.losses }}</td>
+                        <td>{{ r.games }}</td>
+                        <td>{{ (r.average | number: '1.1-1') ?? '—' }}</td>
+                        <td>{{ (r.winPercent | number: '1.1-1') ?? '—' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          }
+          <button mat-stroked-button (click)="share()">Share Standings</button>
+          @if (detail; as r) {
+            <article>
+              <h3>{{ r.name }}</h3>
+              <p>
+                Average court points {{ (r.sessionAverage | number: '1.1-1') ?? '—' }} · Highest court score
+                {{ r.best ?? '—' }}
+              </p>
+              @for (result of r.history; track result.date + result.slot) {
+                <details>
+                  <summary>{{ result.date }} · Court {{ result.court }} · {{ result.points }} points</summary>
+                  <p>{{ result.games }} games · {{ result.wins }} W / {{ result.losses }} L</p>
+                  @for (rot of historyRotations(r.id, result); track $index) {
+                    <p>
+                      G{{ $index * 2 + 1 }}–{{ $index * 2 + 2 }} · {{ team(rot.left) }} vs {{ team(rot.right) }}
+                    </p>
+                  }
+                </details>
+              }
+            </article>
+          }
+        </section>
+      }
+      @if (tab === 'Divisions' && manager) {
+        <section>
+          <h2>Review Division Split</h2>
+          <p>{{ seedingComplete }} of {{ settings.seedingWeeks }} seeding weeks complete</p>
+          <div class="toolbar">
+            <label
+              >Effective date<input type="date" [(ngModel)]="effective" (ngModelChange)="divisionPreview = false"
+            /></label>
+            <label
+              >Gold pairs<input type="number" min="1" [max]="active.length - 1" [(ngModel)]="goldCount"
+            /></label>
+            <button mat-stroked-button (click)="suggestSplit()">Suggest Placement</button>
+          </div>
+          @for (r of splitRows; track r.id) {
+            <label class="allocation"
+              ><input
+                type="checkbox"
+                [checked]="gold.includes(r.id)"
+                (change)="toggleGold(r.id, $any($event.target).checked)"
+              />
+              {{ r.name }} · {{ r.points }} pts · {{ r.wins }} wins ·
+              {{ gold.includes(r.id) ? 'Gold' : 'Silver' }}</label
+            >
+          }
+          <div class="toolbar">
+            <button mat-stroked-button (click)="divisionPreview = true">Preview Split</button>
+          </div>
+          @if (divisionPreview) {
+            <h3>{{ gold.length }} Gold · {{ active.length - gold.length }} Silver</h3>
+            @if (gold.length % 4 || (active.length - gold.length) % 4) {
+              <p>
+                These divisions leave open positions on a four-pair court. Adjust the split, leave pairs
+                unscheduled, or plan an interdivision week.
+              </p>
+            }
+            <p>{{ impacted.length }} mixed-division future Split courts would return to the Schedule Builder.</p>
+            @for (c of impacted; track c) {
+              <p>{{ c }}</p>
+            }
+            <label>Organizer reason<input [(ngModel)]="reason" /></label
+            ><button
+              mat-flat-button
+              (click)="save('division', { date: effective, ids: gold, confirm: true }, closePreview)"
+            >
+              Confirm Division Change
+            </button>
+          }
+        </section>
+        @if (ties.length) {
+          <section>
+            <h2>Wallyball roll-off</h2>
+            <label
+              >Tied pairs<select [ngModel]="tieKey" (ngModelChange)="selectTie($event)">
+                <option value="">Select a tie</option>
+                @for (t of ties; track t) {
+                  <option [value]="t">{{ tieNames(t) }}</option>
+                }
+              </select></label
+            >
+            @for (pid of tieOrder; track pid) {
+              <p>
+                {{ $index + 1 }} · {{ pairName(pid) }}
+                <button mat-button [disabled]="$first" (click)="moveTie($index)">Move Up</button>
+              </p>
+            }
+            <label>Roll-off result notes<input [(ngModel)]="reason" /></label
+            ><button mat-stroked-button (click)="save('rolloff', { tie: tieKey, ids: tieOrder })">
+              Record Roll-Off
+            </button>
+          </section>
+        }
+      }
+      @if (tab === 'History') {
+        <section>
+          <h2>Season history</h2>
+          @for (h of data.audit; track h.revision) {
+            <p>
+              <button mat-button (click)="load(h.revision)">Revision {{ h.revision }} · {{ h.action }}</button>
+              {{ h.changedUtc | date: 'medium' }} · Organizer {{ h.actorId }} {{ h.reason }}
+            </p>
+          }
+        </section>
+      }
+    </fieldset>
+  </main>
+}

@@ -6,6 +6,7 @@ export interface StandingsImageCell {
 }
 
 export interface StandingsImageData {
+    dialogTitle?: string;
     title: string;
     subtitle: string;
     columns: string[];
