@@ -29,6 +29,7 @@ public sealed class PairsCommand
     public Replacement Replacement { get; set; }
     public sealed record DraftCourt(int Number, string Slot, int[] Ids);
     public DraftCourt[] Assignments { get; set; }
+    public CourtKey[] ReleaseDraftCourts { get; set; }
     public sealed record CourtKey(int Number, string Slot);
     public int? SchedulingStep { get; set; }
     public CourtScore[] Scores { get; set; }
@@ -89,8 +90,7 @@ public static class RotatingPairsOperations
     }
     public static void Apply(RotatingPairsSeason s, PairsCommand cmd, Dictionary<int, bool> players)
     {
-        Require(cmd.Reason?.Length is null or <= 400, "Use a reason of up to 400 characters.");
-        var reason = !string.IsNullOrWhiteSpace(cmd.Reason);
+        Require(cmd.Reason?.Length is null or <= 400, "Use a note of up to 400 characters.");
         var w = s.Weeks.Find(v => v.Date == cmd.Date);
         bool editable = w != null && w.Status is "Draft" or "Published";
         var court = w?.Courts.Find(c => c.Number == cmd.Court && c.Slot == cmd.Slot);
@@ -117,25 +117,48 @@ public static class RotatingPairsOperations
                 s.Settings = r with { Slots = r.Slots.Order().ToArray(), SessionMinutes = r.SessionMinutes ?? s.Settings.SessionMinutes };
                 break;
             case "pair":
+            {
                 var p = cmd.Pair;
-                Require(p != null && !string.IsNullOrWhiteSpace(p.Name) && p.Name.Length <= 100 && p.First != p.Second && p.First.HasValue && p.Second.HasValue && players.ContainsKey(p.First.Value) && players.ContainsKey(p.Second.Value), "Select two different registered players and enter a pair name.");
+                Require(p != null && !string.IsNullOrWhiteSpace(p.Name) && p.Name.Trim().Length <= 100, "Enter a permanent pair name.");
                 var old = s.Pairs.Find(v => v.Id == p.Id);
                 Require(p.Id == 0 || old != null, "Unknown permanent pair.");
-                bool overlaps = p.Active && s.Pairs.Any(q => q.Active && q.Id != p.Id && new[] { p.First, p.Second }.Intersect([q.First, q.Second]).Any());
-                Require(reason || (!overlaps && players[p.First.Value] != players[p.Second.Value] && (old == null || old.First == p.First && old.Second == p.Second && old.Active == p.Active)),
-                    "Record organizer approval for a roster exception, withdrawal or member change.");
+                bool imported = old != null && s.ImportedRoster.ContainsKey(old.Id);
+                var members = new[] { p.First, p.Second }.OfType<int>().ToArray();
+                Require(members.Length > 0 && members.All(players.ContainsKey) && members.Distinct().Count() == members.Length &&
+                    (p.First.HasValue || imported && old.First == null) && (p.Second.HasValue || imported && old.Second == null),
+                    "Select different registered league players. Only an unlinked imported position may remain empty.");
+                p = p with { Name = p.Name.Trim() };
+                if (p == old) break;
+                Require(!p.Active || members.Length < 2 || !s.Pairs.Any(other => other.Active && other.Id != p.Id &&
+                    (other.First == p.First && other.Second == p.Second || other.First == p.Second && other.Second == p.First)),
+                    "These two players already form an active permanent pair.");
+                var introduced = members.Except(old is {Active:true} ? new[] {old.First,old.Second}.OfType<int>() : []);
+                if (p.Active && introduced.Any(id => s.Pairs.Any(other => other.Active && other.Id != p.Id &&
+                        (other.First == id || other.Second == id))))
+                    Require(cmd.Confirm || !string.IsNullOrWhiteSpace(cmd.Reason), "Approve the shared membership before saving this pair.");
+                if (p.Active && members.Length == 2 && players[members[0]] == players[members[1]] &&
+                    !(old is { Active: true } && old.First == p.First && old.Second == p.Second))
+                    Require(cmd.Confirm || !string.IsNullOrWhiteSpace(cmd.Reason), "Approve the mixed-roster exception before saving this pair.");
                 if (old != null)
                 {
-                    s.Pairs.Remove(old);
-                    if (!old.First.HasValue && !old.Second.HasValue)
+                    if (imported && (old.First == null || old.Second == null))
+                    {
+                        var importedMembers = s.ImportedRoster[p.Id];
+                        s.ImportedRoster[p.Id] = importedMembers with { First = importedMembers.First ?? (old.First == null ? p.First : null),
+                            Second = importedMembers.Second ?? (old.Second == null ? p.Second : null) };
+                    }
+                    if (old.First == null || old.Second == null)
                         foreach (var upcoming in s.Weeks.Where(week => week.Status is "Draft" or "Published").SelectMany(week => week.Courts).Where(c => !c.Protected))
-                            upcoming.Seats = upcoming.Seats.Select(seat => seat.PairId == p.Id && !seat.First.HasValue && !seat.Second.HasValue
-                                ? seat with { First = p.First, Second = p.Second } : seat).ToArray();
+                            upcoming.Seats = upcoming.Seats.Select(seat => seat.PairId == p.Id ? seat with {
+                                First = seat.First ?? (old.First == null ? p.First : null),
+                                Second = seat.Second ?? (old.Second == null ? p.Second : null) } : seat).ToArray();
                     var former = s.FormerMembers.GetValueOrDefault(old.Id) ?? [];
-                    s.FormerMembers[old.Id] = former.Concat(new[] { old.First, old.Second }.Where(id => id.HasValue).Select(id => id.Value)).Except([p.First.Value, p.Second.Value]).ToArray();
+                    s.FormerMembers[old.Id] = former.Concat(new[] { old.First, old.Second }.OfType<int>()).Except(members).ToArray();
+                    s.Pairs[s.Pairs.IndexOf(old)] = p;
                 }
-                s.Pairs.Add(p with { Id = old?.Id ?? s.Pairs.Select(q => q.Id).DefaultIfEmpty().Max() + 1, Name = p.Name.Trim() });
+                else s.Pairs.Add(p with { Id = s.Pairs.Select(q => q.Id).DefaultIfEmpty().Max() + 1 });
                 break;
+            }
             case "calendar":
                 Require(ValidDate(s.Settings.Starts) && ValidDate(s.Settings.Ends) && Enum.GetNames<DayOfWeek>().Contains(cmd.PlayDay),
                     "Save the season dates and choose a recurring play day.");
@@ -147,6 +170,7 @@ public static class RotatingPairsOperations
                     if (s.Weeks.All(v => v.Date != proposed.Date)) s.Weeks.Add(new Week
                     {
                         Date = proposed.Date,
+                        PreviouslyPublished = false,
                         Target = s.Settings.Target,
                         Purpose = proposed.Purpose
                     });
@@ -157,15 +181,17 @@ public static class RotatingPairsOperations
                 Require((string.IsNullOrEmpty(s.Settings.Starts) || string.CompareOrdinal(cmd.Date, s.Settings.Starts) >= 0) &&
                     (string.IsNullOrEmpty(s.Settings.Ends) || string.CompareOrdinal(cmd.Date, s.Settings.Ends) <= 0), "The week is outside the season dates.");
                 Require(w == null, "This week already exists.");
-                s.Weeks.Add(new Week { Date = cmd.Date, Purpose = cmd.Purpose, Target = s.Settings.Target });
+                s.Weeks.Add(new Week { Date = cmd.Date, Purpose = cmd.Purpose, Target = s.Settings.Target, PreviouslyPublished = false });
                 break;
             case "reschedule":
             case "cancel":
-                Require(editable && !w.Courts.Any(c => c.Protected) && reason, "Only unplayed weeks can be changed. Record a reason.");
+                Require(editable && !w.Courts.Any(c => c.Protected), "Only unplayed weeks can be changed.");
+                Require(cmd.Action != "cancel" || cmd.Confirm || !string.IsNullOrWhiteSpace(cmd.Reason), "Confirm cancellation of this week.");
                 if (cmd.Action == "cancel") w.Status = "Cancelled";
                 else
                 {
                     Require(ValidDate(cmd.NewDate) && !s.Weeks.Any(v => v != w && v.Date == cmd.NewDate) && Purposes.Contains(cmd.Purpose), "Choose an unused date and round purpose.");
+                    if (w.Status == "Published") w.PreviouslyPublished = true;
                     w.Date = cmd.NewDate; w.Purpose = cmd.Purpose; w.Status = "Draft";
                     foreach (var c in w.Courts)
                     {
@@ -201,15 +227,13 @@ public static class RotatingPairsOperations
                 Require(editable && cmd.OpenCourts != null && cmd.OpenCourts.All(t => s.Settings.Slots.Contains(t.Key) &&
                     t.Value != null && t.Value.All(n => n >= 1 && n <= s.Settings.Courts)),
                     "Choose available courts from the configured time slots.");
-                Require(w.Courts.All(c => cmd.OpenCourts.GetValueOrDefault(c.Slot)?.Contains(c.Number) == true),
+                Require(w.Courts.Where(c => w.Status != "Draft" || c.Protected || w.PreviouslyPublished == true)
+                    .All(c => cmd.OpenCourts.GetValueOrDefault(c.Slot)?.Contains(c.Number) == true),
                     "Move the affected assignments before closing a court.");
                 if (cmd.Purpose != null && cmd.Purpose != w.Purpose)
                 {
-                    Require(w.Status == "Draft" && !w.Courts.Any(c => c.Protected) && Purposes.Contains(cmd.Purpose),
+                    Require(w.Status == "Draft" && w.PreviouslyPublished != true && !w.Courts.Any(c => c.Protected) && Purposes.Contains(cmd.Purpose),
                         "Only an unplayed draft can change round type.");
-                    Require(cmd.Purpose != "Split" || w.Courts.All(c => c.Seats.All(seat => s.Division(seat.PairId, w.Date) != "") &&
-                        c.Seats.Select(seat => s.Division(seat.PairId, w.Date)).Distinct().Count() <= 1),
-                        "Move mixed-division assignments before switching to a Split round.");
                     w.Purpose = cmd.Purpose;
                 }
                 w.OpenCourts = cmd.OpenCourts.ToDictionary(t => t.Key, t => t.Value.Distinct().Order().ToArray());
@@ -233,6 +257,7 @@ public static class RotatingPairsOperations
                     Require(origin?.Status is "Draft" or "Published" && previous is { Protected: false } && court == null,
                         "Move an unscored court into an open time and court.");
                     origin.Courts.Remove(previous);
+                    if (origin.Status == "Published") origin.PreviouslyPublished = true;
                     origin.Status = "Draft";
                 }
                 var assignment = s.Assignment(w, cmd.Court, cmd.Slot, cmd.Ids);
@@ -240,20 +265,24 @@ public static class RotatingPairsOperations
                 s.ValidateBooking(w, assignment);
                 if (court != null) w.Courts.Remove(court);
                 if (assignment.Seats.Length > 0) w.Courts.Add(assignment);
+                if (w.Status == "Published") w.PreviouslyPublished = true;
                 w.Status = "Draft";
                 break;
             case "suggest":
-                Require(editable, "Select an open week.");
+                Require(w?.Status == "Draft", "Only a draft schedule can be regenerated. Edit a published schedule through Management.");
                 Require(w.Purpose != "Playoff", "Choose the playoff court assignments manually.");
-                Require(w.Courts.All(c => c.Protected || c.Generated==true || s.FitsAvailability(w,c)), "Adjust the draft courts affected by changed availability before generating more courts.");
-                var proposal = s.Suggest(w);
-                Require(proposal.Count > w.Courts.Count || w.Status == "Draft" && (proposal.Count > 0 || cmd.SchedulingStep.HasValue), "No additional four-pair courts fit the available slots and pairs.");
+                var proposal = s.Suggest(w, cmd.ReleaseDraftCourts);
+                Require(proposal.Any(c => c.Seats.Length == 4), "No four-pair courts fit the current availability and capacity. The previous draft has been kept.");
                 w.Courts=proposal; w.Status = "Draft";
                 break;
             case "publish":
+                Require(w != null && Purposes.Contains(w.Purpose), "Choose a supported round type before publishing.");
                 Require(editable && w.Courts.Count > 0 && w.Courts.All(c => c.Seats.Length == 4), "Every published court needs four pairs.");
                 foreach (var existingCourt in w.Courts)
+                {
+                    s.ValidateCourtDivision(w.Purpose,w.Date,existingCourt.Number,existingCourt.Seats.Select(seat=>seat.PairId));
                     s.ValidateBooking(w, existingCourt);
+                }
                 foreach (var c in w.Courts.Where(c => !c.Protected))
                 {
                     var current = s.Assignment(w, c.Number, c.Slot, c.Seats.Select(x => x.PairId).ToArray());
@@ -261,12 +290,13 @@ public static class RotatingPairsOperations
                 }
                 foreach (var c in w.Courts.Where(c=>!c.Protected)) c.Generated=false;
                 w.Status = "Published";
+                w.PreviouslyPublished = true;
                 break;
             case "substitute":
                 var sub = cmd.Replacement;
                 Require(s.Settings.Substitutes && editable && court?.Seats.Length == 4 && sub != null && sub.FromGame >= 1 && sub.ThroughGame <= 6 && sub.FromGame <= sub.ThroughGame
-                    && reason && (sub.Player == null || players.ContainsKey(sub.Player.Value)) && court.Seats.Any(x => x.First == sub.Original || x.Second == sub.Original),
-                    "Choose a scheduled player, an approved replacement or absence, a game range and an approval reason.");
+                    && (sub.Player == null || players.ContainsKey(sub.Player.Value)) && court.Seats.Any(x => x.First == sub.Original || x.Second == sub.Original),
+                    "Choose a scheduled player, an approved replacement or absence and a game range.");
                 var seat = court.Seats.Single(x => x.First == sub.Original || x.Second == sub.Original);
                 var source = court.Seats.FirstOrDefault(x => x.First == sub.Player || x.Second == sub.Player);
                 if (sub.Split)
@@ -303,8 +333,6 @@ public static class RotatingPairsOperations
                 {
                     var c = w.Courts.Find(v => v.Number == input.Number && v.Slot == input.Slot);
                     Require(c?.Seats.Length == 4 && input.Games?.Length == 6, "A scorecard requires a published court and six game positions.");
-                    var protectedCorrection = w.Status is "Recorded" or "Complete" || c.SourceSheet != null;
-                    if (protectedCorrection) Require(reason, "Enter a reason for the protected court correction.");
                     if (input.Attendance == null && input.UnlinkedAttendance == null) changedScorecards.Add(c);
                     if (input.Attendance != null)
                     {
@@ -347,9 +375,6 @@ public static class RotatingPairsOperations
                         var game = input.Games[i];
                         if (game?.Kind == "Ordinary" && game.Left == null && game.Right == null) game = null;
                         if (Equivalent(c.Games[i], game)) continue;
-                        var previous = c.Games[i];
-                        Require(reason || (previous == null || previous.Kind == "Ordinary") && (game == null || game.Kind == "Ordinary"),
-                            "Enter the reason for changing a forfeit or awarded result.");
                         Validate(game, w.Target, c.Seats.Select(x => x.PairId).ToArray());
                         Require(w.Status != "Complete" || Complete(game), "A completed week must retain complete results.");
                         c.Games[i] = game;
@@ -385,8 +410,8 @@ public static class RotatingPairsOperations
             case "division":
                 Require(ValidDate(cmd.Date) && (s.Divisions.Count > 0 || s.CompletedSeedingDates().Count(date => string.CompareOrdinal(date, cmd.Date) < 0) >= s.Settings.SeedingWeeks),
                     "Complete the configured seeding weeks before the split takes effect.");
-                Require(cmd.Confirm && reason && cmd.Ids is { Length: > 0 } && cmd.Ids.Length < active.Length && cmd.Ids.Distinct().Count() == cmd.Ids.Length && cmd.Ids.All(active.Contains),
-                    "Preview both divisions and confirm the active Gold pairs with a reason.");
+                Require(cmd.Confirm && cmd.Ids is { Length: > 0 } && cmd.Ids.Length < active.Length && cmd.Ids.Distinct().Count() == cmd.Ids.Length && cmd.Ids.All(active.Contains),
+                    "Preview both divisions and confirm the active Gold pairs.");
                 Require(!s.Divisions.Any(d => string.CompareOrdinal(d.Effective, cmd.Date) >= 0), "Division changes must follow existing division history.");
                 var division = new DivisionChange(cmd.Date, cmd.Ids, active.Except(cmd.Ids).ToArray());
                 var future = s.Weeks.Where(v => string.CompareOrdinal(v.Date, cmd.Date) >= 0 && v.Status != "Cancelled").ToArray();
@@ -399,15 +424,16 @@ public static class RotatingPairsOperations
                     foreach (var c in week.Courts)
                     {
                         c.Seats = c.Seats.Select(x => x with { Division = s.Division(x.PairId, week.Date) }).ToArray();
-                        if (week.Purpose == "Split" && c.Seats.Select(x => x.Division).Distinct().Count() > 1)
+                        if (s.DivisionCourts(week.Purpose,week.Date) && c.Seats.Select(x => x.Division).Distinct().Count() > 1)
                         {
+                            if (week.Status == "Published") week.PreviouslyPublished = true;
                             week.Status = "Draft"; // Keep the assigned pairs for explicit organizer review.
                         }
                     }
                 break;
             case "rolloff":
                 var ties = s.Standings().Where(v => v.Tie != null && v.Tie == cmd.Tie && v.Games > 0).Select(v => v.Id).Order().ToArray();
-                Require(reason && ties.Length > 1 && cmd.Ids != null && ties.SequenceEqual(cmd.Ids.Order()), "Record the physical roll-off order for all tied pairs and a reason.");
+                Require(ties.Length > 1 && cmd.Ids != null && ties.SequenceEqual(cmd.Ids.Order()), "Record the physical roll-off order for all tied pairs.");
                 s.RollOffs[cmd.Tie] = cmd.Ids;
                 break;
             default: throw new ArgumentException("Unknown rotating pairs action.");

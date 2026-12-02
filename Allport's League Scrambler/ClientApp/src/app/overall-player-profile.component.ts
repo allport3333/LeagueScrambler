@@ -191,15 +191,15 @@ interface PickupHistory {
                             <small>{{pair.personalGames}} personally verified games · attendance recorded for {{pair.attendanceKnown}} games</small>
                           } @else { <small>Personal attendance not recorded.</small> }
                           <div class="profile-navigation">
-                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pair:pair.id}">View League Stats</a>
-                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pair:pair.id,view:'games'}">View Games</a>
+                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pairId:pair.id}">View League Stats</a>
+                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),pairId:pair.id,view:'games'}">View Games</a>
                           </div>
                         }
                         @if (!result.teams.length) {
                           <p>Permanent pair membership has not been linked.</p>
                           <div class="profile-navigation">
-                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']">View League Stats</a>
-                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{view:'games'}">Browse League Games</a>
+                            <a mat-stroked-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId()}">View League Stats</a>
+                            <a mat-button [routerLink]="['/rotating-pairs', league.id, 'stats']" [queryParams]="{player:playerId(),view:'games'}">Browse League Games</a>
                           </div>
                         }
                       }

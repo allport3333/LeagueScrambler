@@ -151,10 +151,21 @@ async function run(origin, database) {
     await choose('Second player',10);
     await page.getByLabel('Pair name').fill(names[0]);
     await submit('pair','Save Pair');
-    await button(names[0]).click();
+    await expect(page.getByLabel('First player').locator('option:checked')).toHaveText('RP 1 '+token);
+    await page.reload();
+    await expect(page.getByLabel('Pair name')).toHaveValue(names[0]);
+    await page.getByLabel('Pair name').fill('Pending edit');
+    await page.route('**'+endpoint, route=>route.abort('failed'), {times:1});
+    await button('Save Pair').click();
+    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByLabel('Pair name')).toHaveValue('Pending edit');
+    await page.reload();
+    await expect(page.getByLabel('Pair name')).toHaveValue(names[0]);
+    const firstPair=(await read()).season.pairs[0];
+    const invalidPair=await post(endpoint,{revision,action:'pair',pair:{...firstPair,first:2147483647}});
+    assert.equal(invalidPair.status(),400);
+    assert.equal((await read()).revision,revision);
     await choose('Second player',2);
-    await page.getByText('Roster exception or member change',{exact:true}).click();
-    await page.getByLabel('Approval reason').fill('Correct registration before play');
     await submit('pair','Save Pair');
     assert.equal((await read()).season.pairs[0].second,members[1]);
     for (let i = 1; i < 4; i++)
@@ -330,14 +341,15 @@ async function run(origin, database) {
     await page.getByText('Player Attendance / Subs',{exact:true}).click();
     await expect(page.getByLabel('RP 1 '+token+' attendance')).toHaveValue('Some games');
     await page.locator('.rotation input').nth(2).fill('10');
-    await page.getByLabel('Protected correction reason').fill('Reviewed scorecard');
+    await expect(page.getByText('Correction note (optional)',{exact:true})).toBeVisible();
     const corrected = page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
     await button('Save Court Scores').click();
     const correctionResponse=await corrected;
     revision=(await ok(correctionResponse)).revision;
     const correctedSeason=await read();
     assert.deepEqual([...correctedSeason.standings].sort((a,b)=>a.id-b.id).map(r=>[r.points,r.wins,r.losses]),[[100,2,4],[126,6,0],[100,2,4],[86,2,4]]);
-    assert.equal(correctedSeason.audit[0].reason,'Reviewed scorecard');
+    assert.ok(!correctedSeason.audit[0].reason);
+    assert.ok(correctedSeason.audit[0].actorId > 0);
     const beforeCorrection=await ok(await context.request.get(origin+endpoint+'?revision='+originalRevision));
     assert.equal(beforeCorrection.season.weeks[0].courts[0].games[0].right,9);
     const concurrent=correctionResponse.request().postDataJSON();
@@ -388,6 +400,8 @@ async function run(origin, database) {
     await expect(memberPage.getByRole('heading',{name:'Season overview'})).toBeVisible();
     await member.close();
     const anonymous=await browser.newContext({ignoreHTTPSErrors:true});
+    const deniedEdit=await post(endpoint,{revision,action:'pair',pair:firstPair},anonymous);
+    assert.ok([401,403].includes(deniedEdit.status()));
     const denied=await anonymous.request.get(origin+endpoint+'/statistics?pairId=1');
     assert.ok([401,403].includes(denied.status()));
     await anonymous.close();
@@ -398,6 +412,14 @@ async function run(origin, database) {
     await page.goto(origin+'/profile/'+members[0]);
     await page.getByRole('link',{name:'View League Stats',exact:true}).click();
     await expect(page.getByRole('region',{name:'Season performance'})).toContainText('Recorded rank');
+    const pairPicker=page.getByRole('combobox',{name:'Permanent pair',exact:true});
+    await expect(pairPicker).toHaveValue(String(firstPair.id));
+    await page.goto(origin+'/rotating-pairs/'+id+'/stats?player='+members[0]);
+    await expect(pairPicker).toHaveValue(String(firstPair.id));
+    await expect.poll(()=>new URL(page.url()).searchParams.get('pairId')).toBe(String(firstPair.id));
+    await page.goto(origin+'/rotating-pairs/'+id+'/stats?pairId=2147483647');
+    await expect(page.getByText(/This permanent pair is unavailable/)).toBeVisible();
+    await expect(page.getByRole('region',{name:'League standings'}).locator('tbody tr')).toHaveCount(4);
     console.log(
       'PASS ' +
         database +

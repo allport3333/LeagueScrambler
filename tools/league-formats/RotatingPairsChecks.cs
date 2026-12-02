@@ -82,13 +82,12 @@ internal static class RotatingPairsChecks
         Check(season.Standings().Single(r => r.Id == ids[2]).Points == 90, "Losing credits correction");
         Check(season.Standings().Single(r => r.Id == ids[0]).Points == 100, "Unrelated credits changed");
         correction[0] = new(null, null, "Forfeit", ids.ToDictionary(id => id, id => new Credit(id == ids[0] ? 12 : 9, id == ids[0])));
-        Reject(() => Scores(court,correction));
-        Scores(court, correction, "Approved split-pair forfeit");
+        Scores(court, correction);
         Check(season.Standings().Single(r => r.Id == ids[0]).Points == 91, "Awarded credit");
         Reject(() => Apply(new() { Action = "assignment", Date = week.Date, Court = court.Number, Slot = court.Slot, Ids = ids.Reverse().ToArray() }));
         var second = week.Courts[1];
         var original = second.Seats[0].First.Value;
-        Apply(new() { Action = "substitute", Date = week.Date, Court = second.Number, Slot = second.Slot, Reason = "Approved", Replacement = new(original, null, 2, 6, "") });
+        Apply(new() { Action = "substitute", Date = week.Date, Court = second.Number, Slot = second.Slot, Replacement = new(original, null, 2, 6, "") });
         Check(RotatingPairsOperations.Participants(second, 1).Contains(original) && !RotatingPairsOperations.Participants(second, 2).Contains(original), "Mid-session absence");
         var filling = second.Seats[2].First.Value;
         var missing = second.Seats[0].Second.Value;
@@ -119,7 +118,7 @@ internal static class RotatingPairsChecks
         Check(RotatingPairsStore.Played(season, filling) == 6, "Split player should receive one personal game per recorded game");
         Act("complete");
         var gold = Enumerable.Range(1, 12).ToArray();
-        void Split(string date, int[] ids) => Apply(new() { Action = "division", Date = date, Ids = ids, Confirm = true, Reason = "Reviewed assignments" });
+        void Split(string date, int[] ids) => Apply(new() { Action = "division", Date = date, Ids = ids, Confirm = true });
         Reject(() => Split("2027-02-01", gold));
         foreach (var w in season.Weeks.Skip(1).Take(3))
         {
@@ -149,7 +148,7 @@ internal static class RotatingPairsChecks
         Check(season.Divisions.Last().Silver.Length == 12 && baseline.SequenceEqual(season.Standings().Select(s => (s.Id, s.Points))), "Division change altered results");
         var tie = season.Standings().First(s => s.Tie != null).Tie;
         var ordered = season.Standings().Where(s => s.Tie == tie).Select(s => s.Id).Reverse().ToArray();
-        Apply(new() { Action = "rolloff", Tie = tie, Ids = ordered, Reason = "Physical roll-off" });
+        Apply(new() { Action = "rolloff", Tie = tie, Ids = ordered });
         Check(season.Standings().Where(s => s.Tie == tie).Select(s => s.Id).SequenceEqual(ordered), "Physical roll-off order");
         week = season.Weeks.Last();
         Apply(new() { Action = "capacity", Date = week.Date, OpenCourts = new() { ["20:30"] = [2] } });
@@ -178,8 +177,7 @@ internal static class RotatingPairsChecks
             Confirm = true, Scores = [new(sheet.Number, sheet.Slot, games)], Reason = why }, []);
         Check(archive.Standings().All(r => r.Games == 0 && r.Average == null), "Aggregates fabricated games.");
         Check(archive.PairCourts(ids[0],archive.Standings().Single(s=>s.Id==ids[0])).Single().Games.Length==0,"Aggregate fabricated a game log.");
-        Reject(() => Recover(raw, null));
-        Recover(raw, "First five verified games");
+        Recover(raw, null);
         Check(archive.PairCourts(ids[0],archive.Standings().Single(s=>s.Id==ids[0])).Single().Games.Last().Status=="Awaiting verification","Pending slot hidden.");
         Check(archive.Standings().All(r => r.History.Single().PointsSource != null && r.Games == 5) &&
             archive.Standings().Sum(r => r.Points) == expected.Sum(v => v.Item1), "Partial scores double-counted.");
@@ -210,6 +208,24 @@ internal static class RotatingPairsChecks
             [71] = new() { Id = 71, FirstName = "Roster", LastName = "One", IsMale = true },
             [72] = new() { Id = 72, FirstName = "Roster", LastName = "Two", IsMale = false } };
         var match = new Allport_s_League_Scrambler.Models.ReviewedPair(sourcePair.Id, sourcePair.Name, "", 71, 72, "Roster One", "Roster Two", archive.Settings.Starts);
+        var edit = System.Text.Json.JsonSerializer.Deserialize<RotatingPairsSeason>(System.Text.Json.JsonSerializer.Serialize(archive));
+        edit.ImportedRoster[sourcePair.Id] = new("Roster One","Roster Two",null,null);
+        var importedPlayers = new Dictionary<int,bool> { [71]=true,[72]=false,[73]=true };
+        void Save(Pair pair,bool confirm=false) => RotatingPairsOperations.Apply(edit,new(){Action="pair",Pair=pair,Confirm=confirm},importedPlayers);
+        var historicalCourt = System.Text.Json.JsonSerializer.Serialize(edit.Weeks[0].Courts);
+        Save(sourcePair with {Second=72});
+        Save(sourcePair with {First=71,Second=72});
+        Check(edit.ImportedRoster[sourcePair.Id].First==71 && edit.ImportedRoster[sourcePair.Id].Second==72 &&
+            edit.Weeks[1].Courts[0].Seats[0].Second==72 && edit.Weeks[1].Courts[0].Seats[0].First==71,"Imported positions were not resolved independently.");
+        Reject(()=> Save(sourcePair with {First=71,Second=71}));
+        Reject(()=> Save(sourcePair with {First=9999,Second=72}));
+        Save(sourcePair with {First=73,Second=72});
+        Check(edit.FormerMembers[sourcePair.Id].Contains(71) && edit.ImportedRoster[sourcePair.Id].First==71 &&
+            historicalCourt==System.Text.Json.JsonSerializer.Serialize(edit.Weeks[0].Courts),"A replacement rewrote the historical roster or games.");
+        var shared = new Pair(0,"Shared",71,72,true);
+        Reject(()=>Save(shared));
+        Save(shared,true);
+        Reject(()=>Save(shared,true));
         Reject(() => RotatingPairsOperations.LinkReviewedRoster(archive, [match with { FirstName = "Wrong" }], people));
         Check(RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) &&
             !RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) && upcoming.Seats[0].First == 71 &&

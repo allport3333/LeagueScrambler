@@ -111,7 +111,7 @@ export class LadderScoreCorrectionComponent implements OnInit {
 
     submit(confirmed: boolean): void {
         if (this.busy || !this.details || !this.selectedGame || this.first === null || this.second === null ||
-            !this.reason.trim() || (confirmed && !this.impact)) return;
+            (confirmed && !this.impact)) return;
         this.begin();
         const game = this.selectedGame;
         const url = this.api + '/' + this.selectedWeek + '/games/' + game.court + '/' + game.number +

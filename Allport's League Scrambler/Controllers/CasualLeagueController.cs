@@ -239,9 +239,9 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 bool correction = session.State is CasualSessionState.Finalized or CasualSessionState.Published;
                 var reason = input.Reason?.Trim();
-                if (session.State is CasualSessionState.Draft or CasualSessionState.Cancelled ||
-                    (correction && (string.IsNullOrEmpty(reason) || reason.Length > 500)))
-                    return Invalid("Historical corrections require a reason of 500 characters or fewer.");
+                if (session.State is CasualSessionState.Draft or CasualSessionState.Cancelled)
+                    return Invalid("Open the session before recording scores.");
+                if (reason?.Length > 500) return Invalid("Use a note of up to 500 characters.");
                 if (!await db.CasualParticipants.AnyAsync(p => p.SessionId == sessionId && p.PlayerId == playerId))
                     return NotFound();
                 var scores = input.Scores;

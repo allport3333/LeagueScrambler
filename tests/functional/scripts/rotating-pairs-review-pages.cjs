@@ -61,17 +61,18 @@ module.exports = async function reviewPages(context,page,origin,directory) {
     if(player===1 && !teams.length){
       await expect(card).toContainText('Permanent pair membership has not been linked.');
       await card.getByRole('link',{name:'Browse League Games'}).click();
-      await expect(page).toHaveURL(/\/stats\?view=games$/);
+      await expect.poll(()=>new URL(page.url()).searchParams.get('view')).toBe('games');
       await expect(page.getByRole('heading',{name:saved.leagueName,exact:true})).toBeVisible();
       await page.getByLabel('Permanent pair',{exact:true}).selectOption({label:'Chris/Erika'});
       await expect(page.getByRole('region',{name:'Game history'}).locator('details[open] .game')).toHaveCount(6);
     }
-    if(player===11){
+    if(player===11 || player===1 && teams.some(t=>t.name==='Chris/Erika')){
       await expect(card).toContainText('1102 pair points');
       await expect(card).toContainText('60 pair games recorded');
       await expect(card).toContainText('Personal attendance not recorded.');
-      await capture('erika-profile',card);
+      if(player===11)await capture('erika-profile',card);
       await card.getByRole('link',{name:'View League Stats'}).click();
+      await expect(page.getByLabel('Permanent pair',{exact:true})).toHaveValue(String(teams.find(t=>t.name==='Chris/Erika').id));
       await expect(page.getByRole('region',{name:'Season performance'})).toContainText('Current rank 5');
       await page.goBack();
       await card.getByRole('link',{name:'View Games'}).click();
@@ -84,7 +85,14 @@ module.exports = async function reviewPages(context,page,origin,directory) {
       await expect(history.locator('details[open] summary')).toContainText('2026-11-18');
       await capture('pair-game-history',history.locator('details[open]'));
     }
-    if(player===1021){await expect(card).toContainText('Todd/Crissey');await expect(card).toContainText('Brett/Crissey');}
+    if(player===1021){
+      for(const [index,pair] of teams.entries()){
+        await card.getByRole('link',{name:'View League Stats'}).nth(index).click();
+        await expect(page.getByLabel('Permanent pair',{exact:true})).toHaveValue(String(pair.id));
+        await expect(page.getByRole('region',{name:'Season performance'})).toContainText(pair.name);
+        await page.goBack();
+      }
+    }
   }
   await page.goto(origin+base+'management?tab=Scores&date=2026-11-11');
   await page.getByRole('button',{name:'Edit Scores',exact:true}).click();
@@ -93,24 +101,27 @@ module.exports = async function reviewPages(context,page,origin,directory) {
   await expect(court.getByRole('combobox')).toHaveCount(8);
   assert.deepEqual(await court.getByRole('combobox').evaluateAll(nodes=>nodes.map(el=>el.value)),Array(8).fill('Unknown'));
   await expect(court.locator('.rotation input')).toHaveCount(12);
-  await expect(page.getByLabel('Protected correction reason')).toBeVisible();
+  await expect(page.getByText('Correction note (optional)',{exact:true})).toBeVisible();
   await capture('historical-scorecard',court.locator('details'));
   replayProposal=true;
   await page.goto(origin+base+'scheduling?date=2026-12-09');
   const fair=page.getByRole('region',{name:'Scheduling Fairness Review',exact:true});
   await expect(page.locator('.court-grid article')).toHaveCount(7);
   await expect(fair).toContainText('42 encounters added');
-  await expect(fair.locator('.repetitions tbody tr').first()).toContainText('38 widened Position Round');
+  const repeat=proposal.report.repeats[0];
+  assert.ok(repeat.tested>0);
+  await expect(fair.locator('.repetitions tbody tr').first()).toContainText(repeat.reason);
   await capture('fairness-review',fair);
   const matrix=page.getByRole('region',{name:'Updated Pair Encounter Matrix',exact:true});
   await expect(matrix.locator('tbody tr')).toHaveCount(28);
-  const cells=matrix.getByRole('button',{name:/Andrew\/Andrea and Sean\/Stephany · Before 4 · Proposed 5/});
+  const names=proposal.report.pairs.filter(p=>[repeat.first,repeat.second].includes(p.id)).map(p=>p.name);
+  const cells=matrix.getByRole('button',{name:names.join(' and ')+' · Before '+repeat.previous+' · Proposed '+repeat.proposed,exact:false});
   await cells.click();
-  await expect(matrix.locator('[aria-live]')).toContainText('Proposed 5');
+  await expect(matrix.locator('[aria-live]')).toContainText('Proposed '+repeat.proposed);
   await matrix.getByLabel('Matrix view').selectOption('Before');
-  await expect(cells).toHaveText('4');
+  await expect(cells).toHaveText(String(repeat.previous));
   await matrix.getByLabel('Matrix view').selectOption('Changes');
-  await expect(cells).toHaveText('5+1');
+  await expect(cells).toHaveText(repeat.proposed+'+1');
   await capture('proposed-matrix',matrix);
   for(const paper of ['Letter','Tabloid','A3']){
     await matrix.getByLabel('Print paper').selectOption(paper);

@@ -89,7 +89,7 @@ internal static class SharedPlayerSchedulingChecks
         Apply(new(){Action="availability",Date=week.Date,Availability=new(){[entry]=[]}});
         Check(!season.FitsAvailability(week,week.Courts[0]),"Affected draft court was counted as schedulable.");
         Reject(Publish,"unavailable");
-        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"changed availability");
+        Reject(()=>Apply(new(){Action="suggest",Date=week.Date}),"unavailable at");
         Check(System.Text.Json.JsonSerializer.Serialize(week.Courts)==original,"A checkbox moved an existing assignment.");
         Apply(new(){Action="availability",Date=week.Date,Availability=new(){[entry]=[week.Courts[0].Slot]}});
         Publish();

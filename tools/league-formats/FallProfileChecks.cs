@@ -37,7 +37,9 @@ internal static class FallProfileChecks
         Check(rows.Sum(s=>s.Games)==413*4 && rows.Sum(s=>s.Points)==29272,"Aggregate double counting.");
         var team=rows.Single(s=>s.Name=="Chris/Erika");
         Check(team.Games==60 && team.Points==1102 && team.Wins==36 && team.Losses==24 && team.DivisionRank==5,"Chris/Erika standing.");
-        await Export("stats-0",controller.Statistics(521));
+        var browse=await Export("stats-0",controller.Statistics(521));
+        Check(browse.GetProperty("standing").ValueKind==JsonValueKind.Null &&
+            browse.GetProperty("standings").EnumerateArray().Sum(g=>g.GetProperty("rows").GetArrayLength())==28,"Unselected league standings missing.");
         await Export("stats-"+team.Id,controller.Statistics(521,team.Id));
         foreach(int player in new[]{1,11,1021})
         {
@@ -45,6 +47,9 @@ internal static class FallProfileChecks
             var history=await Export("profile-"+player,activity.History(player,1,521,true));
             var teams=history.GetProperty("pairs").GetProperty("521").GetProperty("teams").EnumerateArray().ToArray();
             Check(teams.Select(t=>t.GetProperty("id").GetInt32()).ToHashSet().SetEquals(season.Memberships(player)),"Profile membership mismatch.");
+            var byPlayer=await Export("stats-0-"+player,controller.Statistics(521,playerId:player));
+            Check(teams.Length==1 ? byPlayer.GetProperty("standing").GetProperty("id").GetInt32()==teams[0].GetProperty("id").GetInt32() :
+                byPlayer.GetProperty("standing").ValueKind==JsonValueKind.Null,"Player-only navigation resolved an incorrect pair.");
             if(player==1021)Check(teams.Select(t=>t.GetProperty("name").GetString()).ToHashSet().SetEquals(["Todd/Crissey","Brett/Crissey"]),"Shared profile collapsed.");
             foreach(int pair in season.Memberships(player).Append(team.Id).Distinct())
             {

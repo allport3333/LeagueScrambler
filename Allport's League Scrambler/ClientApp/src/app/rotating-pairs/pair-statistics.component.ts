@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, ViewChild, inject } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { combineLatest, firstValueFrom } from 'rxjs';
@@ -20,6 +20,7 @@ interface Statistics {
   leagueName: string; isActive: boolean; starts: string; ends: string; pairs: {id:number;name:string}[];
   standing: Standing | null; members: {id:number | null; name:string | null}[]; linked:boolean;
   personalGames:number; attendanceKnown:number; courts: HistoryCourt[];
+  standings: {division:string; rows: (Pick<Standing,'id'|'name'|'points'|'wins'|'losses'> & {rank:number|null})[]}[];
 }
 
 @Component({
@@ -36,6 +37,7 @@ export class PairStatisticsComponent {
   private panel?: ElementRef<HTMLElement>;
   data: Statistics | null=null;
   error='';
+  missingPair=false;
   games=false;
   selected='';
   @ViewChild('historyPanel') set historyPanel(panel:ElementRef<HTMLElement> | undefined) {
@@ -60,7 +62,8 @@ export class PairStatisticsComponent {
     this.player=Number(snapshot.queryParamMap.get('player'));
     this.games=snapshot.queryParamMap.get('view')==='games';
     this.selected=snapshot.queryParamMap.get('date') ?? '';
-    const key = [this.league,snapshot.queryParamMap.get('pair'),this.player].join('/');
+    const pairId = snapshot.queryParamMap.get('pairId') ?? snapshot.queryParamMap.get('pair');
+    const key = [this.league,pairId,this.player].join('/');
     if (this.contentKey === key && !this.error) {
       if (this.games && !this.selected) this.selected=this.data?.courts[0]?.date ?? '';
       this.revealGames();
@@ -68,17 +71,31 @@ export class PairStatisticsComponent {
     }
     this.contentKey=key;
     const sequence=++this.request;
-    this.error=''; this.data=null;
+    this.error=''; this.data=null; this.missingPair=false;
     const params:Record<string,string>={};
-    for (const [url,api] of [['pair','pairId'],['player','playerId']]) {
-      const id=snapshot.queryParamMap.get(url);
-      if (id) params[api]=id;
-    }
+    if (this.player>0 && Number.isSafeInteger(this.player)) params.playerId=String(this.player);
+    const invalidPair = pairId !== null && (!/^\d+$/.test(pairId) || Number(pairId)<1 || Number(pairId)>2147483647);
+    if (pairId !== null && !invalidPair) params.pairId=pairId;
+    const endpoint='/api/leagues/'+this.league+'/rotating-pairs/statistics';
     try {
-      const data=await firstValueFrom(this.http.get<Statistics>('/api/leagues/'+this.league+'/rotating-pairs/statistics',{params}));
+      let data: Statistics;
+      let unavailable=invalidPair;
+      try {
+        data=await firstValueFrom(this.http.get<Statistics>(endpoint,{params:invalidPair ? {} : params}));
+      } catch (e) {
+        if (sequence!==this.request || !(e instanceof HttpErrorResponse) || e.status!==404 || e.error?.code!=='pairUnavailable') throw e;
+        unavailable=true;
+        data=await firstValueFrom(this.http.get<Statistics>(endpoint));
+      }
       if (sequence===this.request) {
+        this.missingPair=unavailable;
         this.data=data;
         if (this.games && !this.selected) this.selected=data.courts[0]?.date ?? '';
+        if (!pairId && data.standing) {
+          this.contentKey=[this.league,data.standing.id,this.player].join('/');
+          void this.router.navigate([], {relativeTo:this.route,queryParams:{pairId:data.standing.id},
+            queryParamsHandling:'merge',preserveFragment:true,replaceUrl:true});
+        }
       }
     } catch (e) {
       if (sequence===this.request) this.error=(e as {status?:number}).status===403 ?
@@ -86,7 +103,8 @@ export class PairStatisticsComponent {
     }
   }
   selectPair(value:string) {
-    void this.router.navigate([], {relativeTo:this.route,queryParams:{pair:value || null,date:null},queryParamsHandling:'merge'});
+    void this.router.navigate([], {relativeTo:this.route,queryParams:{pairId:value || null,pair:null,
+      player:value && this.player ? this.player : null,date:null},queryParamsHandling:'merge'});
   }
   status(c:HistoryCourt) {
     if (!c.games.length) return 'Official aggregate';

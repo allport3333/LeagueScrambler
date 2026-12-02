@@ -168,7 +168,7 @@ withPickupTestHost(async (origin, restart) => {
         const laterWeekUrl = root+'/'+weeks[0].id;
         const laterWeek = await json(await admin.get(laterWeekUrl));
         const correctionUrl = root+'/'+firstWeek.week.id+'/games/1/1/correction';
-        const correction = {version:firstWeek.week.version,first:9,second:15,reason:'Fixture corrected the signed score sheet'};
+        const correction = {version:firstWeek.week.version,first:9,second:15,reason:''};
         assert.equal((await visitor.post(correctionUrl,{data:correction})).status(),401);
         const review = await json(await admin.post(correctionUrl+'-preview',{data:correction}));
         assert.equal(review.subsequentWeeks.length,7);
@@ -189,7 +189,7 @@ withPickupTestHost(async (origin, restart) => {
             await panel.locator('select').nth(1).selectOption({label:'Court 1 · Game 1 · 15–11'});
             await panel.getByLabel('Team A').fill('9');
             await panel.getByLabel('Team B').fill('15');
-            await panel.getByLabel('Reason').fill(correction.reason);
+            await expect(panel.getByLabel('Correction note (optional)')).toBeVisible();
             await panel.getByRole('button',{name:'Preview changes'}).click();
             await expect(panel.getByRole('table').getByRole('row')).toHaveCount(7);
             for (const [theme,width] of [['classic',1920],['soft-light',1366],['navy',768],['charcoal',390]]) {

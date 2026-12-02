@@ -24,13 +24,15 @@ public static class RotatingPairsStore
     public sealed record CourtRevision(string Action,string Status,string Courts);
     public static async Task ResolveDraftOrigins(DataContext db,int leagueId,int revision,RotatingPairsSeason.Week week)
     {
-        if (week?.Status!="Draft" || !week.Courts.Any(c=>!c.Protected && c.Generated==null)) return;
+        if (week?.Status != "Draft" ||
+            (week.PreviouslyPublished.HasValue && week.Courts.All(c => c.Protected || c.Generated.HasValue))) return;
         var versions=await db.Database.SqlQuery<CourtRevision>($@"
             SELECT r.Action,w.Status,w.Courts FROM dbo.RotatingPairsRevision r
             OUTER APPLY (SELECT Status,Courts FROM OPENJSON(CONVERT(nvarchar(max),DECOMPRESS(r.Season)),'$.Weeks')
                 WITH (Date varchar(10), Status nvarchar(32), Courts nvarchar(max) AS JSON) WHERE Date={week.Date}) w
             WHERE r.LeagueId={leagueId} AND r.Revision<={revision}
             ORDER BY r.Revision").ToListAsync();
+        week.PreviouslyPublished = week.PreviouslyPublished == true || versions.Any(v => v.Status is "Published" or "Complete" or "Recorded");
         var prior=new Dictionary<(string,int),(string Seats,bool Generated)>();
         foreach (var version in versions)
         {

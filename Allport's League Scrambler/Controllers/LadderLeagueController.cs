@@ -321,11 +321,11 @@ namespace Allport_s_League_Scrambler.Controllers
                     return Conflict(new { message = "Assignments and substitutes are protected after games are generated." });
                 if (slots.Length != rules.Courts * rules.PlayersPerCourt || slots.Any(s => s.Court < 1 || s.Court > rules.Courts ||
                     s.Seat < 1 || s.Seat > rules.PlayersPerCourt || s.PlayerId <= 0 || s.PlayingPlayerId <= 0 ||
-                    s.Deduction < 0 || (s.Deduction > 0 && (!rules.AllowDeductions || string.IsNullOrWhiteSpace(s.Reason))) ||
+                    s.Deduction < 0 || (s.Deduction > 0 && !rules.AllowDeductions) ||
                     s.Reason?.Length > 500 || s.SubstituteName?.Trim().Length > 100) || slots.Select(s => s.PlayerId).Distinct().Count() != slots.Length ||
                     slots.Select(s => s.PlayingPlayerId).Distinct().Count() != slots.Length ||
                     slots.Select(s => (s.Court, s.Seat)).Distinct().Count() != slots.Length)
-                    return Invalid("Fill each court with unique registered players and playing participants. Deductions require a reason.");
+                    return Invalid("Fill each court with unique registered players and playing participants. Deductions must be enabled for this league.");
                 var registered = slots.Select(s => s.PlayerId).ToArray();
                 var existing = await db.LadderWeekSlots.AsNoTracking().Where(slot => slot.WeekId == weekId)
                     .ToDictionaryAsync(slot => slot.PlayerId);
@@ -492,8 +492,8 @@ namespace Allport_s_League_Scrambler.Controllers
         public Task<IActionResult> CorrectScore(int leagueId, int weekId, int court, int game, CorrectionInput input) =>
             Change(leagueId, weekId, input.Version, async (db, week, user) =>
             {
-                if (!input.Confirmed || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 500)
-                    return Invalid("Confirm the reviewed correction and record a reason.");
+                if (!input.Confirmed || input.Reason?.Length > 500)
+                    return Invalid("Confirm the reviewed correction. Optional notes are limited to 500 characters.");
                 var (error, impact, row) = await ReviewCorrection(db, week, court, game, input);
                 if (error != null) return error;
                 row.FirstScore = input.First;
@@ -502,7 +502,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 row.UpdatedUtc = DateTimeOffset.UtcNow;
                 db.LadderScoreCorrections.Add(new LadderScoreCorrection {
                     WeekId = weekId, Court = court, GameNumber = game, ActorId = user,
-                    CorrectedUtc = row.UpdatedUtc.Value, Reason = input.Reason.Trim(), Impact = JsonSerializer.Serialize(impact)
+                    CorrectedUtc = row.UpdatedUtc.Value, Reason = input.Reason?.Trim() ?? string.Empty, Impact = JsonSerializer.Serialize(impact)
                 });
                 return null;
             }, allowFinalized: true);
@@ -689,9 +689,7 @@ namespace Allport_s_League_Scrambler.Controllers
             var games = await Games(db, week.Id);
             if (games.Length != rules.Courts * rules.GamesPerCourt || games.Any(game => !game.FirstScore.HasValue || !game.SecondScore.HasValue))
                 return new("Complete every game before reviewing movement.");
-            if ((input.Exchanges != null || input.TieRanks != null || input.Overrides != null) &&
-                (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 500))
-                return new("Record a reason when resolving ties or adjusting movement.");
+            if (input.Reason?.Length > 500) return new("Use a movement note of up to 500 characters.");
             try
             {
                 var slots = await Slots(db, week.Id);

@@ -8,6 +8,7 @@
       <label>Permanent pair <select aria-label="Permanent pair" [value]="data.standing?.id ?? ''" (change)="selectPair($any($event.target).value)">
         <option value="">Select a pair</option>@for(p of data.pairs;track p.id){<option [value]="p.id" [selected]="p.id===data.standing?.id">{{p.name}}</option>}
       </select></label>
+      @if(missingPair){<p role="status">This permanent pair is unavailable in this league. Choose another pair.</p>}
     </header>
     @if(data.standing;as s){
       <section aria-label="Season performance"><h2>{{s.name}}</h2>
@@ -42,6 +43,20 @@
         </details>}
       </section>
     }
-    <a mat-button [routerLink]="['/rotating-pairs',league,'standings']">League Standings</a>
+    <section aria-label="League standings"><h2>League standings</h2>
+      @if(!data.standings.length){<p>No permanent pairs have been registered.</p>}
+      <div class="standings-grid">
+        @for(group of data.standings;track group.division){
+          <table><caption>{{group.division || (data.standings.length > 1 ? 'Unassigned' : 'All pairs')}}</caption>
+            <thead><tr><th scope="col">Rank</th><th scope="col">Pair</th><th scope="col">Points</th><th scope="col">Wins</th><th scope="col">Losses</th></tr></thead>
+            <tbody>@for(row of group.rows;track row.id){<tr>
+              <td>{{row.rank ?? '—'}}</td><th scope="row"><a [routerLink]="[]" [queryParams]="{pairId:row.id,pair:null,date:null,view:null}" queryParamsHandling="merge">{{row.name}}</a></th>
+              <td>{{row.points}}</td><td>{{row.wins}}</td><td>{{row.losses}}</td>
+            </tr>}</tbody>
+          </table>
+        }
+      </div>
+      <a mat-button [routerLink]="['/rotating-pairs',league,'standings']">Full standings</a>
+    </section>
   </main>
 }

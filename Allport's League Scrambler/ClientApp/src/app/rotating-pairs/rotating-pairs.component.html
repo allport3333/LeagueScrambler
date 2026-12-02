@@ -120,7 +120,7 @@
             <section>
               <h2>Permanent pairs</h2>
               <h3 #pairEditor tabindex="-1">{{ pair.id ? 'Edit permanent pair' : 'Register permanent pair' }}</h3>
-              <div class="fields">
+              <fieldset class="fields pair-fields" [disabled]="busy" aria-label="Permanent pair members">
                 <label>Find roster players<input type="search" [(ngModel)]="search" /></label>
                 <label
                   >First player<select [(ngModel)]="pair.first">
@@ -145,15 +145,13 @@
                     placeholder="Defaults to both player names"
                 /></label>
                 <label><input type="checkbox" [(ngModel)]="pair.active" /> Active pair</label>
-                <details>
-                  <summary>Roster exception or member change</summary>
-                  <label>Approval reason<input [(ngModel)]="reason" maxlength="400" /></label>
-                </details>
-              </div>
+                @if(rosterException){<p>Saving approves the exception to the mixed-pair roster rule.</p>}
+                @for(member of sharedMembers;track $index){<p>Save Pair approves {{playerName(member)}} playing on both pairs at separate times.</p>}
+              </fieldset>
               <div class="toolbar">
-                <button mat-flat-button (click)="savePair()">Save Pair</button>
+                <button mat-flat-button [disabled]="busy" (click)="savePair()">{{busy ? 'Saving…' : 'Save Pair'}}</button>
                 @if (pair.id) {
-                  <button mat-button (click)="editPair()">New Pair</button>
+                  <button mat-button [disabled]="busy" (click)="editPair()">New Pair</button>
                 }
                 <a mat-button routerLink="/league-management" [queryParams]="{ leagueId: id }"
                   >Add or register league players</a
@@ -161,7 +159,7 @@
               </div>
               <div class="pair-list">
                 @for (p of pairs; track p.id) {
-                  <button mat-stroked-button (click)="editPair(p); pairEditor.focus()">
+                  <button mat-stroked-button [disabled]="busy" (click)="editPair(p); pairEditor.focus()">
                     {{ p.name }}
                     @if (!p.active) {
                       · Withdrawn
@@ -204,11 +202,11 @@
                 <details>
                   <summary>Reschedule or cancel {{ date }}</summary>
                   <div class="toolbar">
-                    <label>Reason<input [(ngModel)]="reason" /></label>
                     <button mat-button (click)="save('reschedule', { newDate, purpose })">
                       Reschedule to selected date
                     </button>
-                    <button mat-button (click)="save('cancel')">Cancel Week</button>
+                    <label><input type="checkbox" [(ngModel)]="cancelConfirmed"/>Confirm cancellation</label>
+                    <button mat-button [disabled]="!cancelConfirmed || busy" (click)="save('cancel',{confirm:cancelConfirmed})">Cancel Week</button>
                   </div>
                 </details>
               }
@@ -502,7 +500,7 @@
                 <button mat-stroked-button (click)="scoreEdit = !scoreEdit">Edit Scores</button>
               }
               @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit) && protectedScoreEdit) {
-                <div class="toolbar"><label>Protected correction reason<input [(ngModel)]="reason" maxlength="400" /></label></div>
+                <details><summary>Correction note (optional)</summary><label>Note<input [(ngModel)]="reason" maxlength="400" /></label></details>
               }
               @for (c of courts; track key(c)) {
                 <article>
@@ -886,15 +884,15 @@
                   </p>
                 }
                 <p>
-                  {{ impacted.length }} future Split courts would need review. Affected weeks return to draft with their assignments retained.
+                  {{ impacted.length }} future division courts would need review. Affected weeks return to draft with their assignments retained.
                 </p>
                 @for (c of impacted; track c) {
                   <p>{{ c }}</p>
                 }
-                <label>Organizer reason<input [(ngModel)]="divisionReason" (ngModelChange)="rememberDivisionDraft(false)" /></label
+                <label>Division note (optional)<input maxlength="400" [(ngModel)]="divisionReason" (ngModelChange)="rememberDivisionDraft(false)" /></label
                 ><button
                   mat-flat-button
-                  [disabled]="busy || staleDivisionDraft || !divisionReason.trim()" (click)="confirmDivisions()"
+                  [disabled]="busy || staleDivisionDraft" (click)="confirmDivisions()"
                 >
                   Confirm Division Change
                 </button>
@@ -918,7 +916,7 @@
                     <button mat-button [disabled]="$first" (click)="moveTie($index)">Move Up</button>
                   </p>
                 }
-                <label>Roll-off result notes<input [(ngModel)]="reason" /></label
+                <label>Roll-off note (optional)<input [(ngModel)]="reason" maxlength="400" /></label
                 ><button mat-stroked-button (click)="save('rolloff', { tie: tieKey, ids: tieOrder })">
                   Record Roll-Off
                 </button>

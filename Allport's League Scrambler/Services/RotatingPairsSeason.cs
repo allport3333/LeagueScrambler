@@ -50,6 +50,9 @@ public sealed partial class RotatingPairsSeason
         public string Status { get; set; } = "Draft";
         public int Step { get; set; } = 1;
         public int SchedulingStep { get; set; } = 1;
+        // Older drafts recover their publication status from the immutable revision history.
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? PreviouslyPublished { get; set; }
         public int Target { get; set; }
         public int? SessionMinutes { get; set; }
         public Dictionary<int, OfficialTotal> OfficialPoints { get; set; } = [];
@@ -91,7 +94,18 @@ public sealed partial class RotatingPairsSeason
     {
         var change = Divisions.Where(d => string.CompareOrdinal(d.Effective, date) <= 0)
             .OrderByDescending(d => d.Effective).FirstOrDefault();
-        return change?.Gold.Contains(pair) == true ? "Gold" : change?.Silver.Contains(pair) == true ? "Silver" : "";
+        bool gold = change?.Gold.Contains(pair) == true, silver = change?.Silver.Contains(pair) == true;
+        return gold == silver ? "" : gold ? "Gold" : "Silver";
+    }
+    public bool DivisionCourts(string purpose, string date) => purpose is "Split" or "Position" ||
+        purpose != "Interdivision" && Divisions.Any(d => string.CompareOrdinal(d.Effective,date) <= 0);
+
+    internal void ValidateCourtDivision(string purpose, string date, int number, IEnumerable<int> ids)
+    {
+        if (!DivisionCourts(purpose,date)) return;
+        var divisions = ids.Select(id => Division(id,date)).Distinct().ToArray();
+        Require(!divisions.Contains(""), $"Court {number} has a pair without a confirmed division for {date}. Review division memberships.");
+        Require(divisions.Length <= 1, $"Court {number} mixes Gold and Silver. Choose pairs from one division or select an Interdivision round.");
     }
     public sealed record Rotation(int[] Left, int[] Right);
     public static Rotation[] Rotations(int[] ids)
@@ -205,8 +219,7 @@ public sealed partial class RotatingPairsSeason
             pair = SchedulingRoster(pair);
             return new Seat(id, pair.First, pair.Second, Division(id, week.Date), pair.Name);
         }).ToArray();
-        Require(week.Purpose != "Split" || seats.All(s => s.Division != "") && seats.Select(s => s.Division).Distinct().Count() <= 1,
-            "Split rounds require four pairs from the same confirmed division.");
+        ValidateCourtDivision(week.Purpose, week.Date, number, ids);
         var court = new Court { Slot = slot, Number = number, Seats = seats, DraftPositions = positions };
         ValidateCourtPlayers(week, court);
         return court;
@@ -277,6 +290,7 @@ public sealed partial class RotatingPairsSeason
         var planned = new Week { Date = week.Date, Purpose = week.Purpose, Availability = week.Availability, OpenCourts = week.OpenCourts, SessionMinutes = Duration(week), Courts = [.. week.Courts] };
         var added = new List<Court>();
         var roster = Pairs.Where(p=>p.Active).Select(SchedulingRoster).ToArray();
+        bool separate = DivisionCourts(week.Purpose,week.Date);
         var slotCount = roster.ToDictionary(p => p.Id, p => openSlots.Count(t => Available(week, p, t)));
         foreach (var slot in openSlots)
             for (int n = 1; n <= Settings.Courts; n++)
@@ -288,7 +302,7 @@ public sealed partial class RotatingPairsSeason
                 var used = planned.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).ToHashSet();
                 var booked = overlapping.SelectMany(c=>PlayerBookings(c)).Select(member => (int?)member.Id).ToHashSet();
                 var candidates = roster.Where(p => Available(week, p, slot) && !used.Contains(p.Id) && !booked.Contains(p.First) && !booked.Contains(p.Second));
-                foreach (var division in candidates.GroupBy(p => week.Purpose == "Split" ? Division(p.Id, week.Date) : "All")
+                foreach (var division in candidates.GroupBy(p => separate ? Division(p.Id, week.Date) : "All")
                     .OrderByDescending(group => group.Count(p => slotCount[p.Id] == 1)))
                 {
                     if (division.Key == "") continue;

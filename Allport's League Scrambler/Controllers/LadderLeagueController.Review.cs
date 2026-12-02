@@ -103,8 +103,8 @@ namespace Allport_s_League_Scrambler.Controllers
             var week = await db.LadderWeeks.SingleOrDefaultAsync(w => w.LeagueId == leagueId && w.Id == weekId);
             if (week == null) return NotFound();
             if (week.Version != input.Version) return Stale();
-            if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Trim().Length > 500 || save && !input.Confirmed)
-                return Invalid("Record a correction reason and confirm the preview before applying.");
+            if (input.Reason?.Length > 500 || save && !input.Confirmed)
+                return Invalid("Confirm the preview before applying. Optional notes are limited to 500 characters.");
             var slots = await Slots(db, weekId);
             var games = await Games(db, weekId);
             var rules = ReadRules(week);
@@ -159,7 +159,7 @@ namespace Allport_s_League_Scrambler.Controllers
                     input.SubstituteName?.Trim().Length > 100)
                     return Invalid("Check this week’s deduction rules and use a substitute name of up to 100 characters.");
                 after.Slots[selected] = after.Slots[selected] with {
-                    Deduction = input.Deduction, DeductionReason = input.Deduction == 0 ? null : input.Reason.Trim(),
+                    Deduction = input.Deduction, DeductionReason = input.Deduction == 0 ? null : (input.Reason?.Trim() ?? string.Empty),
                     SubPlaying = input.SubPlaying, SubstituteName = input.SubPlaying && !string.IsNullOrWhiteSpace(input.SubstituteName)
                         ? input.SubstituteName.Trim() : null };
             }
@@ -190,7 +190,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 if (calculated.Error != null) return Invalid(calculated.Error);
                 var byPlayer = calculated.Moves.ToDictionary(move=>move.PlayerId);
                 var previous = week.MovementDecision == null ? null : JsonSerializer.Deserialize<MovementInput>(week.MovementDecision);
-                var decision = new MovementInput(week.Version,null,null,input.Reason.Trim(),true,
+                var decision = new MovementInput(week.Version,null,null,(input.Reason?.Trim() ?? string.Empty),true,
                     AutomaticReasons: calculated.Moves.Where(move=>move.Reason!=null).ToDictionary(move=>move.PlayerId,move=>move.Reason),
                     StandingOverrides: previous?.StandingOverrides);
                 after = new ReviewState(after.Slots.Select(slot=>slot with { NextCourt=byPlayer[slot.PlayerId].To }).ToArray(),
@@ -216,7 +216,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 var overrides = new Dictionary<int,int>(decision.Overrides ?? []);
                 overrides[a.PlayerId] = b.NextCourt.Value;
                 overrides[b.PlayerId] = a.NextCourt.Value;
-                after = after with { Movement = JsonSerializer.Serialize(decision with { Overrides = overrides, Reason = input.Reason.Trim() }) };
+                after = after with { Movement = JsonSerializer.Serialize(decision with { Overrides = overrides, Reason = (input.Reason?.Trim() ?? string.Empty) }) };
             }
             else return Invalid("Choose a supported correction and the applicable player positions.");
 
@@ -267,7 +267,7 @@ namespace Allport_s_League_Scrambler.Controllers
             week.Version = Guid.NewGuid();
             await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.LadderWeekReview
                 (WeekId,ActorId,RecordedUtc,Reason,Kind,BeforeState,AfterState,AppliedVersion,ReversesId)
-                VALUES ({weekId},{user},{DateTimeOffset.UtcNow},{input.Reason.Trim()},{(reversal.HasValue ? "reversal" : kind)},
+                VALUES ({weekId},{user},{DateTimeOffset.UtcNow},{(input.Reason?.Trim() ?? string.Empty)},{(reversal.HasValue ? "reversal" : kind)},
                     {JsonSerializer.Serialize(state)},{JsonSerializer.Serialize(after)},{week.Version},{reversal})");
             await db.SaveChangesAsync();
             await transaction.CommitAsync();

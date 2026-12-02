@@ -73,7 +73,7 @@ async function run() {
       }
       if (label === 'october-scorecard') {
         await main.getByRole('button', { name: 'Edit Scores', exact: true }).click();
-        await expect(main.getByLabel('Protected correction reason')).toBeVisible();
+        await expect(main.getByText('Correction note (optional)',{exact:true})).toBeVisible();
         await expect(main.getByRole('spinbutton').first()).toBeVisible();
       }
       if (label === 'missing-sixth-game') {

@@ -75,7 +75,7 @@ export class LadderWeekReviewComponent implements OnInit {
     discard():void { this.reason = ''; this.resetPlayers(); }
     reverse(entry:AuditRow):void {
         this.reverseId = entry.id; this.preview = undefined;
-        this.notice = 'Enter a reason and preview the reversal.';
+        this.notice = 'Preview the reversal before applying it.';
     }
     description(entry:AuditRow):string {
         type Snapshot = {Slots:{PlayerId:number;Court:number;Seat:number;NextCourt:number;Deduction:number;SubPlaying:boolean;SubstituteName:string|null}[]};

@@ -37,6 +37,7 @@ export interface Game {
   awards?: Record<number, { points: number; won: boolean | null }>;
 }
 export interface Court {
+  generated?: boolean;
   scheduleColumn?: boolean;
   draftPositions?: number[];
   sourceSheet?: string;
@@ -51,6 +52,7 @@ export interface Court {
   replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
 }
 export interface Week {
+  previouslyPublished?: boolean;
   schedulingStep?: number;
   sessionMinutes?: number;
   step: number;

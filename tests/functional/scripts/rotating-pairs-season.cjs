@@ -277,7 +277,7 @@ module.exports = async function season({
   await first.uncheck();
   await last.check();
   await button('Preview Split').click();
-  await page.getByLabel('Organizer reason').fill('Reviewed seeding and pair availability');
+
   await capture('divisions');
   await command('division', () => button('Confirm Division Change').click());
   const split = (await read()).season.divisions[0];
@@ -413,13 +413,15 @@ module.exports = async function season({
   await expect(page.getByLabel('Effective date')).toHaveValue('2027-02-09');
   await expect(page.locator('.allocation input:checked')).toHaveCount(goldCount-1);
   await button('Preview Split').click();
-  await page.getByLabel('Organizer reason').fill('Verified later change');
+
   await command('division',()=>button('Confirm Division Change').click());
   const afterMove=await read();
   assert.deepEqual(afterMove.season.weeks,beforeMove.season.weeks);
   assert.deepEqual(afterMove.season.divisions[0],split);
   assert.equal(afterMove.season.divisions[1].gold.length,goldCount-1);
-  assert.equal(afterMove.audit[0].reason,'Verified later change');
+  assert.equal(afterMove.audit[0].action,'division');
+  assert.ok(!afterMove.audit[0].reason);
+  assert.equal(afterMove.audit[0].revision,beforeMove.revision+1);
   assert.ok(afterMove.audit[0].actorId>0);
   const stale=await post(endpoint,{revision:beforeMove.revision,action:'division',date:'2027-02-10',
     ids:split.gold,reason:'Outdated correction',confirm:true});

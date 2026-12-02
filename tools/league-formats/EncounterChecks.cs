@@ -77,6 +77,25 @@ internal static class EncounterChecks
         var four=Fixture(4); var only=WeekOf(four,"2026-11-11","Complete"); only.Courts=SameGroups(four,only);
         var draft=WeekOf(four,"2026-11-18","Draft"); draft.Courts=four.Suggest(draft);
         Check(Report(four,new(0,draft.Date,IncludeDraft:true)).Summary==new Summary(2,12,2,0,0,0),"Forced repeat or different league size failed.");
+        var heldCourt=draft.Courts.Single();
+        heldCourt.Generated=false;
+        void RejectRelease()
+        {
+            var before=JsonSerializer.Serialize(draft);
+            try
+            {
+                RotatingPairsOperations.Apply(four,new(){Action="suggest",Date=draft.Date,
+                    ReleaseDraftCourts=[new(heldCourt.Number,heldCourt.Slot)]},[]);
+                throw new InvalidOperationException("Released a previously published or protected assignment.");
+            }
+            catch(ArgumentException error) when(error.Message.Contains("unpublished draft")) {}
+            Check(JsonSerializer.Serialize(draft)==before,"A failed release modified the saved court.");
+        }
+        heldCourt.Games[0]=new Game(21,15);
+        RejectRelease();
+        heldCourt.Games[0]=null;
+        draft.PreviouslyPublished=true;
+        RejectRelease();
         Console.WriteLine("Encounter matrix, week scopes, draft overlays, deterministic whole-week fairness and locked courts passed.");
     }
 
@@ -123,6 +142,26 @@ internal static class EncounterChecks
         // Exercise the imported memberships as saved, including unresolved and shared members.
         var sim=JsonSerializer.Deserialize<RotatingPairsSeason>(raw)!;
         var december=sim.Weeks.Single(w=>w.Date=="2026-12-09");
+        if (december.Status == "Draft" && december.Purpose == "Position" && december.Courts.Count == 7 &&
+            december.Courts.All(c => !c.Protected) && december.Availability.Values.All(times => times.Length == 2) &&
+            december.OpenCourts?.Values.Sum(c => c.Length) >= 7)
+        {
+            await RotatingPairsStore.ResolveDraftOrigins(db,521,revision,december);
+            var priorWeeks=JsonSerializer.Serialize(sim.Weeks.Where(w => w != december));
+            var mixed=december.Courts.Where(c => c.Seats.Select(seat=>sim.Division(seat.PairId,december.Date)).Distinct().Count()>1).ToArray();
+            var held=mixed.Where(c=>c.Generated!=true).Select(c=>new PairsCommand.CourtKey(c.Number,c.Slot)).ToArray();
+            RotatingPairsOperations.Apply(sim,new(){Action="capacity",Date=december.Date,Purpose="Split",OpenCourts=december.OpenCourts},[]);
+            RotatingPairsOperations.Apply(sim,new(){Action="suggest",Date=december.Date,ReleaseDraftCourts=held,SchedulingStep=5},[]);
+            Check(december.Courts.Count==7 && december.Courts.SelectMany(c=>c.Seats).Select(seat=>seat.PairId).Distinct().Count()==28 &&
+                december.Courts.All(c=>c.Seats.Length==4 && c.Seats.Select(seat=>seat.Division).Distinct().Count()==1) &&
+                december.Courts.Count(c=>c.Seats[0].Division=="Gold")==3,"The existing draft did not regenerate into seven divisional courts.");
+            foreach(var court in december.Courts) sim.ValidateBooking(december,court);
+            RotatingPairsOperations.Apply(sim,new(){Action="publish",Date=december.Date},[]);
+            Check(JsonSerializer.Serialize(sim.Weeks.Where(w=>w!=december))==priorWeeks,"A previous week changed during regeneration.");
+            Console.WriteLine($"Replayed revision {revision} entirely in memory: {mixed.Length} mixed courts, {held.Length} explicitly released, 3 Gold and 4 Silver courts published.");
+            sim=JsonSerializer.Deserialize<RotatingPairsSeason>(raw)!;
+            december=sim.Weeks.Single(w=>w.Date=="2026-12-09");
+        }
         if (december.Status=="Draft" && december.Purpose=="Position" && december.Availability.Count==0 &&
             december.OpenCourts?.Values.Sum(c=>c.Length)==11 && december.Courts.Count==1 && december.Courts[0].Seats.Length==4)
         {
@@ -142,6 +181,17 @@ internal static class EncounterChecks
             if(mode!="Seeding") wk.Availability[sim.Pairs.Single(p=>p.Name=="Brett/Crissey").Id]=["19:00"];
             var clock=Stopwatch.StartNew(); wk.Courts=sim.Suggest(wk);
             Check(wk.Courts.Count==7,"Coverage decreased with equivalent openings.");
+            if (mode is "Position" or "Split") {
+                Check(wk.Courts.All(c=>c.Seats.Select(s=>s.Division).Distinct().Count()==1) &&
+                    wk.Courts.Count(c=>c.Seats[0].Division=="Gold")==3,"Mixed courts or incorrect 12/16 allocation.");
+                var shortDivision = new Week {Date=wk.Date,Purpose=mode,OpenCourts=wk.OpenCourts};
+                shortDivision.Availability[wk.Courts.First(c=>c.Seats[0].Division=="Gold").Seats[0].PairId]=[];
+                var shortCourts = sim.Suggest(shortDivision);
+                Check(shortCourts.Count==6 && shortCourts.All(c=>c.Seats.Select(s=>s.Division).Distinct().Count()==1),
+                    "An incomplete division borrowed players or lost an available full court.");
+            }
+            if (mode=="Interdivision") Check(wk.Courts.Any(c=>c.Seats.Select(s=>s.Division).Distinct().Count()>1),
+                "The explicitly selected Interdivision round did not permit cross-division encounters.");
             foreach(var c in wk.Courts)sim.ValidateBooking(wk,c);
             string Slot(string name)=>wk.Courts.Single(c=>c.Seats.Any(s=>s.Name==name)).Slot;
             Check(Slot("Todd/Crissey")!=Slot("Brett/Crissey"),"Generated overlapping Crissey assignments.");
@@ -169,14 +219,29 @@ internal static class EncounterChecks
             Describe("Saved proposal",before);
             Check(before.Summary.Maximum==5 && before.Baseline.Maximum==4 && before.Summary.ThreeOrMore==76 &&
                 before.Repeats.Count(r=>r.Proposed==5)==1, "Screenshot revision reproduction failed.");
-            var fixedCourts=draft.Courts.Where(c=>c.Generated!=true).Select(c=>JsonSerializer.Serialize(c)).ToArray();
-            Console.WriteLine($"Audit identified {fixedCourts.Length} fixed and {draft.Courts.Count-fixedCourts.Length} automatically generated courts.");
-            RotatingPairsOperations.Apply(review,new(){Action="suggest",Date=draft.Date,SchedulingStep=5},[]);
+            // A legacy mixed manual court requires explicit release in this isolated replay.
+            var mixedFixed=draft.Courts.Where(c=>c.Generated!=true && c.Seats.Select(s=>review.Division(s.PairId,draft.Date)).Distinct().Count()>1).ToArray();
+            if(mixedFixed.Length>0)
+            {
+                foreach(var action in new[]{"suggest","publish"})
+                {
+                    try {RotatingPairsOperations.Apply(review,new(){Action=action,Date=draft.Date},[]);throw new InvalidOperationException("Accepted mixed Position court.");}
+                    catch(ArgumentException error) when(error.Message.Contains("mixes Gold and Silver")) {}
+                }
+
+            }
+            var fixedCourts=draft.Courts.Except(mixedFixed).Where(c=>c.Generated!=true).Select(c=>JsonSerializer.Serialize(c)).ToArray();
+            Console.WriteLine($"Preserved {fixedCourts.Length} held courts and released {mixedFixed.Length} mixed held courts for this replay.");
+            RotatingPairsOperations.Apply(review,new(){Action="suggest",Date=draft.Date,SchedulingStep=5,
+                ReleaseDraftCourts=mixedFixed.Select(c=>new PairsCommand.CourtKey(c.Number,c.Slot)).ToArray()},[]);
             var updated=Report(review,settings);
             Describe("Regenerated proposal",updated);
             Check(draft.Courts.Count==7 && draft.Courts.SelectMany(c=>c.Seats).Select(s=>s.PairId).Distinct().Count()==28 &&
                 fixedCourts.All(original=>draft.Courts.Any(c=>JsonSerializer.Serialize(c)==original)),"Coverage or fixed courts changed.");
-            foreach(var c in draft.Courts)review.ValidateBooking(draft,c);
+            foreach(var c in draft.Courts) {
+                review.ValidateBooking(draft,c);
+                Check(c.Seats.Select(s=>s.Division).Distinct().Count()==1,"Replay retained a cross-division Position court.");
+            }
             File.WriteAllText(Path.Combine(output,"December-review.json"),JsonSerializer.Serialize(new {revision=originalRevision,season=review,report=updated},json));
         }
         Console.WriteLine($"{target}, league 521 revision {revision}. 11 weeks, 462 occurrences, 378 combinations: {string.Join(", ",frequencies)}. All 28 row and column totals are 33.");

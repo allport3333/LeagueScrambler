@@ -8,3 +8,5 @@ main.reviewing{max-width:94rem}.reviewing .court-grid{max-width:70rem;margin-inl
 li {text-align:left}
 .court-grid ol {margin:.4rem auto;width:fit-content}
 fieldset:disabled {opacity:.8}
+.held-courts {max-width:36rem;margin:.75rem auto;padding:.75rem;display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem 1rem}
+.held-courts label {display:flex;align-items:center;gap:.4rem}

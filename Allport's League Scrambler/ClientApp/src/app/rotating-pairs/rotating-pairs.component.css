@@ -328,3 +328,4 @@ input[type='checkbox'] {
   .court-attendance th[scope=row] { grid-column:1 / -1; text-align:left; background:#edf2f7; }
   .court-attendance td { min-width:0; }
 }
+.pair-fields{border:0;padding:0;min-inline-size:0}

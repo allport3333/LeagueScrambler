@@ -61,10 +61,10 @@
         <label class="check substitute-toggle"><input name="sub" type="checkbox" [(ngModel)]="subPlaying"> Substitute played</label>
         @if (subPlaying) { <label class="substitute-field">Substitute name (optional) <input name="substituteName" maxlength="100" [(ngModel)]="substituteName"></label> }
       }
-      <label class="correction-reason">Correction reason <textarea name="reason" rows="3" maxlength="500" [(ngModel)]="reason" required></textarea></label>
+      <label class="correction-reason">Correction note (optional) <textarea name="reason" rows="3" maxlength="500" [(ngModel)]="reason"></textarea></label>
     </fieldset>
     <div class="toolbar correction-actions">
-      <button type="submit" [disabled]="busy || !reason.trim() || !reverseId && kind !== 'restore-movement' && (!playerId || kind !== 'participation' && kind !== 'restore-standing' && !otherId)">{{ reverseId ? 'Preview Reversal' : 'Preview Correction' }}</button>
+      <button type="submit" [disabled]="busy || !reverseId && kind !== 'restore-movement' && (!playerId || kind !== 'participation' && kind !== 'restore-standing' && !otherId)">{{ reverseId ? 'Preview Reversal' : 'Preview Correction' }}</button>
       @if (dirty) { <button type="button" (click)="discard()" [disabled]="busy">Discard Correction Draft</button> }
     </div>
   </form>

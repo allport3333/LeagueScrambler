@@ -17,7 +17,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
-import { availabilityConflicts, ScheduleBookings } from './schedule-bookings';
+import { availabilityConflicts, divisionConflict, effectiveSplit, ScheduleBookings, separateDivisions } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { Router } from '@angular/router';
 import { PageLoadingComponent } from '../page-loading.component';
@@ -77,6 +77,7 @@ export class RotatingPairsComponent implements OnInit {
   reason = '';
   search = '';
   pair = blankPair();
+  cancelConfirmed = false;
   attendanceChanges: Record<string, Record<string, number[] | null>> = {};
   partialMode = new Set<string>();
   readonly gameNumbers = [1,2,3,4,5,6];
@@ -379,6 +380,8 @@ export class RotatingPairsComponent implements OnInit {
       this.selectedStats = Number(this.route.snapshot.queryParamMap.get('pair')) || 0;
       this.date = this.route.snapshot.queryParamMap.get('date') ?? '';
       this.dirty.clear();
+      this.pair = blankPair();
+      this.pair.id = Number(this.route.snapshot.queryParamMap.get('editPair')) || 0;
       this.data = null;
       void this.load();
     });
@@ -402,6 +405,10 @@ export class RotatingPairsComponent implements OnInit {
       this.playDay = view.playDay;
       const initial = !this.data;
       this.data = view;
+      if (this.mode === 'management' && this.pair.id) {
+        const savedPair = view.season.pairs.find(p => p.id === this.pair.id);
+        this.pair = structuredClone(savedPair ?? blankPair());
+      }
       this.settings = structuredClone(view.season.settings);
       if (initial || !this.divisionDirty) this.restoreDivisionDraft();
       const today = new Date().toLocaleDateString('sv-SE');
@@ -437,6 +444,8 @@ export class RotatingPairsComponent implements OnInit {
   private failure(e: any) {
     return (
       e.error?.message ??
+      (typeof e.error === 'string' && e.error.length < 400 ? e.error : null) ??
+      (e.error?.errors ? Object.values(e.error.errors).flat().join(' ') : null) ??
       (e.status === 403
         ? 'You do not have access to this league.'
         : 'Unable to load or save the league. Please retry.')
@@ -462,6 +471,7 @@ export class RotatingPairsComponent implements OnInit {
     }
   }
   setWeek(preserve = false) {
+    this.cancelConfirmed = false;
     this.availability = structuredClone(this.week?.availability ?? {});
     this.openCourts = structuredClone(
       this.week?.openCourts ??
@@ -499,7 +509,7 @@ export class RotatingPairsComponent implements OnInit {
     if (this.date) url.searchParams.set('date', this.date);
     window.history.replaceState(window.history.state, '', url);
   }
-  async save(action: string, fields: Record<string, unknown> = {}, onSuccess?: () => void) {
+  async save(action: string, fields: Record<string, unknown> = {}, onSuccess?: (result: {revision:number;pairId?:number}) => void) {
     if (
       this.busy ||
       this.archived ||
@@ -515,7 +525,7 @@ export class RotatingPairsComponent implements OnInit {
     this.message = '';
     try {
       const saved = await firstValueFrom(
-        this.http.post<{ revision: number }>(this.endpoint, {
+        this.http.post<{ revision: number; pairId?: number }>(this.endpoint, {
           action,
           revision: this.data.revision,
           date: this.date,
@@ -523,10 +533,11 @@ export class RotatingPairsComponent implements OnInit {
           ...fields,
         }),
       );
-      onSuccess?.();
+      onSuccess?.(saved);
       this.reason = '';
       await this.load(undefined, true, saved.revision);
-      if (!this.error) this.message = 'Saved.';
+      if (!this.error) this.message = action === 'pair' ? this.pair.name + ' saved.' : 'Saved.';
+      else if (action === 'pair') this.error = 'Pair saved. Reload to see the current record. ' + this.error;
     } catch (e) {
       this.error = this.failure(e);
     } finally {
@@ -552,11 +563,37 @@ export class RotatingPairsComponent implements OnInit {
   editPair(p?: Pair) {
     this.pair = structuredClone(p ?? blankPair());
     this.search = '';
+    this.error = this.message = '';
+    this.rememberPair();
+  }
+  private rememberPair() {
+    const url = new URL(window.location.href);
+    if (this.pair.id) url.searchParams.set('editPair',String(this.pair.id));
+    else url.searchParams.delete('editPair');
+    window.history.replaceState(window.history.state,'',url);
   }
   savePair() {
     const p = { ...this.pair };
-    p.name = p.name.trim() || [p.first, p.second].map((id) => this.playerName(id)).join(' / ');
-    void this.save('pair', { pair: p }, () => this.editPair());
+    const existing = this.pairs.find(entry => entry.id === p.id);
+    const imported = this.data.season.importedRoster?.[p.id];
+    if ((!p.first && (!imported || existing?.first)) || (!p.second && (!imported || existing?.second)) || p.first === p.second) {
+      this.error = 'Select different registered players for the pair.';
+      this.message = '';
+      return;
+    }
+    p.name = p.name.trim() || [p.first, p.second].filter(Boolean).map(id => this.playerName(id)).join(' / ');
+    void this.save('pair', { pair: p, confirm:this.rosterException || this.sharedMembers.length > 0 }, result => {
+      this.pair = { ...p, id:result.pairId };
+      this.rememberPair();
+    });
+  }
+  get rosterException() {
+    const [first,second] = [this.pair.first,this.pair.second].map(id => this.data.players.find(p => p.id === id));
+    return !!first && !!second && first.id !== second.id && first.male === second.male;
+  }
+  get sharedMembers() {
+    return this.pair.active ? [this.pair.first,this.pair.second].filter(id => id && this.pairs.some(other =>
+      other.active && other.id !== this.pair.id && (other.first === id || other.second === id))) : [];
   }
   createWeek() {
     void this.save('week', { date: this.newDate, purpose: this.purpose }, () => {
@@ -599,7 +636,8 @@ export class RotatingPairsComponent implements OnInit {
       .map(c => ({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
     rows.push({number:this.number,slot:this.slot,ids:this.assignment});
     const removed = this.originCourt && { date: this.date, number: this.originCourt.number, slot: this.originCourt.slot };
-    return new ScheduleBookings(this.data,week,rows,removed).conflicts();
+    const division = divisionConflict(rows[rows.length-1],week.purpose,effectiveSplit(this.data,week.date));
+    return [division,...new ScheduleBookings(this.data,week,rows,removed).conflicts()].filter(Boolean);
   }
   get scheduledIdentityReview() {
     const rows = this.courts.map(c => ({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
@@ -745,7 +783,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   get impacted() {
     return this.weeks
-      .filter((w) => w.date >= this.effective && w.purpose === 'Split')
+      .filter((w) => w.date >= this.effective && separateDivisions(w.purpose,true))
       .flatMap((w) =>
         w.courts
           .filter((c) => {

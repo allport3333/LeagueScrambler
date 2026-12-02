@@ -430,7 +430,7 @@
                       <div class="slot-edit no-print">
                         @if (current.rules.allowDeductions) {
                           <label>Deduction <input type="number" min="0" [(ngModel)]="slot.deduction" [disabled]="busy"></label>
-                          @if (slot.deduction) { <label>Deduction reason <input maxlength="500" [(ngModel)]="slot.deductionReason" [disabled]="busy"></label> }
+                          @if (slot.deduction) { <label>Deduction note (optional) <input maxlength="500" [(ngModel)]="slot.deductionReason" [disabled]="busy"></label> }
                         }
                       </div>
                     }

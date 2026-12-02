@@ -9,7 +9,7 @@ import { firstValueFrom } from 'rxjs';
 import { PageLoadingComponent } from '../page-loading.component';
 import { WizardStepsComponent } from '../wizard-steps.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
-import { availabilityConflicts, ScheduleBookings, sharedRoster } from './schedule-bookings';
+import { availabilityConflicts, divisionConflict, effectiveSplit, pairDivision, ScheduleBookings, separateDivisions, sharedRoster } from './schedule-bookings';
 import { View } from './rotating-pairs';
 
 interface DraftCourt { number: number; slot: string; ids: number[]; locked: boolean; column: boolean; }
@@ -34,7 +34,20 @@ export class SchedulingComponent {
   dirty = false;
   error = '';
   message = '';
+  pendingReadback: {action:string; next:number} | null = null;
   purpose = '';
+  releaseDraftCourts = new Set<string>();
+  get heldCourts() { return this.week?.courts.filter(c => !c.protected && c.generated !== true) ?? []; }
+  get canChangeRound() { return !this.immutable && !this.week?.previouslyPublished && !this.week?.courts.some(c => c.protected); }
+  toggleRelease(court: {slot:string;number:number}, checked: boolean) {
+    if (checked) this.releaseDraftCourts.add(key(court));
+    else this.releaseDraftCourts.delete(key(court));
+  }
+  generate() {
+    const releaseDraftCourts = this.heldCourts.filter(court => this.releaseDraftCourts.has(key(court)))
+      .map(({slot,number}) => ({slot,number}));
+    return this.save('suggest', {releaseDraftCourts}, 5);
+  }
   schedulable: number | null = null;
   confirmedAvailable: number | null = null;
   previewMessage = '';
@@ -91,9 +104,10 @@ export class SchedulingComponent {
     return this.titles.map((title, i) => ({ title, available: this.immutable ? i === 0 || i === 5 : i < max, complete: this.immutable || i + 1 < max }));
   }
   get divisions() {
-    return [...this.data.season.divisions].filter(d => d.effective <= this.date).sort((a,b) => b.effective.localeCompare(a.effective))[0];
+    return effectiveSplit(this.data,this.date);
   }
-  division(id: number) { const d = this.divisions; return d?.gold.includes(id) ? 'Gold' : d?.silver.includes(id) ? 'Silver' : ''; }
+  get divisionCourts() { return separateDivisions(this.purpose,!!this.divisions); }
+  division(id: number) { return pairDivision(id,this.divisions); }
   grouping(row: DraftCourt) { return [...new Set(row.ids.filter(Boolean).map(id => this.division(id)).filter(Boolean))].join(' / '); }
   slotCount(slot: string) { return this.rows.filter(r => r.slot === slot).length; }
   divisionCount(label: string) { return this.rows.filter(r => this.grouping(r) === label).length; }
@@ -102,9 +116,9 @@ export class SchedulingComponent {
   why(id: number) {
     if (!this.times(id).length) return 'Unavailable';
     if (this.purpose === 'Playoff') return 'Awaiting a manual playoff assignment';
-    if (this.purpose === 'Split' && !this.division(id)) return 'Division unconfirmed';
+    if (this.divisionCourts && !this.division(id)) return 'Division unconfirmed';
     const bookings = this.bookings;
-    const division = this.purpose === 'Split' ? this.division(id) : '';
+    const division = this.divisionCourts ? this.division(id) : '';
     const bench = this.unscheduled.filter(p => !division || this.division(p.id) === division);
     return this.times(id).map(slot => {
       const capacity = this.capacity[slot]?.length ?? 0;
@@ -130,8 +144,8 @@ export class SchedulingComponent {
         used.add(id);
       }
       if (!this.immutable && !row.locked && !this.capacity[row.slot]?.includes(row.number)) issues.add('An assignment uses a closed court.');
-      if (!this.immutable && this.purpose === 'Split' && (!this.divisions || new Set(ids.map(id => this.division(id))).size > 1))
-        issues.add('Split courts require pairs from one confirmed division.');
+      const conflict=divisionConflict(row,this.purpose,this.divisions);
+      if (!this.immutable && conflict) issues.add(conflict);
     }
     const unavailable = this.immutable ? [] : availabilityConflicts(this.rows.filter(r=>!r.locked),
       (id,slot)=>this.times(id).includes(slot),id=>this.name(id));
@@ -141,6 +155,7 @@ export class SchedulingComponent {
     const token = ++this.generation;
     this.loading = true;
     this.error = '';
+    this.pendingReadback = null;
     try {
       const data = await firstValueFrom(this.http.get<View>(this.endpoint));
       if (token !== this.generation) return;
@@ -157,6 +172,7 @@ export class SchedulingComponent {
     finally { if (token === this.generation) this.loading = false; }
   }
   restore() {
+    this.releaseDraftCourts.clear();
     ++this.previewVersion;
     this.confirmedAvailable = this.schedulable = null;
     this.previewMessage = '';
@@ -188,6 +204,7 @@ export class SchedulingComponent {
     if (this.canLeave() && this.steps[step-1]?.available) { this.error = ''; this.message = ''; this.go(step); }
   }
   canLeave() {
+    if (this.pendingReadback) { this.error = 'Reload the saved draft before continuing.'; return false; }
     if (this.dirty || this.busy) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
     return true;
   }
@@ -237,22 +254,37 @@ export class SchedulingComponent {
   }
   failure(e: any) { return e?.error?.message || e?.message || 'Unable to load or save this schedule.'; }
   async save(action: string, fields: object, next: number) {
-    if (this.busy) return;
+    if (this.busy || this.pendingReadback) return;
     this.busy = true;
     this.error = this.message = '';
     const token = this.generation;
     try {
       const progress = action === 'publish' ? {} : { schedulingStep: Math.max(this.week?.schedulingStep || 1, next) };
       await firstValueFrom(this.http.post(this.endpoint, {action, revision:this.data.revision, date:this.date, ...progress, ...fields}));
-      const view = await firstValueFrom(this.http.get<View>(this.endpoint));
       if (token !== this.generation) return;
-      const stayed = next === this.step;
-      this.data = view;
-      this.restore();
-      this.go(next);
-      this.message = action === 'publish' ? 'Schedule published.' : stayed ? 'Draft saved.' : '';
+      this.pendingReadback = {action,next};
+      await this.readSavedDraft(token);
     } catch (e) { if (token === this.generation) this.error = this.failure(e); }
     finally { if (token === this.generation) this.busy = false; }
+  }
+  async readSavedDraft(token=this.generation) {
+    const pending = this.pendingReadback;
+    if (!pending) return;
+    this.busy = true;
+    try {
+      const view = await firstValueFrom(this.http.get<View>(this.endpoint));
+      if (token !== this.generation) return;
+      this.data = view;
+      this.restore();
+      this.error = '';
+      const stayed = this.step === pending.next;
+      this.go(this.immutable ? 6 : pending.next);
+      this.message = pending.action === 'publish' ? 'Schedule published.' : pending.action === 'suggest' ?
+        'Suggested schedule saved.' : stayed ? 'Draft saved.' : '';
+      this.pendingReadback = null;
+    } catch (e) {
+      if (token === this.generation) this.error = 'Changes were saved. Reload the draft to review them. '+this.failure(e);
+    } finally { if (token === this.generation) this.busy = false; }
   }
   persist(next: number) {
     if (!this.date) { this.error = 'Choose a league date.'; return; }

@@ -12,7 +12,8 @@
         @if (week) { <p>{{date}} · {{week.purpose}} · {{week.status}}</p> }
         @if (error) { <p role="alert">{{error}}</p> }
         @if (message) { <p role="status">{{message}}</p> }
-        <fieldset [disabled]="busy">
+        @if(pendingReadback && !busy){<button mat-stroked-button (click)="readSavedDraft()">Reload saved draft</button>}
+        <fieldset [disabled]="busy || !!pendingReadback">
           @switch (step) {
             @case (1) {
               <div class="fields">
@@ -47,7 +48,7 @@
               @if (purpose!=='Playoff' && schedulable != null && availableCount > schedulable) { <p>The current proposal leaves {{availableCount-schedulable}} available pairs outside full courts.</p> }
             }
             @case (3) {
-              <div class="toolbar"><label>Round type<select [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
+              <div class="toolbar"><label>Round type<select [disabled]="!canChangeRound" [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
                 <article><h3>{{slot}}</h3><div class="toolbar">@for (n of numbers; track n) {
@@ -61,15 +62,25 @@
                 <ul>@for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}}</li>}</ul>
               </details>}
               @if(purpose==='Playoff'){<p>Continue to choose the playoff court assignments.</p>} @else{
-              <p>Generation can regroup earlier automatic suggestions. Manually assigned, published and scored courts stay in place.</p>
-              <button mat-flat-button (click)="save('suggest',{},5)" [disabled]="purpose==='Split' && !divisions">Generate Suggested Schedule</button>
+              <p>Generate a new suggestion for this week. Manual assignments are kept by default.</p>
+              @if(heldCourts.length && !week.previouslyPublished){
+                <fieldset class="held-courts"><legend>Also replace these manually assigned courts</legend>
+                  @for(c of heldCourts;track c.slot+'/'+c.number){
+                    <label><input type="checkbox" [checked]="releaseDraftCourts.has(c.slot+'/'+c.number)"
+                      (change)="toggleRelease(c,$any($event.target).checked)">Court {{c.number}} at {{c.slot}}</label>
+                  }
+                </fieldset>
+              }
+              <button mat-flat-button (click)="generate()" [disabled]="divisionCourts && !divisions">Generate Suggested Schedule</button>
               <p>Continue to review or assign courts manually.</p>}
             }
             @case (5) {
               <h3>Proposed court assignments</h3>
+              <p>{{rows.length}} courts · {{scheduled.size}} scheduled pairs@if(divisionCourts){ · {{divisionCount('Gold')}} Gold courts · {{divisionCount('Silver')}} Silver courts}</p>
               <p>Choose a scheduled pair to swap positions. The order sets the six game rotations.</p>
               <div class="court-grid">@for (row of rows; track row) {
                 <article><h3>{{row.column ? 'Assignment' : 'Court'}} {{row.number}} · {{row.slot}}</h3>
+                  @if(divisions){<p>{{grouping(row)}}</p>}
                   <fieldset [disabled]="row.locked"><div class="toolbar">
                     <label>Time<select aria-label="Time" [(ngModel)]="row.slot" (ngModelChange)="dirty=true">@for(t of slots;track t){<option>{{t}}</option>}</select></label>
                     <label>Court<select [(ngModel)]="row.number" (ngModelChange)="dirty=true">@for(n of numbers;track n){<option [ngValue]="n">{{n}}</option>}</select></label>
@@ -102,8 +113,8 @@
               </article>}</div>
             }
           }
-          @if ((step===3 || step===4) && purpose==='Split' && !divisions) {
-            <p>Confirm divisions before generating a Split round. <a [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Divisions',date}">Review division split</a></p>
+          @if ((step===3 || step===4) && divisionCourts && !divisions) {
+            <p>Confirm divisions for this date before generating the schedule. <a [routerLink]="['/rotating-pairs',id,'management']" [queryParams]="{tab:'Divisions',date}">Review division split</a></p>
           }
           @if(step>=5 && unscheduled.length) {
             <details><summary>{{unscheduled.length}} unscheduled pairs</summary>

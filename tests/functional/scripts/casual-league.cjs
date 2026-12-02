@@ -67,8 +67,8 @@ withPickupTestHost(async origin => {
         assert.deepEqual(outcomes.map(r=>r.status()).sort(),[200,409]);
         version = (await outcomes.find(r=>r.ok()).json()).version;
         await change('/state',{state:4});
-        assert.equal((await admin.put(first+'/scores/'+member,{data:{version,scores:Array(9).fill(2)}})).status(),400);
-        await change('/scores/'+member,{scores:Array(9).fill(2),reason:'Verified scoring correction'});
+        assert.equal((await guest.put(first+'/scores/'+member,{data:{version,scores:Array(9).fill(2)}})).status(),403);
+        await change('/scores/'+member,{scores:Array(9).fill(2)});
         result = await json(await admin.get(first));
         assert.equal(result.results[0].playerId,member);
         assert.equal(sql("SELECT COUNT(*) FROM dbo.CasualSessionAudit WHERE SessionId="+series[0].id+" AND [Action]='Score correction'"),'1');

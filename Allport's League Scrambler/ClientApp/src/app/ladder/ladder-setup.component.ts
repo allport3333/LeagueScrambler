@@ -47,7 +47,7 @@ import { LadderApi, LadderRuleImpact, LadderRules } from './ladder-api';
                 <label>Rally scoring target <input name="target" type="number" min="1" max="99" step="1" required [(ngModel)]="settings.target" [disabled]="busy"></label>
                 <label>Winning margin <input name="margin" type="number" min="1" max="9" step="1" required [(ngModel)]="settings.margin" [disabled]="busy"></label>
               </div>
-              <label class="rule-toggle"><span>Allow nightly point deductions with a reason</span><input name="deductions" type="checkbox" [(ngModel)]="settings.allowDeductions" [disabled]="busy"></label>
+              <label class="rule-toggle"><span>Allow nightly point deductions</span><input name="deductions" type="checkbox" [(ngModel)]="settings.allowDeductions" [disabled]="busy"></label>
             </section>
             <section>
               <h4>Movement Rules</h4>

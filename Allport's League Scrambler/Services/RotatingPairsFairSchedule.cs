@@ -49,30 +49,54 @@ public sealed partial class RotatingPairsSeason
     private RotatingPairsEncounters PriorEncounters(Week week) =>
         RotatingPairsEncounters.From(Weeks.Where(w => string.CompareOrdinal(w.Date,week.Date) < 0));
 
-    public List<Court> Suggest(Week week)
+    public List<Court> Suggest(Week week, PairsCommand.CourtKey[] releaseDraftCourts = null)
     {
+        Require(Purposes.Contains(week.Purpose), "Select a supported round type in Review Courts and Round.");
         if (week.Purpose == "Playoff") return [..week.Courts];
-        if (week.Purpose == "Split")
+        if (DivisionCourts(week.Purpose,week.Date))
             Require(Pairs.Where(p => p.Active && Settings.Slots.Any(slot => Available(week,p,slot)))
-                .All(p => Division(p.Id,week.Date) != ""), "Confirm division membership for the available pairs in Management > Divisions before generating a Split round.");
+                .All(p => Division(p.Id,week.Date) != ""), $"Confirm division membership for the available pairs in Management > Divisions before generating this {week.Purpose} round.");
         var history = PriorEncounters(week);
         var ranks = Standings(week.Date).ToDictionary(r => r.Id, r => r.Rank);
         var fairness = new Fairness(week,history,ranks);
-        var locked = week.Courts.Where(c => week.Status != "Draft" || c.Protected || c.Generated != true).ToList();
+        var released = (releaseDraftCourts ?? []).ToHashSet();
+        Require(released.All(key => week.Status == "Draft" && week.PreviouslyPublished != true && key != null &&
+            week.Courts.Any(c => c.Number == key.Number && c.Slot == key.Slot && c.Generated != true && !c.Protected)),
+            "Only manually held, unscored courts from an unpublished draft can be replaced.");
+        var locked = week.Courts.Where(c => week.Status != "Draft" || c.Protected ||
+            c.Generated != true && !released.Contains(new(c.Number,c.Slot))).ToList();
         var planning = new Week { Date=week.Date, Purpose=week.Purpose, Availability=week.Availability,
             OpenCourts=week.OpenCourts, SessionMinutes=Duration(week), Courts=locked };
+        foreach (var court in locked)
+        {
+            try
+            {
+                ValidateCourtDivision(week.Purpose,week.Date,court.Number,court.Seats.Select(s => s.PairId));
+                if (!court.Protected)
+                {
+                    Require(court.Seats.Length == 4, "A held assignment needs four pairs before generating the rest of the week.");
+                    Assignment(planning,court.Number,court.Slot,court.DraftPositions ?? court.Seats.Select(s => s.PairId).ToArray());
+                }
+                ValidateBooking(planning,court);
+            }
+            catch (ArgumentException e) when (e is not PlayerBookingConflict && !court.Protected && week.Status == "Draft")
+            {
+                var action = week.PreviouslyPublished == true ? "Edit this court in Management." : "Select this held court for replacement or edit it in Review Assignments.";
+                throw new ArgumentException($"Held court {court.Number} at {court.Slot}: {e.Message} {action}");
+            }
+        }
         var slots = Settings.Slots.Where(t => week.OpenCourts == null || week.OpenCourts.GetValueOrDefault(t)?.Length > 0).ToArray();
         var shared = Pairs.Where(p => p.Active).Select(SchedulingRoster).SelectMany(p => new[] {p.First,p.Second}).OfType<int>()
             .GroupBy(id=>id).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
         var candidates = new List<List<Court>>();
-        var previous = week.Courts.Except(locked).ToList();
-        if (previous.Count>0 && previous.All(c=>FitsAvailability(week,c)))
+        var previous = week.Courts.Except(locked).Where(c => c.Generated == true).ToList();
+        if (previous.Count>0 && previous.All(c=>c.Seats.Length == 4 && FitsAvailability(week,c)))
         {
             try
             {
                 foreach (var c in previous)
                 {
-                    var current=Assignment(week,c.Number,c.Slot,c.Seats.Select(s=>s.PairId).ToArray());
+                    var current=Assignment(planning,c.Number,c.Slot,c.Seats.Select(s=>s.PairId).ToArray());
                     ValidateBooking(week,current);
                     if (!current.Seats.SequenceEqual(c.Seats)) throw new ArgumentException("Changed roster.");
                 }
@@ -103,6 +127,11 @@ public sealed partial class RotatingPairsSeason
                 candidate=>improvement=candidate);
             if(improvement==null)break;
             planning.Courts=improvement.Select(c => locked.Find(original => original.Number == c.Number && original.Slot == c.Slot) ?? c).ToList();
+        }
+        foreach (var court in planning.Courts)
+        {
+            ValidateCourtDivision(week.Purpose,week.Date,court.Number,court.Seats.Select(s=>s.PairId));
+            ValidateBooking(planning,court);
         }
         return planning.Courts;
     }

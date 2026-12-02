@@ -3,6 +3,24 @@ import { View, Week } from './rotating-pairs';
 export interface CourtSelection { number: number; slot: string; ids: number[]; }
 interface Booking { id: number; pairId: number; pair: string; date: string; slot: string; number: number; minutes: number; }
 
+export function effectiveSplit(view:View,date:string) {
+  return view.season.divisions.filter(d=>d.effective<=date).sort((a,b)=>b.effective.localeCompare(a.effective))[0];
+}
+export function separateDivisions(purpose:string,hasSplit:boolean) {
+  return purpose==='Position' || purpose==='Split' || (hasSplit && purpose!=='Interdivision');
+}
+export function pairDivision(id:number,split:ReturnType<typeof effectiveSplit>) {
+  const gold=split?.gold.includes(id),silver=split?.silver.includes(id);
+  return gold===silver ? '' : gold ? 'Gold' : 'Silver';
+}
+export function divisionConflict(row:CourtSelection,purpose:string,split:ReturnType<typeof effectiveSplit>) {
+  if (!separateDivisions(purpose,!!split)) return '';
+  const divisions=new Set(row.ids.filter(Boolean).map(id=>pairDivision(id,split)));
+  const location='Court '+row.number+' at '+row.slot;
+  if (divisions.has('')) return location+' has a pair without a confirmed division for this date.';
+  return divisions.size>1 ? location+' mixes Gold and Silver. Choose pairs from one division or select an Interdivision round.' : '';
+}
+
 export function availabilityConflicts(rows: CourtSelection[], available: (id:number,slot:string)=>boolean, name:(id:number)=>string) {
   return rows.flatMap(row => row.ids.filter(id=>id && !available(id,row.slot)).map(id=>
     name(id)+' is unavailable at '+row.slot+' on court '+row.number+'.'));

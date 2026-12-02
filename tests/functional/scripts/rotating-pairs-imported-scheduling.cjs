@@ -21,9 +21,16 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
     SecondName:p.Id<=2?'Crissey':'Partner '+p.Id,First:p.First,Second:p.Second}]));
   const courtTimes={'19:00':[1,2,3,4],'20:30':[1,2,3,4,5,6,7]};
   const gold=pairs.slice(1,13).map(p=>p.Id);
-  const season={Settings:{Courts:7,Slots:slots,Starts:date,Ends:playoff,Target:21},Pairs:pairs,ImportedRoster:source,
+  const legacyDate='2027-03-17';
+  const mixedGroups=[[2,3,14,15],[4,5,16,17],[6,7,18,19],[8,9,20,21],[10,11,22,23],[12,1,24,25],[13,26,27,28]];
+  const legacyCourts=mixedGroups.map((ids,i)=>({
+    Number:i%4+1,Slot:slots[i<4?0:1],Generated:i!==0,
+    Seats:ids.map(id=>({PairId:id,First:pairs[id-1].First,Second:pairs[id-1].Second,Name:pairs[id-1].Name,Division:gold.includes(id)?'Gold':'Silver'}))
+  }));
+  const season={Settings:{Courts:7,Slots:slots,Starts:date,Ends:legacyDate,Target:21},Pairs:pairs,ImportedRoster:source,
     Divisions:[{Effective:date,Gold:gold,Silver:pairs.filter(p=>!gold.includes(p.Id)).map(p=>p.Id)}],
-    Weeks:[{Date:date,Purpose:'Split',Target:21,OpenCourts:courtTimes},{Date:playoff,Purpose:'Playoff',Target:21}]};
+    Weeks:[{Date:date,Purpose:'Split',Target:21,OpenCourts:courtTimes},{Date:playoff,Purpose:'Playoff',Target:21},
+      {Date:legacyDate,Purpose:'Position',SchedulingStep:5,Target:21,OpenCourts:courtTimes,Courts:legacyCourts}]};
   const initial=await read();
   assert.equal(initial.season.pairs.length,0);
   const document=Buffer.from(JSON.stringify(season),'utf16le').toString('hex');
@@ -99,6 +106,108 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   await expect(page.locator('.weekly-courts tbody tr')).toHaveCount(7);
   const saved=(await read()).season.weeks.find(w=>w.date===date);
   assert.equal(saved.status,'Published');
+  const revision=async()=> (await read()).revision;
+  const publishedAttempt=await post(endpoint,{revision:await revision(),date,action:'suggest'});
+  assert.equal(publishedAttempt.status(),400);
+
+  await openWeek(legacyDate);
+  const stage=n=>wizard.getByRole('button',{name:n});
+  const config=stage(/Review Courts and Round/);
+  const generate=page.locator('.step-content').getByRole('button',{name:'Generate Suggested Schedule',exact:true});
+  const stored=async()=> (await read()).season.weeks.find(w=>w.date===legacyDate);
+  const assertFull=week=>{
+    assert.equal(week.courts.length,7);
+    assert.deepEqual(week.courts.flatMap(c=>c.seats.map(s=>s.pairId)).sort((a,b)=>a-b),pairs.map(p=>p.Id));
+    assert(week.courts.every(c=>c.seats.length===4));
+    const timeOf=id=>week.courts.find(c=>c.seats.some(s=>s.pairId===id)).slot;
+    assert.notEqual(timeOf(1),timeOf(2));
+  };
+  const divisionCourts=week=>{
+    assertFull(week);
+    assert(week.courts.every(c=>new Set(c.seats.map(s=>gold.includes(s.pairId))).size===1));
+    assert.equal(week.courts.filter(c=>gold.includes(c.seats[0].pairId)).length,3);
+  };
+  await config.click();
+  const round=page.getByRole('combobox',{name:/^Round type/});
+  await expect(round).toHaveValue('Position');await round.selectOption('Split');
+  await save('capacity');const old=await stored();
+  assert.equal(old.purpose,'Split');assert.equal(old.courts.length,7);
+  assert(old.courts.every(c=>new Set(c.seats.map(s=>s.division)).size===2));
+  const beforeFailed=await revision();
+  const [blocked]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST'),generate.click()]);
+  assert.equal(blocked.status(),400);
+  await expect(page.getByRole('alert').filter({hasText:'Select this held court for replacement'})).toContainText('19:00');
+  assert.equal(await revision(),beforeFailed);
+  assert.deepEqual(await stored(),old);
+  await capture('held-court-regeneration');
+  await page.getByRole('checkbox',{name:'Court 1 at 19:00'}).check();
+  await save('suggest','Generate Suggested Schedule');
+  await expect(page.getByText('Suggested schedule saved.',{exact:true})).toBeVisible();
+  await expect(courts).toHaveCount(7);
+  await expect(page.getByText(/mixes Gold and Silver/)).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Updated Pair Encounter Matrix'})).toBeVisible();
+  await capture('regenerated-split');
+  const regenerated=await stored();divisionCourts(regenerated);
+  assert(regenerated.courts.every(c=>c.generated===true));
+  const matrix=page.getByRole('region',{name:'Scrollable court encounter counts'});
+  const increased=matrix.getByRole('button',{name:/Change \+1/});
+  await expect(increased).toHaveCount(84); // Both axes show the 42 new court encounters.
+  const labels=await increased.evaluateAll(cells=>cells.map(cell=>cell.getAttribute('aria-label')));
+  for(const court of regenerated.courts){
+    for(const a of court.seats) for(const b of court.seats) if(a.pairId!==b.pairId)
+      assert(labels.some(label=>label.startsWith(a.name+' and '+b.name+' ·') && label.endsWith('Court '+court.number+' at '+court.slot)));
+  }
+  await page.goto(base+'/management?tab=Schedule&date='+legacyDate);
+  const rows=page.locator('.weekly-courts tbody tr');
+  await expect(rows).toHaveCount(7);
+  for(const court of regenerated.courts){
+    const row=rows.filter({has:page.getByRole('cell',{name:'Court '+court.number,exact:true})})
+      .filter({has:page.getByRole('cell',{name:court.slot,exact:true})});
+    await expect(row).toContainText(court.slot);
+    for(const seat of court.seats) await expect(row).toContainText(seat.name);
+  }
+  await openWeek(legacyDate);
+  await page.reload();await expect(courts).toHaveCount(7);assert.deepEqual(await stored(),regenerated);
+  await page.setViewportSize({width:390,height:844});
+  await wizard.getByRole('combobox',{name:'Scheduling steps'}).selectOption('4');
+  const priorRevision=await revision();
+  const failReadback=route=>route.request().method()==='GET' ? route.abort('failed') : route.continue();
+  await page.route('**'+endpoint,failReadback);
+  await generate.click();
+  await expect(page.getByRole('alert').filter({hasText:'Changes were saved.'})).toBeVisible();
+  await page.unroute('**'+endpoint,failReadback);
+  await page.getByRole('button',{name:'Reload saved draft'}).click();
+  await expect(page.getByRole('heading',{name:/Step 5 .* Review Assignments/})).toBeVisible();
+  assert.equal(await revision(),priorRevision+1);
+  await expect(page.getByText('7 courts · 28 scheduled pairs · 3 Gold courts · 4 Silver courts')).toBeVisible();
+  divisionCourts(await stored());
+  await page.setViewportSize({width:1440,height:900});
+  const first=courts.first().locator('.position select'), swap=await first.nth(1).inputValue();
+  await first.nth(0).selectOption(swap);await save('schedule-draft','Save Draft');
+  const manual=(await stored()).courts.find(c=>c.generated===false);assert.ok(manual);
+  await config.click();await round.selectOption('Position');await save('capacity');
+  await save('suggest','Generate Suggested Schedule');const position=await stored();divisionCourts(position);
+  assert.deepEqual(position.courts.find(c=>c.number===manual.number&&c.slot===manual.slot),manual);
+  const displayed=await courts.first().locator('.position select').first().inputValue();
+  const firstName=await courts.first().locator('.position select').first().locator('option:checked').textContent();
+  const opposite=pairs.find(p=>gold.includes(p.Id)!==gold.includes(pairs.find(pair=>pair.Name===firstName).Id));
+  await courts.first().locator('.position select').first().selectOption({label:opposite.Name});
+  await expect(page.getByRole('alert').filter({hasText:/mixes Gold and Silver/})).toBeVisible();
+  const [mixedSave]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST'),
+    page.getByRole('button',{name:'Save Draft',exact:true}).click()]);
+  assert.equal(mixedSave.status(),400);assert.deepEqual(await stored(),position);
+  await page.getByRole('button',{name:'Discard edits'}).click();
+  await expect(courts.first().locator('.position select').first()).toHaveValue(displayed);
+  await config.click();await round.selectOption('Interdivision');await save('capacity');
+  await save('suggest','Generate Suggested Schedule');const cross=await stored();assertFull(cross);
+  assert(cross.courts.some(c=>new Set(c.seats.map(s=>s.division)).size===2));
+  await config.click();await round.selectOption('Split');await save('capacity');
+  await save('suggest','Generate Suggested Schedule');
+  const reviewed=(await stored()).courts.map(c=>[c.number,c.slot,c.seats.map(s=>s.pairId)]);
+  await save('schedule-draft');await save('publish','Publish Schedule');
+  const published=await stored();divisionCourts(published);assert.equal(published.status,'Published');
+  assert.deepEqual(published.courts.map(c=>[c.number,c.slot,c.seats.map(s=>s.pairId)]),reviewed);
+  assert.deepEqual((await read()).season.weeks.find(w=>w.date===date),saved);
   await openWeek(playoff);
   await save('schedule-progress');
   await expect(page.getByText('Playoff court assignments are chosen manually.')).toBeVisible();
@@ -107,5 +216,5 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
   const denied=await post(endpoint,{revision:(await read()).revision,date:playoff,action:'suggest'});
   assert.equal(denied.status(),400);
   assert.deepEqual((await read()).season.weeks.find(w=>w.date===date),saved);
-  console.log('PASS imported roster: 6 fully linked, 28 available, 44 raw positions, 7 full courts, shared players, refresh, publish, Management and manual playoffs. '+output);
+  console.log('PASS seven mixed draft courts regenerated on desktop and mobile, 28 pairs, 3 Gold and 4 Silver courts, held court consent, separate shared-player times, explicit Interdivision, refresh, publish, Management and manual playoffs. '+output);
 };
