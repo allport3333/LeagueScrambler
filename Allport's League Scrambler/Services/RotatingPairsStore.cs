@@ -20,6 +20,6 @@ public static class RotatingPairsStore
         db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Reason,Season)
             VALUES ({leagueId},{revision},{actor},{cmd.Action},{cmd.Reason},COMPRESS(CONVERT(nvarchar(max),{JsonSerializer.Serialize(season)})))");
     public static int Played(RotatingPairsSeason season, int playerId) => season.Weeks.SelectMany(w => w.Courts)
-        .Sum(c => c.Games.Where((g, i) => g?.Kind is "Ordinary" or "Award" && g.Left.HasValue && g.Right.HasValue &&
+        .Where(c => c.SourceSheet == null).Sum(c => c.Games.Where((g, i) => g?.Kind is "Ordinary" or "Award" && g.Left.HasValue && g.Right.HasValue &&
             RotatingPairsOperations.Participants(c, i + 1).Contains(playerId)).Count());
 }

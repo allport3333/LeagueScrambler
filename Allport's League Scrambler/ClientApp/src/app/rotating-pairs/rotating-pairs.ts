@@ -36,6 +36,9 @@ export interface Game {
   awards?: Record<number, { points: number; won: boolean | null }>;
 }
 export interface Court {
+  scheduleColumn?: boolean;
+  sourceSheet?: string;
+  hasResults: boolean;
   number: number;
   slot: string;
   seats: Seat[];
@@ -74,6 +77,8 @@ export interface Standing {
   history: {
     date: string;
     court: number;
+    scheduleColumn?: boolean;
+    pointsSource?: string;
     slot: string;
     games: number;
     points: number;

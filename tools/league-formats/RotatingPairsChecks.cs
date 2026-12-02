@@ -53,11 +53,11 @@ internal static class RotatingPairsChecks
         Check(season.Standings().Single(r => r.Id == ids[0]).Points == 91, "Awarded credit");
         Reject(() => Apply(new() { Action = "assignment", Date = week.Date, Court = court.Number, Slot = court.Slot, Ids = ids.Reverse().ToArray() }));
         var second = week.Courts[1];
-        var original = second.Seats[0].First;
+        var original = second.Seats[0].First.Value;
         Apply(new() { Action = "substitute", Date = week.Date, Court = second.Number, Slot = second.Slot, Reason = "Approved", Replacement = new(original, null, 2, 6, "") });
         Check(RotatingPairsOperations.Participants(second, 1).Contains(original) && !RotatingPairsOperations.Participants(second, 2).Contains(original), "Mid-session absence");
-        var filling = second.Seats[2].First;
-        var missing = second.Seats[0].Second;
+        var filling = second.Seats[2].First.Value;
+        var missing = second.Seats[0].Second.Value;
         var fill = new Replacement(missing, filling, 2, 2, "Approved six-player court", Split: true);
         void Move(Replacement move) => Apply(new()
         {
@@ -119,6 +119,36 @@ internal static class RotatingPairsChecks
         Scores(week.Courts.Single(), sample);
         Act("complete");
         Check(week.Status == "Complete" && season.Standings().Sum(r => r.Games) == baseline.Length * 4 * 6 + 24, "Explicit playoff results");
+        var archive = new RotatingPairsSeason { Settings = season.Settings };
+        archive.Pairs = ids.Select(id => new Pair(id, "Source " + id, null, null, true)).ToList();
+        var sheet = new Court { SourceSheet = "source/strip", ScheduleColumn = true, Slot = "", Number = 1,
+            Seats = archive.Pairs.Select(p => new Seat(p.Id, null, null, "", p.Name)).ToArray() };
+        var recorded = new Week { Date = "2027-01-04", Purpose = "Seeding", Status = "Recorded", Target = 21, Courts = [sheet] };
+        archive.Weeks.Add(recorded);
+        for (var i = 0; i < ids.Length; i++) recorded.OfficialPoints[ids[i]] = new(expected[i].Item1, "Weekly reference");
+        var raw = sample.ToArray();
+        raw[5] = null;
+        void Recover(Game[] games, string why) => RotatingPairsOperations.Apply(archive, new() { Action = "scores", Date = recorded.Date,
+            Confirm = true, Scores = [new(sheet.Number, sheet.Slot, games)], Reason = why }, []);
+        Check(archive.Standings().All(r => r.Games == 0 && r.Average == null), "Aggregates fabricated games.");
+        Reject(() => Recover(raw, null));
+        Recover(raw, "First five verified games");
+        Check(archive.Standings().All(r => r.History.Single().PointsSource != null && r.Games == 5) &&
+            archive.Standings().Sum(r => r.Points) == expected.Sum(v => v.Item1), "Partial scores double-counted.");
+        Recover(sample, "New source confirms sixth game");
+        Check(recorded.OfficialPoints.Count == 0 && archive.Standings().All(r => r.Games == 6), "Matching aggregates were not replaced.");
+        var upcoming = new Court { Number = 1, Seats = sheet.Seats.ToArray() };
+        archive.Weeks.Add(new Week { Date = "2027-01-11", Courts = [upcoming] });
+        var sourcePair = archive.Pairs[0];
+        var people = new Dictionary<int, Allport_s_League_Scrambler.Models.Player> {
+            [71] = new() { Id = 71, FirstName = "Roster", LastName = "One", IsMale = true },
+            [72] = new() { Id = 72, FirstName = "Roster", LastName = "Two", IsMale = false } };
+        var match = new Allport_s_League_Scrambler.Models.ReviewedPair(sourcePair.Id, sourcePair.Name, "", 71, 72, "Roster One", "Roster Two", archive.Settings.Starts);
+        Reject(() => RotatingPairsOperations.LinkReviewedRoster(archive, [match with { FirstName = "Wrong" }], people));
+        Check(RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) &&
+            !RotatingPairsOperations.LinkReviewedRoster(archive, [match], people) && upcoming.Seats[0].First == 71 &&
+            sheet.Seats[0].First == null && RotatingPairsStore.Played(archive, 71) == 0, "Historical roster linking changed participation or duplicated membership.");
+        Console.WriteLine("Historical aggregate reconciliation, nullable membership and idempotent roster confirmation passed.");
         Console.WriteLine("Rotating pairs scoring, adjustments, mixed rosters, calendar, availability, court protection, 28-pair division changes, playoffs and roll-offs passed.");
     }
 }

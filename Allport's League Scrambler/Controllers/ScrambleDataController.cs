@@ -1,4 +1,5 @@
 using Allport_s_League_Scrambler.Hubs;
+using Allport_s_League_Scrambler.Services;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -592,11 +593,36 @@ namespace Allport_s_League_Scrambler.Controllers
                 var divisionIds = request.Players.Where(p => p.DivisionId > 0).Select(p => p.DivisionId).Distinct().ToList();
                 using (var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
                 {
+                    if (request.Pairs != null)
+                    {
+                        if (!context.Leagues.Any(l => l.ID == leagueId && l.Format == LeagueFormat.RotatingPairs && l.IsActive) ||
+                            request.Pairs.Count is < 1 or > 500 || request.Pairs.Any(p => p == null) ||
+                            request.Pairs.Select(p => p.SourcePairId).Distinct().Count() != request.Pairs.Count ||
+                            !request.Pairs.SelectMany(p => new[]{p.First, p.Second}).ToHashSet().SetEquals(ids) ||
+                            request.Players.Any(entry => entry.DivisionId != 0))
+                            return BadRequest("Choose verified pairs for this active Rotating Pairs league.");
+                        var resource = "LeagueScrambler:MatchupScores:" + leagueId;
+                        context.Database.ExecuteSqlInterpolated($@"DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={resource},
+                            @LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=5000; IF @r<0 THROW 51100,'League is busy.',1;");
+                    }
                     var players = context.Players.Where(p => ids.Contains(p.Id)).ToDictionary(p => p.Id);
                     if (players.Count != ids.Count) return BadRequest("A selected player no longer exists. Reload the preview before importing.");
                     var divisions = context.LeagueDivision.Where(d => d.LeagueID == leagueId).ToDictionary(d => d.Id);
                     if (divisionIds.Any(id => !divisions.ContainsKey(id))) return BadRequest("A selected division does not belong to this league. Reload the preview before importing.");
                     var memberships = context.PlayersLeagues.Where(m => m.LeagueID == leagueId && ids.Contains(m.PlayerID)).ToDictionary(m => m.PlayerID);
+                    if (request.Pairs != null)
+                    {
+                        if (!LeagueAccess.TryGetAccountId(User, out var actor)) return Forbid();
+                        var (revision, season) = RotatingPairsStore.Read(context, leagueId).GetAwaiter().GetResult();
+                        try
+                        {
+                            if (RotatingPairsOperations.LinkReviewedRoster(season, request.Pairs, players))
+                                RotatingPairsStore.Append(context, leagueId, actor, revision + 1, new PairsCommand {
+                                    Action = "link-roster", Reason = "Confirmed existing player IDs against the historical pair roster."
+                                }, season).GetAwaiter().GetResult();
+                        }
+                        catch (ArgumentException error) { return BadRequest(error.Message); }
+                    }
                     var existingIds = new HashSet<int>(memberships.Keys);
                     foreach (var entry in request.Players) EnsureExistingMembership(context, memberships, leagueId, entry.PlayerId, entry.DivisionId);
                     context.SaveChanges();

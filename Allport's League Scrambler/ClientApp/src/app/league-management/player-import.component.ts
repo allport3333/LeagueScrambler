@@ -6,6 +6,7 @@ import { timeout } from 'rxjs/operators';
 import { PlayerService } from '../services/player.service';
 import { LeagueService } from '../services/league.service';
 import { ImportGrid, ImportMapping, ImportRow, analyseImport, detectMapping, normalName, refreshImportRows, importRowMatchesFilter, importRowNeedsAttention } from './player-import';
+import { readPairRoster, ReviewedPair } from './reviewed-pair-roster';
 import { ImportPlayerCreateComponent } from './player-management-dialogs.component';
 
 @Component({
@@ -17,6 +18,28 @@ export class PlayerImportComponent implements OnInit, OnDestroy, AfterViewChecke
     context:any=null; loading=true; parsing=false; analysing=false; importing=false; error=''; notice=''; file:File; filename='';
     grid:ImportGrid; mapping:ImportMapping; sheets:string[]=[]; sheet=''; rows:ImportRow[]=[]; visibleRows:ImportRow[]=[]; ready:ImportRow[]=[];
     defaultDivision=0; search=''; filter='all'; nameFormat='full'; editing:ImportRow=null; candidateSearch=''; candidatePlayers:any[]=[];
+    pairRows: ReviewedPair[] | null = null;
+    get readyPairs() { return this.pairRows?.filter(p => p.first && p.second && p.first !== p.second) ?? []; }
+    importPairs(): void {
+        const pairs = this.readyPairs;
+        if (this.importing || this.loading || this.parsing || this.analysing || !pairs.length) return;
+        const ids = [...new Set(pairs.flatMap(pair => [pair.first, pair.second]))];
+        this.importing = true;
+        this.dialogRef.disableClose = true;
+        this.service.importLeaguePlayers(this.data.leagueId, ids.map(playerId => ({ playerId, divisionId: 0 })), pairs)
+            .subscribe({ next: response => {
+                this.importing = false; this.dialogRef.disableClose = false;
+                if (response?.atomic !== true || response.leagueId !== this.data.leagueId) {
+                    this.error = 'Reload the roster to verify the import.'; return;
+                }
+                this.data.onImported(response.results);
+                this.notice = pairs.length + ' permanent pairs verified.';
+                this.pairRows = this.pairRows.filter(row => !pairs.includes(row));
+            }, error: e => {
+                this.importing = false; this.dialogRef.disableClose = false;
+                this.error = typeof e.error === 'string' ? e.error : 'Reload the roster and review the confirmed identities.';
+            }});
+    }
     summary:any={}; columns:number[]=[]; mappingOpen=false;
     readonly filters=['all','exact','ready','review','already','not-found','duplicate','invalid','added'];
     readonly filterLabels={all:'Parsed Rows',exact:'Exact Matches',ready:'Ready to Add',review:'Requiring Review',already:'Already in League','not-found':'Not Found',duplicate:'Duplicates',invalid:'Invalid',added:'Added'};
@@ -61,7 +84,7 @@ export class PlayerImportComponent implements OnInit, OnDestroy, AfterViewChecke
         const ext=(file.name.split('.').pop()||'').toLowerCase();this.error='';
         if(['txt','csv','xlsx','xls'].indexOf(ext)<0){this.error='Choose a TXT, CSV, XLSX or XLS file.';return;}
         if(!file.size||file.size>2*1024*1024){this.error=file.size?'Choose a file no larger than 2 MB.':'The selected file is empty.';return;}
-        this.stopParser();this.generation++;this.file=file;this.filename=file.name;this.rows=[];this.visibleRows=[];this.ready=[];this.grid=null;this.editing=null;this.notice='';this.sheet='';this.sheets=[];this.analysing=false;this.parsing=true;
+        this.stopParser();this.pairRows=null;this.generation++;this.file=file;this.filename=file.name;this.rows=[];this.visibleRows=[];this.ready=[];this.grid=null;this.editing=null;this.notice='';this.sheet='';this.sheets=[];this.analysing=false;this.parsing=true;
         this.worker=new Worker(new URL('assets/import/roster-worker.js',document.baseURI).href);
         this.worker.onmessage=e=>this.parsed(e.data);this.worker.onerror=()=>this.parseFailed('The file could not be read safely. Try a clean TXT/CSV export or a current browser.');
         const id=++this.request;this.reader=new FileReader();this.reader.onload=()=>{const buffer=this.reader.result as ArrayBuffer;this.deadline();this.worker.postMessage({id,buffer,extension:ext},[buffer]);};this.reader.onerror=()=>this.parseFailed('The selected file could not be read.');this.reader.readAsArrayBuffer(file);
@@ -69,7 +92,7 @@ export class PlayerImportComponent implements OnInit, OnDestroy, AfterViewChecke
     changeSheet():void {
         if(this.importing||!this.file)return;
         if(!this.worker){const selected=this.sheet;this.selectFile(this.file);this.sheet=selected;return;}
-        this.generation++;this.rows=[];this.visibleRows=[];this.ready=[];this.editing=null;this.parsing=true;this.error='';this.deadline();this.worker.postMessage({id:++this.request,sheet:this.sheet});
+        this.generation++;this.pairRows=null;this.rows=[];this.visibleRows=[];this.ready=[];this.editing=null;this.parsing=true;this.error='';this.deadline();this.worker.postMessage({id:++this.request,sheet:this.sheet});
     }
     private deadline():void {clearTimeout(this.timer);this.timer=setTimeout(()=>this.parseFailed('The parser time limit was reached. No players were imported. Try a smaller roster file.'),12000);}
     private parsed(result:any):void {
@@ -86,6 +109,9 @@ export class PlayerImportComponent implements OnInit, OnDestroy, AfterViewChecke
     async analyse(previous?:ImportRow[]):Promise<void> {
         if(!this.grid||!this.context||this.importing)return;const version=++this.generation;this.analysing=true;this.error='';this.ready=[];this.editing=null;
         try{
+            this.pairRows=null;
+            this.pairRows=readPairRoster(this.grid,this.context.players);
+            if(this.pairRows){this.rows=[];this.visibleRows=[];return;}
             if(this.nameFormat==='full'){this.mapping.firstName=-1;this.mapping.lastName=-1;}else this.mapping.fullName=-1;
             const rows=await analyseImport(this.grid,{...this.mapping},this.context,this.defaultDivision,()=>version!==this.generation||this.closed);
             if(version!==this.generation||this.closed)return;
@@ -146,7 +172,7 @@ export class PlayerImportComponent implements OnInit, OnDestroy, AfterViewChecke
     private get hasImportDraft(): boolean { return !!this.file && (this.rows.length === 0 || this.rows.some(row => !row.imported && row.status !== 'already')); }
     ngOnDestroy():void {
         if(this.createRef)this.createRef.close();
-        if(this.hasImportDraft&&this.grid&&this.rows.length)this.data.onDraft({file:this.file,filename:this.filename,grid:this.grid,mapping:this.mapping,sheets:this.sheets,sheet:this.sheet,defaultDivision:this.defaultDivision,nameFormat:this.nameFormat,columns:this.columns,rows:this.rows});
+        if(!this.pairRows&&this.hasImportDraft&&this.grid&&this.rows.length)this.data.onDraft({file:this.file,filename:this.filename,grid:this.grid,mapping:this.mapping,sheets:this.sheets,sheet:this.sheet,defaultDivision:this.defaultDivision,nameFormat:this.nameFormat,columns:this.columns,rows:this.rows});
         else this.data.onDraft(null);
         this.closed=true;this.generation++;this.stopParser();if(this.contextSub)this.contextSub.unsubscribe();if(this.loadingSub)this.loadingSub.unsubscribe();
     }

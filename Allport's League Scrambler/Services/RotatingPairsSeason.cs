@@ -8,10 +8,10 @@ public sealed class RotatingPairsSeason
 {
     public sealed record Rules(int Courts = 4, string[] Slots = null, int SeedingWeeks = 4, int Target = 21,
         bool SignIn = false, bool Substitutes = false, string Starts = null, string Ends = null, string Guidelines = null, bool ReportAvailability = false);
-    public sealed record Pair(int Id, string Name, int First, int Second, bool Active);
+    public sealed record Pair(int Id, string Name, int? First, int? Second, bool Active);
     public sealed record Credit([property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] int Points, bool? Won);
     public sealed record Game(int? Left, int? Right, string Kind = "Ordinary", Dictionary<int, Credit> Awards = null);
-    public sealed record Seat(int PairId, int First, int Second, string Division, string Name);
+    public sealed record Seat(int PairId, int? First, int? Second, string Division, string Name);
     public sealed record Replacement(int Original, int? Player, int FromGame, int ThroughGame, string Reason, bool Split = false);
     public sealed class Court
     {
@@ -20,9 +20,12 @@ public sealed class RotatingPairsSeason
         public Seat[] Seats { get; set; } = [];
         public Game[] Games { get; set; } = new Game[6];
         public List<Replacement> Replacements { get; set; } = [];
+        public string SourceSheet { get; set; }
+        public bool ScheduleColumn { get; set; }
         public bool HasResults => Games.Any(g => g != null);
-        public bool Protected => HasResults || Replacements.Count > 0;
+        public bool Protected => HasResults || Replacements.Count > 0 || SourceSheet != null;
     }
+    public sealed record OfficialTotal(int Points, string Source);
     public sealed class Week
     {
         public string Date { get; set; }
@@ -30,6 +33,7 @@ public sealed class RotatingPairsSeason
         public string Status { get; set; } = "Draft";
         public int Step { get; set; } = 1;
         public int Target { get; set; }
+        public Dictionary<int, OfficialTotal> OfficialPoints { get; set; } = [];
         public List<Court> Courts { get; set; } = [];
         public Dictionary<int, string[]> Availability { get; set; } = [];
         public Dictionary<string, int[]> OpenCourts { get; set; }
@@ -80,40 +84,54 @@ public sealed class RotatingPairsSeason
         return rotation.Left.Concat(rotation.Right).ToDictionary(id => id, id => rotation.Left.Contains(id)
             ? new Credit(left, left > right) : new Credit(right, right > left));
     }
-    public sealed record Performance(string Date, int Court, string Slot, int Points, int Wins, int Losses, int Games);
+    public sealed record Performance(string Date, int Court, string Slot, int Points, int Wins, int Losses, int Games, int GamePoints, string PointsSource, bool ScheduleColumn);
     public sealed record Standing(int Id, string Name, string Division, int Points, int Wins, int Losses, int Games,
         double? Average, double? WinPercent, double? SessionAverage, int? Best, Performance[] History, int Rank = 0, string Tie = null);
     public Standing[] Standings(string through = "9999-12-31", bool seeding = false)
     {
         var history = Pairs.ToDictionary(p => p.Id, p => new List<Performance>());
         foreach (var w in Weeks.Where(w => string.CompareOrdinal(w.Date, through) <= 0 && (!seeding || w.Purpose == "Seeding")).OrderBy(w => w.Date))
+        {
             foreach (var c in w.Courts.Where(c => c.Seats.Length == 4 && c.HasResults))
             {
                 var rotations = Rotations(c.Seats.Select(s => s.PairId).ToArray());
                 foreach (var group in c.Games.SelectMany((g, i) => Credits(g, rotations[i / 2])).GroupBy(x => x.Key))
-                    history[group.Key].Add(new(w.Date, c.Number, c.Slot, group.Sum(x => x.Value.Points), group.Count(x => x.Value.Won == true),
-                        group.Count(x => x.Value.Won == false), group.Count()));
+                {
+                    int detailed = group.Sum(x => x.Value.Points);
+                    var reference = w.OfficialPoints.GetValueOrDefault(group.Key);
+                    history[group.Key].Add(new(w.Date, c.Number, c.Slot, reference?.Points ?? detailed, group.Count(x => x.Value.Won == true),
+                        group.Count(x => x.Value.Won == false), group.Count(), detailed, reference?.Source, c.ScheduleColumn));
+                }
             }
+            foreach (var (pairId, reference) in w.OfficialPoints)
+            {
+                if (history[pairId].Any(row => row.Date == w.Date)) continue;
+                var court = w.Courts.Single(c => c.Seats.Any(seat => seat.PairId == pairId));
+                history[pairId].Add(new(w.Date, court.Number, court.Slot, reference.Points, 0, 0, 0, 0, reference.Source, court.ScheduleColumn));
+            }
+        }
         var rows = Pairs.Select(p =>
         {
             var entries = history[p.Id].ToArray();
             int points = entries.Sum(v => v.Points), wins = entries.Sum(v => v.Wins), losses = entries.Sum(v => v.Losses), games = entries.Sum(v => v.Games);
-            return new Standing(p.Id, p.Name, Division(p.Id, through), points, wins, losses, games, Ratio(points, games), Ratio(100 * wins, wins + losses),
+            return new Standing(p.Id, p.Name, Division(p.Id, through), points, wins, losses, games, Ratio(entries.Sum(v => v.GamePoints), games), Ratio(100 * wins, wins + losses),
                 Ratio(points, entries.Length), entries.Max(v => (int?)v.Points), entries);
         }).OrderByDescending(r => r.Points).ThenByDescending(r => r.Wins).ThenBy(r => r.Id);
+        var ranked = rows.ToArray();
+        var incompleteWins = ranked.Where(r => r.History.Any(h => h.PointsSource != null && h.Games < 6)).Select(r => r.Points).ToHashSet();
         var result = new List<Standing>();
-        foreach (var group in rows.GroupBy(r => (r.Points, r.Wins)))
+        foreach (var group in ranked.GroupBy(r => (r.Points, Wins: incompleteWins.Contains(r.Points) ? (int?)null : r.Wins)))
         {
             var key = group.Key.Points + "/" + group.Key.Wins + "/" + string.Join(",", group.Select(x => x.Id));
-            var resolved = RollOffs.GetValueOrDefault(key);
+            var resolved = group.Key.Wins.HasValue ? RollOffs.GetValueOrDefault(key) : null;
             var rank = result.Count + 1;
             foreach (var row in group.OrderBy(r => resolved == null ? 0 : Array.IndexOf(resolved, r.Id)))
-                result.Add(row with { Rank = resolved == null ? rank : result.Count + 1, Tie = group.Count() > 1 ? key : null });
+                result.Add(row with { Rank = resolved == null ? rank : result.Count + 1, Tie = group.Key.Wins.HasValue && group.Count() > 1 ? key : null });
         }
         return result.ToArray();
     }
     private static double? Ratio(int n, int d) => d == 0 ? null : (double)n / d;
-    public bool Available(Week w, Pair pair, string slot) => pair.Active &&
+    public bool Available(Week w, Pair pair, string slot) => pair.Active && pair.First.HasValue && pair.Second.HasValue &&
         (!w.Availability.TryGetValue(pair.Id, out var available) || available.Contains(slot));
     public Court Assignment(Week week, int number, string slot, int[] ids)
     {
@@ -140,9 +158,9 @@ public sealed class RotatingPairsSeason
         Require(!other.Where(c => c.Slot == court.Slot).SelectMany(BookedPlayers).Intersect(members).Any(),
             "A player is already booked at this time.");
     }
-    private static IEnumerable<int> BookedPlayers(Court court) =>
+    private static IEnumerable<int?> BookedPlayers(Court court) =>
         court.Seats.SelectMany(s => new[] { s.First, s.Second })
-            .Concat(court.Replacements.Where(r => r.Player.HasValue).Select(r => r.Player.Value));
+            .Concat(court.Replacements.Where(r => r.Player.HasValue).Select(r => r.Player)).Where(id => id.HasValue);
     public List<Court> Suggest(Week week)
     {
         var planned = new Week { Date = week.Date, Purpose = week.Purpose, Availability = week.Availability, OpenCourts = week.OpenCourts, Courts = [.. week.Courts] };

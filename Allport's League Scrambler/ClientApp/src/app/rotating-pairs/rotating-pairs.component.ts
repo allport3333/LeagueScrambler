@@ -122,6 +122,12 @@ export class RotatingPairsComponent implements OnInit {
     const used = new Set(this.courts.flatMap((c) => c.seats.map((s) => s.pairId)));
     return this.active.filter((p) => !used.has(p.id)).map((p) => p.name);
   }
+  assignmentName(c: Court) {
+    return (c.scheduleColumn ? 'Assignment ' : 'Court ') + c.number;
+  }
+  get hasOfficialPoints() {
+    return this.data?.standings.some(s => s.history.some(h => !!h.pointsSource));
+  }
   seatNames(c: Court) {
     return c.seats.map((s) => s.name || this.pairName(s.pairId)).join(' · ');
   }
@@ -137,11 +143,11 @@ export class RotatingPairsComponent implements OnInit {
       }))
       .filter((row) => row.result);
   }
-  historyRotations(id: number, h: { date: string; slot: string; court: number }) {
-    return (
-      this.data.cards.find((c) => c.date === h.date && c.slot === h.slot && c.number === h.court)
-        ?.rotations ?? []
-    );
+  historyRotations(h: { date: string; slot: string; court: number }) {
+    const court = this.weeks.find(w => w.date === h.date)?.courts.find(c => c.slot === h.slot && c.number === h.court);
+    const rotations = this.data.cards.find(c => c.date === h.date && c.slot === h.slot && c.number === h.court)?.rotations ?? [];
+    return rotations.map((r, i) => ({ ...r, firstGame: i * 2 + 1 })).filter((_, i) => court?.games.slice(i * 2, i * 2 + 2).some(g =>
+      g && (g.kind !== 'Ordinary' || (g.left != null && g.right != null))));
   }
   tieNames(t: string) {
     return this.data.standings
@@ -191,13 +197,13 @@ export class RotatingPairsComponent implements OnInit {
     return this.steps.indexOf(this.tab) + 1;
   }
   get wizardSteps() {
-    const published = this.week?.status === 'Published' || this.week?.status === 'Complete';
+    const published = ['Published', 'Recorded', 'Complete'].includes(this.week?.status);
     const complete = this.week?.status === 'Complete';
     return this.stepNames.map((title, index) => ({
       title,
       optional: index === 2 && this.optionalParticipants,
       available:
-        index === 0 || (!!this.week && (index === 1 || (published && (index < 4 || this.scored > 0)))),
+        index === 0 || (!!this.week && (index === 1 || (published && (index < 4 || this.scored > 0 || index === 4 && this.week.status === 'Recorded')))),
       complete:
         complete ||
         (index === 0
@@ -212,7 +218,7 @@ export class RotatingPairsComponent implements OnInit {
     }));
   }
   get nextWeek() {
-    return this.weeks.find((w) => w.date > this.date && !['Complete', 'Cancelled'].includes(w.status));
+    return this.weeks.find((w) => w.date > this.date && !['Complete', 'Recorded', 'Cancelled'].includes(w.status));
   }
   startNextWeek() {
     if (this.nextWeek) {
@@ -244,7 +250,7 @@ export class RotatingPairsComponent implements OnInit {
   }
   advance() {
     const next = this.step === 2 && this.optionalParticipants ? 4 : this.step + 1;
-    if (this.week?.status === 'Complete') {
+    if (['Recorded', 'Complete'].includes(this.week?.status)) {
       this.moveStep(next);
       return;
     }
@@ -341,7 +347,7 @@ export class RotatingPairsComponent implements OnInit {
       this.settings = structuredClone(view.season.settings);
       const today = new Date().toLocaleDateString('sv-SE');
       if (!this.week) {
-        const open = this.weeks.filter((w) => !['Complete', 'Cancelled'].includes(w.status));
+        const open = this.weeks.filter((w) => !['Complete', 'Recorded', 'Cancelled'].includes(w.status));
         const remembered = this.mode === 'workspace' && !this.date && sessionStorage.getItem(this.resumeKey);
         this.date =
           open.find((w) => w.date === remembered)?.date ??
@@ -616,7 +622,7 @@ export class RotatingPairsComponent implements OnInit {
             const count = c.seats.filter((s) => this.gold.includes(s.pairId)).length;
             return count > 0 && count < c.seats.length;
           })
-          .map((c) => w.date + ' · ' + c.slot + ' · Court ' + c.number),
+          .map((c) => w.date + ' · ' + (c.slot || 'Time unconfirmed') + ' · ' + this.assignmentName(c)),
       );
   }
   selectTie(key: string) {
@@ -669,7 +675,7 @@ export class RotatingPairsComponent implements OnInit {
             w.purpose,
             w.status,
             c.slot,
-            c.number,
+            this.assignmentName(c),
             this.seatNames(c),
           ]),
         )
@@ -694,7 +700,7 @@ export class RotatingPairsComponent implements OnInit {
       data: {
         title: this.data.leagueName,
         dialogTitle: schedule ? 'Share Schedule' : 'Share Standings',
-        subtitle: schedule ? 'Rotating Pairs Schedule' : 'Rotating Pairs Standings',
+        subtitle: schedule ? 'Rotating Pairs Schedule' : this.hasOfficialPoints ? 'Standings · W/L and game averages cover verified games' : 'Rotating Pairs Standings',
         columns: cols,
         groups,
         rows: rows.map((row) => row.map((v) => ({ text: String(v ?? '—') }))),

@@ -227,7 +227,7 @@
                 <div class="court-grid">
                   @for (c of courts; track key(c)) {
                     <article>
-                      <h3>Court {{ c.number }} · {{ c.slot }}</h3>
+                      <h3>{{ assignmentName(c) }} · {{ c.slot || 'Time unconfirmed' }}</h3>
                       <ul>
                         @for (seat of c.seats; track seat.pairId) {
                           <li>{{ seat.name }}</li>
@@ -272,8 +272,8 @@
                         <tbody>
                           @for (c of orderedCourts(w); track key(c)) {
                             <tr>
-                              <td>{{ c.slot }}</td>
-                              <td>{{ c.number }}</td>
+                              <td>{{ c.slot || 'Time unconfirmed' }}</td>
+                              <td>{{ assignmentName(c) }}</td>
                               <td>{{ seatNames(c) }}</td>
                             </tr>
                           }
@@ -318,7 +318,7 @@
                 </button>
               </section>
             }
-            @if (manager && week && week.status !== 'Complete' && week.status !== 'Cancelled') {
+            @if (manager && week && ['Draft', 'Published'].includes(week.status)) {
               <section>
                 <h2>Schedule Builder</h2>
                 <details>
@@ -371,7 +371,7 @@
                   <div class="toolbar">
                     @for (c of courts; track key(c)) {
                       <button mat-button [disabled]="c.protected" (click)="editCourt(c)">
-                        {{ c.slot }} · Court {{ c.number }}
+                        {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}
                       </button>
                     }
                   </div>
@@ -439,11 +439,12 @@
               <div class="court-grid">
                 @for (c of courts; track key(c)) {
                   <article>
-                    <h3>Court {{ c.number }} · {{ c.slot }}</h3>
+                    <h3>{{ assignmentName(c) }} · {{ c.slot || 'Time unconfirmed' }}</h3>
                     <ul>
                       @for (s of c.seats; track s.pairId) {
                         <li>
-                          {{ playerName(s.first) }} / {{ playerName(s.second) }}
+                          @if (s.first && s.second) { {{ playerName(s.first) }} / {{ playerName(s.second) }} }
+                          @else { {{ s.name }} · player identities pending }
                           @if (settings.signIn && !archived) {
                             <small
                               >{{
@@ -475,7 +476,7 @@
                     <label
                       >Court<select [(ngModel)]="selectedCourt">
                         @for (c of courts; track key(c)) {
-                          <option [value]="key(c)">{{ c.slot }} · Court {{ c.number }}</option>
+                          <option [value]="key(c)">{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</option>
                         }
                       </select></label
                     >
@@ -520,28 +521,30 @@
                   >Print courts<select [(ngModel)]="printCourt">
                     <option value="">All courts</option>
                     @for (c of courts; track key(c)) {
-                      <option [value]="key(c)">{{ c.slot }} · Court {{ c.number }}</option>
+                      <option [value]="key(c)">{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</option>
                     }
                   </select></label
                 >
                 <label><input type="checkbox" [(ngModel)]="printSaved" /> Include saved scores</label>
                 <button mat-stroked-button (click)="print()">Print Scorecards</button>
               </div>
-              @if (manager && tab === 'Scores' && week.status === 'Complete') {
+              @if (manager && tab === 'Scores' && ['Complete', 'Recorded'].includes(week.status)) {
                 <button mat-stroked-button (click)="scoreEdit = !scoreEdit">Edit Scores</button>
               }
               @if (manager && tab === 'Scores' && (week.status === 'Published' || scoreEdit)) {
                 <div class="toolbar">
                   <label>Correction or award reason<input [(ngModel)]="reason" maxlength="400" /></label>
                   <label
-                    ><input type="checkbox" [(ngModel)]="confirmed" /> I verified the participants and entered
-                    results</label
+                    ><input type="checkbox" [(ngModel)]="confirmed" /> {{ week.status === 'Recorded' ? 'I verified the source and corrected scores' : 'I verified the participants and entered results' }}</label
                   >
                 </div>
               }
               @for (c of courts; track key(c)) {
                 <article>
-                  <h3>{{ date }} · {{ c.slot }} · Court {{ c.number }}</h3>
+                  <h3>{{ date }} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
+                  @if (tab === 'Results' && !c.hasResults && c.sourceSheet) {
+                    <p>Official weekly points are available for this assignment. Individual game results await verification.</p>
+                  } @else {
                   <div class="rotations">
                     @for (r of rotations(c); track $index; let n = $index) {
                       <div class="rotation">
@@ -565,7 +568,7 @@
                                       manager &&
                                       tab === 'Scores' &&
                                       (week.status === 'Published' ||
-                                        (week.status === 'Complete' && scoreEdit))
+                                        (['Complete', 'Recorded'].includes(week.status) && scoreEdit))
                                     ) {
                                       <input
                                         type="number"
@@ -596,10 +599,11 @@
                       </div>
                     }
                   </div>
+                  }
                   @if (
                     manager &&
                     tab === 'Scores' &&
-                    (week.status === 'Published' || (week.status === 'Complete' && scoreEdit))
+                    (week.status === 'Published' || (['Complete', 'Recorded'].includes(week.status) && scoreEdit))
                   ) {
                     <details>
                       <summary>Forfeits and awarded credits</summary>
@@ -655,9 +659,9 @@
                         @for (row of courtResults(c); track row.id) {
                           <tr>
                             <th scope="row">{{ row.name }}</th>
-                            <td>{{ row.result.points }}</td>
-                            <td>{{ row.result.wins }}</td>
-                            <td>{{ row.result.losses }}</td>
+                            <td>{{ row.result.points }} @if (row.result.pointsSource && c.hasResults) { <small>Official weekly total</small> }</td>
+                            <td>{{ row.result.games ? row.result.wins : '—' }}</td>
+                            <td>{{ row.result.games ? row.result.losses : '—' }}</td>
                           </tr>
                         }
                       </tbody>
@@ -686,7 +690,7 @@
                 @if (!printCourt || printCourt === key(c)) {
                   <section>
                     <h2>{{ data.leagueName }}</h2>
-                    <p>{{ date }} · {{ week.purpose }} · {{ c.slot }} · Court {{ c.number }}</p>
+                    <p>{{ date }} · {{ week.purpose }} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
                     <div class="rotations">
                       @for (r of rotations(c); track $index; let n = $index) {
                         <div>
@@ -761,6 +765,9 @@
           @if (tab === 'Standings' || tab === 'Results') {
             <section>
               <h2>Pair standings</h2>
+              @if (hasOfficialPoints) {
+                <p>Points include official weekly totals. Wins, losses and per-game averages cover verified games.</p>
+              }
               @if (data.played !== null) {
                 <p>{{ data.played }} verified individual games</p>
               }
@@ -791,7 +798,7 @@
                       <tbody>
                         @for (r of rows(group); track r.id) {
                           <tr>
-                            <td>{{ r.games ? r.rank : '—' }}</td>
+                            <td>{{ r.history.length ? r.rank : '—' }}</td>
                             <td>
                               <button class="link" (click)="selectedStats = r.id">{{ r.name }}</button>
                             </td>
@@ -820,12 +827,14 @@
                   @for (result of r.history; track result.date + result.slot) {
                     <details>
                       <summary>
-                        {{ result.date }} · Court {{ result.court }} · {{ result.points }} points
+                        {{ result.date }} · {{ result.scheduleColumn ? 'Assignment' : 'Court' }} {{ result.court }} · {{ result.points }} points
                       </summary>
-                      <p>{{ result.games }} games · {{ result.wins }} W / {{ result.losses }} L</p>
-                      @for (rot of historyRotations(r.id, result); track $index) {
+                      @if (result.pointsSource) { <p>Official weekly points</p> }
+                      @if (result.games) { <p>{{ result.games }} verified games · {{ result.wins }} W / {{ result.losses }} L</p> }
+                      @else { <p>Game results unavailable</p> }
+                      @for (rot of historyRotations(result); track $index) {
                         <p>
-                          G{{ $index * 2 + 1 }}–{{ $index * 2 + 2 }} · {{ team(rot.left) }} vs
+                          G{{ rot.firstGame }}–{{ rot.firstGame + 1 }} · {{ team(rot.left) }} vs
                           {{ team(rot.right) }}
                         </p>
                       }
@@ -974,7 +983,7 @@
                   (click)="advance()"
                   [disabled]="week.status === 'Cancelled' || (step === 2 && week.status === 'Draft')"
                 >
-                  {{ week.status === 'Complete' ? 'Continue' : 'Save and Continue' }}
+                  {{ ['Complete', 'Recorded'].includes(week.status) ? 'Continue' : 'Save and Continue' }}
                 </button>
               }
             </footer>

@@ -1,7 +1,7 @@
 <header class="import-header"><div><h2 mat-dialog-title>Import Players From File</h2><p>{{ data.leagueName }}</p>@if (filename) {
 <p class="import-filename">{{filename}}</p>
 }</div><button mat-stroked-button type="button" mat-dialog-close [disabled]="importing" aria-label="Close player import">Close</button></header>
-@if (context) {
+@if (context && !pairRows) {
   <div class="import-filters">
     <mat-form-field appearance="outline"><mat-label>Default division</mat-label><mat-select [(ngModel)]="defaultDivision" (selectionChange)="changeDefault()" [disabled]="importing"><mat-option [value]="0">No Division</mat-option>@for (d of context.divisions; track d) {
     <mat-option [value]="d.id">{{ d.name || d.code }}</mat-option>
@@ -47,7 +47,19 @@
   <mat-option [value]="name">{{ name }}</mat-option>
 }</mat-select></mat-form-field>
 }
-@if (grid) {
+@if (pairRows) {
+  <section><h3>Permanent pair identity review</h3>
+    <p>Only pairs with two confirmed player IDs and matching full names can be linked. Shared-player and roster exceptions need individual organizer approval.</p>
+    <table class="import-preview"><thead><tr><th>Pair</th><th>Division</th><th>First player</th><th>Second player</th></tr></thead><tbody>
+      @for (p of pairRows; track p.sourcePairId) {
+        <tr><td data-label="Pair">{{ p.name }}</td><td data-label="Division">{{ p.division }}</td>
+          <td data-label="First player">{{ p.first ? p.firstName + ' · #' + p.first : 'Awaiting confirmation' }}</td>
+          <td data-label="Second player">{{ p.second ? p.secondName + ' · #' + p.second : 'Awaiting confirmation' }}</td></tr>
+      }
+    </tbody></table>
+  </section>
+}
+@if (grid && !pairRows) {
   <details class="column-mapping" [open]="mappingOpen"><summary>Column mapping and header rows</summary><p>Verify the name columns. Unmapped columns are ignored; uploaded gender never changes a profile.</p>
   <div class="mapping-controls">
     <mat-form-field><mat-label>Name format</mat-label><mat-select [(ngModel)]="nameFormat" (selectionChange)="analyse()" [disabled]="importing"><mat-option value="full">One full name column</mat-option><mat-option value="separate">Separate first and last names</mat-option></mat-select></mat-form-field>
@@ -115,4 +127,8 @@
   <p>No preview rows match these filters.</p>
 }
 </main>
+@if (pairRows) {
+  <footer class="import-footer"><button mat-raised-button color="primary" (click)="importPairs()" [disabled]="importing || loading || parsing || analysing || !readyPairs.length">Link {{ readyPairs.length }} Confirmed Pairs</button></footer>
+} @else {
 <footer class="import-footer"><span>{{ importing ? 'Adding confirmed memberships. Please wait for the server.' : 'Only resolved existing players will be added. Unresolved rows are skipped.' }}</span><button mat-raised-button color="primary" type="button" (click)="importPlayers()" [disabled]="!ready.length || importing || parsing || analysing || loading">{{ importing ? 'Adding Players...' : 'Add '+ready.length+' Matched Players' }}</button></footer>
+}

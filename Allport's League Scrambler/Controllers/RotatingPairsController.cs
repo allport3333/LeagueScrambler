@@ -35,7 +35,7 @@ public sealed class RotatingPairsController : ControllerBase
         var (version, s) = await RotatingPairsStore.Read(db, leagueId, revision);
         if (revision.HasValue && revision != version) return NotFound();
         var linked = LeagueAccess.TryGetAccountId(User, out var viewer) ? await db.UsersPlayer.Where(x => x.UserId == viewer).Select(x => x.PlayerId).ToArrayAsync() : [];
-        var ownPairs = s.Pairs.Where(p => p.Active && (linked.Contains(p.First) || linked.Contains(p.Second))).Select(p => p.Id).ToArray();
+        var ownPairs = s.Pairs.Where(p => p.Active && (p.First.HasValue && linked.Contains(p.First.Value) || p.Second.HasValue && linked.Contains(p.Second.Value))).Select(p => p.Id).ToArray();
         if (!manager)
         {
             foreach (var w in s.Weeks)
@@ -116,7 +116,7 @@ public sealed class RotatingPairsController : ControllerBase
         if (!manage)
         {
             var linked = await db.UsersPlayer.Where(x => x.UserId == actor).Select(x => x.PlayerId).ToArrayAsync();
-            var own = s.Pairs.Where(p => p.Active && (linked.Contains(p.First) || linked.Contains(p.Second))).Select(p => p.Id);
+            var own = s.Pairs.Where(p => p.Active && (p.First.HasValue && linked.Contains(p.First.Value) || p.Second.HasValue && linked.Contains(p.Second.Value))).Select(p => p.Id);
             if (!s.Settings.ReportAvailability || command.Availability is not { Count: > 0 } || command.Availability.Keys.Except(own).Any()) return Forbid();
         }
         if (version != command.Revision) return Conflict(new { message = "The league changed. Reload and review the latest revision." });

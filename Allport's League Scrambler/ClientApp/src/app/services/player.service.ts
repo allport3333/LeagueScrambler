@@ -1,6 +1,7 @@
 import { Component, Inject, Injectable } from '@angular/core';
 import { HttpClient, HttpContext, HttpParams, HttpHeaders } from '@angular/common/http';
 
+import type { ReviewedPair } from '../league-management/reviewed-pair-roster';
 import { Player } from '../data-models/player.model';
 import { ProfileMatch } from '../data-models/profile-match';
 import { Leagues } from '../data-models/leagues.model';
@@ -49,8 +50,8 @@ export class PlayerService {
     updateLeaguePlayer(leagueId:number,playerId:number,changes:any):Observable<any>{
         return this.httpClient.put<any>(this.baseUrl+'api/ScrambleData/LeaguePlayer/'+leagueId+'/'+playerId,changes).pipe(timeout(20000));
     }
-    importLeaguePlayers(leagueId: number, players: { playerId: number; divisionId: number }[]): Observable<any> {
-        return this.httpClient.post<any>(this.baseUrl + 'api/ScrambleData/ImportLeaguePlayers/' + leagueId, { players })
+    importLeaguePlayers(leagueId: number, players: { playerId: number; divisionId: number }[], pairs?: ReviewedPair[]): Observable<any> {
+        return this.httpClient.post<any>(this.baseUrl + 'api/ScrambleData/ImportLeaguePlayers/' + leagueId, { players, pairs })
             .pipe(timeout(30000), shareReplay(1));
     }
     leaguePlayerMembership(leagueId: number, playerId: number): Observable<any> {
