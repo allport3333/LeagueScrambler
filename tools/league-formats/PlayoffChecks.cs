@@ -60,6 +60,146 @@ internal static class PlayoffChecks
             "Eliminated top seeds received byes or the authorized wildcard failed to advance.");
     }
 
+    private static void VerifyTieredDefaults(RotatingPairsSeason season, string date)
+    {
+        var opening = season.Weeks.Single(w => w.Date == date);
+        var history = JsonSerializer.Serialize(season.Weeks.Where(w => w != opening));
+        var standings = JsonSerializer.Serialize(season.Standings());
+        var formats = season.PlayoffDefaults(opening);
+        var gold = formats.Single(f => f.Division == "Gold");
+        var silver = formats.Single(f => f.Division == "Silver");
+        Check(gold.Tiered && CourtCounts(gold).SequenceEqual([3, 3]) && gold.Rounds[0].Wildcards == 1, "Gold tier defaults.");
+        Check(silver.Tiered && CourtCounts(silver).SequenceEqual([4, 4]) && silver.Rounds[0].Wildcards == 0, "Silver tier defaults.");
+        Check(formats.All(f => f.Rounds[0].Advance == 1 && f.Rounds.All(r => r.Byes == 0) && f.TieBreaker == "Seed"), "Default qualification rules.");
+        void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, []);
+        Apply(new() { Action = "playoff-format", Date = date, Formats = formats });
+        Apply(new() { Action = "playoff-generate", Date = date });
+        Apply(new() { Action = "playoff-publish", Date = date });
+        PairsCommand.CourtScore[] Cards(Week week) => week.Courts.Select((c, i) => new PairsCommand.CourtScore(c.Number, c.Slot,
+            new (int Left, int Right)[] { (21, i + 2), (21, i + 3), (21, i + 4), (i + 11, 21), (21, i + 7), (i + 8, 21) }
+                .Select(g => i % 2 == 0 ? new Game(g.Left, g.Right) : new Game(g.Right, g.Left)).ToArray())).ToArray();
+        var openingScores = Cards(opening);
+        var incomplete = openingScores[0] with { Games = [.. openingScores[0].Games.Take(5), null] };
+        Apply(new() { Action = "scores", Date = date, Scores = [incomplete] });
+        Check(opening.Bracket.All(d => d.Generated == 0 && !season.PlayoffResults(opening, d)[0].Ready), "Generated a tier before the sixth game.");
+        Apply(new() { Action = "scores", Date = date, Scores = openingScores });
+        Check(opening.Bracket.All(d => d.Generated == 1), "All placement courts should be drafted on the last opening score.");
+        var openingEvidence = JsonSerializer.Serialize(opening.Courts);
+        Apply(new() { Action = "complete", Date = date });
+        var finalDate = gold.Rounds[1].Date;
+        var finals = season.Weeks.Single(w => w.Date == finalDate);
+        Check(finals.Courts.Count == 7 && finals.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).Distinct().Count() == 28, "Missing or duplicated placement pairs.");
+        foreach (var week in new[] { opening, finals })
+        {
+            foreach (var court in week.Courts)
+            {
+                season.ValidateBooking(week, court);
+                Check(court.Seats.Select(s => s.Division).Distinct().Count() == 1, "Mixed division courts.");
+            }
+            var shared = week.Courts.Where(c => c.Seats.Any(s => s.PairId is 1 or 13)).ToArray();
+            Check(shared.Length == 2 && !season.Overlaps(week, shared[0].Slot, week, shared[1].Slot), "Shared player overlaps.");
+        }
+        foreach (var d in opening.Bracket)
+        {
+            var results = season.PlayoffResults(opening, d);
+            var first = results[0];
+            Check(first.Ready && first.Eliminated.Length == 0 && first.Automatic.Order().SequenceEqual(first.Courts.Select(c => c.Places[0].Id).Order()), "Opening court winners must qualify.");
+            IEnumerable<PlayoffPlace> Rank(IEnumerable<PlayoffPlace> pairs) => pairs.OrderByDescending(p => p.Points).ThenByDescending(p => p.Wins).ThenBy(p => d.SeasonRanks[p.Id]);
+            Check(first.Courts.All(c => c.Places.SequenceEqual(Rank(c.Places)) && c.Places.All(p => p.Games == 6)), "Incorrect opening rankings.");
+            foreach (var court in first.Courts)
+            {
+                var saved = opening.Courts.Single(c => c.Slot == court.Slot && c.Number == court.Number);
+                var ids = saved.Seats.Select(s => s.PairId).ToArray();
+                foreach (var p in court.Places)
+                {
+                    var credits = saved.Games.Select((g, i) =>
+                        p.Id == ids[0] || p.Id == ids[i / 2 + 1] ? (Points: g.Left, Opponent: g.Right) : (Points: g.Right, Opponent: g.Left));
+                    Check(p.Points == credits.Sum(g => g.Points) && p.Wins == credits.Count(g => g.Points > g.Opponent),
+                        "An opening rank uses incorrect game credits.");
+                }
+            }
+            var runners = Rank(first.Courts.SelectMany(c => c.Places.Skip(1))).Select(p => p.Id).ToArray();
+            var wildcards = runners.Take(d.Format.Rounds[0].Wildcards).ToArray();
+            Check(first.Wildcards.SequenceEqual(wildcards), "The best eligible nonwinning pair should earn the wildcard.");
+            var eligible = first.Automatic.Concat(wildcards).Concat(runners.Skip(wildcards.Length)).Chunk(4).ToArray();
+            Check(results[1].Courts.Length == eligible.Length && results[1].Courts.All(c => c.Tier.HasValue &&
+                c.Places.Select(p => p.Id).Order().SequenceEqual(eligible[c.Tier.Value - 1].Order())), "Wrong four-pair tier membership.");
+        }
+        var invalidEdit = JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season));
+        var edits = invalidEdit.Weeks.Single(w => w.Date == finalDate).Courts.Where(c => c.Seats[0].Division == "Gold")
+            .Select(c => new PairsCommand.DraftCourt(c.Number, c.Slot, c.Seats.Select(s => s.PairId).ToArray(), c.PlayoffTier)).ToArray();
+        int a = Array.FindIndex(edits[0].Ids, id => id != 1), b = Array.FindIndex(edits[1].Ids, id => id != 1);
+        (edits[0].Ids[a], edits[1].Ids[b]) = (edits[1].Ids[b], edits[0].Ids[a]);
+        try
+        {
+            RotatingPairsOperations.Apply(invalidEdit, new() { Action = "playoff-edit", Date = finalDate, Division = "Gold", PlayoffStage = 1, Assignments = edits }, []);
+            throw new InvalidOperationException("A manual edit moved a pair across placement tiers.");
+        }
+        catch (ArgumentException e) { Check(e.Message.Contains("four assigned pairs"), "Tier edit should identify the invalid assignment."); }
+        Apply(new() { Action = "playoff-publish", Date = date, PlayoffStage = 1 });
+        Apply(new() { Action = "scores", Date = finalDate, Scores = Cards(finals) });
+        Apply(new() { Action = "complete", Date = finalDate });
+        foreach (var d in opening.Bracket)
+        {
+            var final = season.PlayoffResults(opening, d)[1];
+            Check(final.Ready && final.Placements.Length == d.Format.Seeds.Length &&
+                final.Placements.SequenceEqual(final.Courts.SelectMany(c => c.Places.Select(p => p.Id))), "Final placement ranges do not follow tier results.");
+            Check(season.PlayoffFinishes(final.Placements[^1]).Single().ToString().Contains($"place = {final.Placements.Length}"),
+                "Placement-tier history did not record the division finish.");
+        }
+        Check(opening.Status == "Complete" && finals.Status == "Complete" && openingEvidence == JsonSerializer.Serialize(opening.Courts) &&
+            standings == JsonSerializer.Serialize(season.Standings()) &&
+            history == JsonSerializer.Serialize(season.Weeks.Where(w => w.Date != date && w.Date != finalDate)), "Playoffs changed recorded standings or score history.");
+        var snapshot = JsonSerializer.Serialize(season);
+        bool corrected = false;
+        foreach (var scored in openingScores)
+        {
+            var revision = JsonSerializer.Deserialize<RotatingPairsSeason>(snapshot);
+            var command = new PairsCommand { Action = "scores", Date = date, Scores = [scored with {
+                Games = scored.Games.Select(g => new Game(g.Right, g.Left)).ToArray()
+            }] };
+            try { RotatingPairsOperations.Apply(revision, command, []); }
+            catch (AdvancementChange e)
+            {
+                Check(!e.CanReset && e.CanKeep && e.Message.Contains("Places "), "A changed tier must protect scored courts and identify the placement ranges.");
+                revision = JsonSerializer.Deserialize<RotatingPairsSeason>(snapshot);
+                command.KeepPublishedPlayoffField = true;
+                RotatingPairsOperations.Apply(revision, command, []);
+                var retained = revision.Weeks.Single(w => w.Date == finalDate);
+                Check(JsonSerializer.Serialize(retained.Courts) == JsonSerializer.Serialize(finals.Courts), "A tier correction rewrote published scores.");
+                corrected = true;
+                break;
+            }
+        }
+        Check(corrected, "Expected a correction to reorder tiers while keeping the same overall field.");
+    }
+
+    private static void VerifyTierBoundaryTie(RotatingPairsSeason season, string date)
+    {
+        var day = season.Weeks.Single(w => w.Date == date);
+        var silver = season.PlayoffDefaults(day).Single(f => f.Division == "Silver") with { TieBreaker = "Organizer" };
+        void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, []);
+        Apply(new() { Date = date, Action = "playoff-format", Formats = [silver] });
+        Apply(new() { Date = date, Action = "playoff-generate" });
+        Apply(new() { Date = date, Action = "playoff-publish" });
+        var games = Enumerable.Range(0, 6).Select(i => i % 2 == 0 ? new Game(21, 11) : new Game(11, 21)).ToArray();
+        Apply(new() { Date = date, Action = "scores", Scores = day.Courts.Select(c => new PairsCommand.CourtScore(c.Number, c.Slot, games)).ToArray() });
+        var div = day.Bracket.Single();
+        PlayoffResult Results() => season.PlayoffResults(day, div)[0];
+        void Resolve(PlayoffTie tie, int[] ids) =>
+            Apply(new() { Date = date, Action = "playoff-tie", Division = "Silver", Tie = tie.Key, Ids = ids });
+        foreach (var tie in Results().Ties) Resolve(tie, tie.Ids);
+        var boundary = Results().Ties.Single();
+        Check(boundary.Ids.Length == 12 && !Results().Ready && div.Generated == 0,
+            "A placement boundary tie must block automatic courts even when the championship has zero wildcards.");
+        var order = boundary.Ids.Reverse().ToArray();
+        Resolve(boundary, order);
+        var tiers = season.PlayoffResults(day, div)[1].Courts;
+        Check(div.Generated == 1 && Results().Wildcards.Length == 0 &&
+            tiers.Skip(1).Select((court, i) => court.Places.Select(p => p.Id).Order().SequenceEqual(order.Skip(i * 4).Take(4).Order())).All(match => match),
+            "The organizer decision did not determine the placement tiers.");
+    }
+
     internal static void Run()
     {
         var season = new RotatingPairsSeason { Settings = new(4, ["19:00", "20:30"], SessionMinutes: 90) };
@@ -76,7 +216,17 @@ internal static class PlayoffChecks
         for (int i = 0; i < 7; i++) regular.Courts.Add(season.Assignment(regular, i % 4 + 1, i < 3 ? "19:00" : "20:30", Enumerable.Range(4 * i + 1, 4).ToArray()));
         var before = JsonSerializer.Serialize(season.Standings());
         var evidence = JsonSerializer.Serialize(regular);
-        var formats = season.PlayoffDefaults(opening);
+        VerifyTieredDefaults(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
+        VerifyTierBoundaryTie(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
+        // Explicit legacy formats still replay their existing advancement and correction rules.
+        var formats = season.PlayoffDefaults(opening).Select(f =>
+        {
+            var calendar = f.Rounds;
+            return new PlayoffFormat(f.Division, f.Seeds,
+                [calendar[0] with { Advance = 3, Wildcards = 1 },
+                 calendar[1] with { Byes = f.Division == "Gold" ? 2 : 1, Advance = 1 },
+                 calendar[1] with { Date = "2026-12-23" }]);
+        }).ToArray();
         var gold = formats.Single(f => f.Division == "Gold");
         var silver = formats.Single(f => f.Division == "Silver");
         Check(gold.Seeds[0] == 12 && silver.Seeds[0] == 28, "Playoff seeds must follow recorded season performance.");
@@ -237,6 +387,6 @@ internal static class PlayoffChecks
         Check(kept, "Expected a correction with a preview and a retain-field ruling.");
         Check(before == JsonSerializer.Serialize(season.Standings()) && evidence == JsonSerializer.Serialize(regular), "Playoff scores changed regular-season history.");
         Check(season.PlayoffFinishes(gold.Seeds[0]).Count() == 1, "Playoff history is missing.");
-        Console.WriteLine("Checked 28 qualifiers, seeded opening courts, shared players, both wildcards, eligible byes, protected advancement and two championships.");
+        Console.WriteLine("Checked Fall-format tiered playoffs, 28 division placements, shared players and legacy bracket compatibility.");
     }
 }

@@ -40,8 +40,9 @@ public sealed partial class RotatingPairsSeason
                 revised.Rounds != null && revised.Rounds.Length > d.Generated, "Retain the qualified field and all existing stages.");
             if (d.Generated >= 0)
             {
-                Require(revised.ByeOrder == original.ByeOrder && revised.TieBreaker == original.TieBreaker && revised.WildcardOrder == original.WildcardOrder,
-                    "The saved tie, bye and wildcard policies apply to all generated stages.");
+                Require(revised.Tiered == original.Tiered && (!original.Tiered || revised.Rounds.Length == original.Rounds.Length) &&
+                    revised.ByeOrder == original.ByeOrder && revised.TieBreaker == original.TieBreaker && revised.WildcardOrder == original.WildcardOrder,
+                    "The saved format and ranking rules apply to all generated stages.");
                 for (int i = 0; i <= d.Generated; i++)
                 {
                     var a = original.Rounds[i]; var b = revised.Rounds[i];
@@ -99,13 +100,16 @@ public sealed partial class RotatingPairsSeason
         var old = week.Courts.Where(c => c.PlayoffStage == stage && c.Seats[0].Division == div.Format.Division).ToArray();
         Require(cmd.Assignments.Length == old.Length && cmd.Assignments.All(a => a?.Ids?.Length == 4 && a.Ids.All(div.Format.Seeds.Contains) && round.Slots.Contains(a.Slot)),
             "Keep four qualified pairs on every court and choose a stage start time.");
-        var retained = old.Where(c => cmd.Assignments.Any(a => a.Number == c.Number && a.Slot == c.Slot && a.Ids.SequenceEqual(c.Seats.Select(s => s.PairId)))).ToArray();
+        bool SameCourt(PairsCommand.DraftCourt a, Court c) => a.Number == c.Number && a.Slot == c.Slot && a.Tier == c.PlayoffTier &&
+            a.Ids.SequenceEqual(c.Seats.Select(s => s.PairId));
+        var retained = old.Where(c => cmd.Assignments.Any(a => SameCourt(a, c))).ToArray();
         Require(old.Except(retained).All(c => !c.Protected), "A scored or protected playoff court cannot be moved.");
         foreach (var c in old.Except(retained)) week.Courts.Remove(c);
-        foreach (var edit in cmd.Assignments.Where(a => !retained.Any(c => c.Number == a.Number && c.Slot == a.Slot && a.Ids.SequenceEqual(c.Seats.Select(s => s.PairId)))))
+        foreach (var edit in cmd.Assignments.Where(a => !retained.Any(c => SameCourt(a, c))))
         {
             Require(!week.Courts.Any(c => c.Number == edit.Number && c.Slot == edit.Slot), "This court and time are already assigned.");
             var court = Assignment(week, edit.Number, edit.Slot, edit.Ids, stage);
+            court.PlayoffTier = edit.Tier;
             court.Generated = false;
             ValidateBooking(week, court); week.Courts.Add(court);
         }
@@ -143,11 +147,21 @@ public sealed partial class RotatingPairsSeason
                 var eligible = result.Entrants.Except(result.Byes).Order().ToArray();
                 var former = before[div.Format.Division][i];
                 bool decided = results[i - 1].Ready && result.Ties.All(t => !t.Key.Contains("/byes/"));
-                if (decided && existing.SequenceEqual(eligible) && former.Byes.Order().SequenceEqual(result.Byes.Order())) continue;
+                if (decided && existing.SequenceEqual(eligible) && former.Byes.Order().SequenceEqual(result.Byes.Order()) &&
+                    PlayoffTiersMatch(div.Format, result)) continue;
                 bool protectedCourt = courts.Any(c => c.Protected);
                 string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(id => Pairs.Single(p => p.Id == id).Name));
-                var message = $"{div.Format.Division} stage {i + 1} qualification changes. Previously assigned: {Names(existing)}. " +
-                    (eligible.Length > 0 ? "Revised field: " + Names(eligible) + ". " : "Qualification needs completed results or a tie decision. ");
+                var message = $"{div.Format.Division} stage {i + 1} qualification changes. ";
+                if (div.Format.Tiered && eligible.Length > 0)
+                {
+                    var changes = result.Entrants.Chunk(4).Select((ids, tier) => (ids, tier))
+                        .Where(entry => !entry.ids.SequenceEqual(former.Entrants.Skip(entry.tier * 4).Take(4)));
+                    message += string.Join(" ", changes.Select(entry => $"Places {entry.tier * 4 + 1}–{entry.tier * 4 + 4}: " +
+                        $"{Names(former.Entrants.Skip(entry.tier * 4).Take(4))} → {Names(entry.ids)}.")) + " ";
+                }
+                else
+                    message += $"Previously assigned: {Names(existing)}. " +
+                        (eligible.Length > 0 ? "Revised field: " + Names(eligible) + ". " : "Qualification needs completed results or a tie decision. ");
                 if (former.Byes.Length > 0 || result.Byes.Length > 0) message += "Prior byes: " + Names(former.Byes) + ". Revised byes: " + Names(result.Byes) + ". ";
                 bool canKeep = decided && div.Published >= i;
                 if (keep && canKeep)

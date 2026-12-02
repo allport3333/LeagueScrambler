@@ -17,6 +17,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import {PlayoffBracketComponent} from './playoff-bracket.component';
+import {placementRange, tierName} from './playoff-format.component';
 import { EncounterMatrixComponent } from './encounter-matrix.component';
 import { availabilityConflicts, divisionConflict, effectiveSplit, ScheduleBookings, separateDivisions } from './schedule-bookings';
 import { WizardStepsComponent } from '../wizard-steps.component';
@@ -183,6 +184,9 @@ export class RotatingPairsComponent implements OnInit {
   assignmentName(c: Court) {
     return (c.scheduleColumn ? 'Assignment ' : 'Court ') + c.number;
   }
+  playoffTier(c: Court) {
+    return c.playoffTier ? tierName(c.playoffTier) + ' · ' + placementRange(c.playoffTier) : '';
+  }
   get hasOfficialPoints() {
     return this.data?.standings.some(s => s.history.some(h => !!h.pointsSource));
   }
@@ -246,7 +250,18 @@ export class RotatingPairsComponent implements OnInit {
     return this.courts.length * 6;
   }
   get readyToComplete() {
-    return this.totalGames > 0 && this.scored === this.totalGames;
+    if (this.totalGames === 0 || this.scored !== this.totalGames) return false;
+    const owner=this.playoffOwner;
+    return !owner || owner.bracket.every(d=>this.data.playoffs[owner.date][d.format.division]
+      .every(result=>d.format.rounds[result.stage].date!==this.date || result.ready));
+  }
+  get completeLabel() {
+    const owner=this.playoffOwner;
+    if (!owner?.bracket?.some(d=>d.format.tiered)) return 'Complete Week';
+    const dates=new Set(owner.bracket.flatMap(d=>d.format.rounds.map(r=>r.date)));
+    if ([...dates].every(date=>date===this.date || this.weeks.some(w=>w.date===date && w.status==='Complete')))
+      return 'Complete Playoffs';
+    return this.date===owner.date ? 'Complete Opening Round' : 'Complete Playoff Date';
   }
   get optionalParticipants() {
     return !this.settings.signIn && !this.settings.substitutes;

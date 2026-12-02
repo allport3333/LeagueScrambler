@@ -34,7 +34,7 @@ public sealed class PairsCommand
     public string PlayDay { get; set; }
     public string Tie { get; set; }
     public Replacement Replacement { get; set; }
-    public sealed record DraftCourt(int Number, string Slot, int[] Ids);
+    public sealed record DraftCourt(int Number, string Slot, int[] Ids, int? Tier = null);
     public DraftCourt[] Assignments { get; set; }
     public CourtKey[] ReleaseDraftCourts { get; set; }
     public sealed record CourtKey(int Number, string Slot);

@@ -14,12 +14,13 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
   await expect(page.getByRole('heading',{name:'Gold Division',exact:true})).toBeVisible();
   await expect(page.locator('.seed-list li')).toHaveCount(28);
   await save('availability');
-  for(const division of ['Gold','Silver']) {
+  for(const [division, expected] of [['Gold',[12,3,3,1,3]],['Silver',[16,4,4,0,4]]]) {
     const config=page.locator('app-playoff-format .division').filter({has:page.getByRole('heading',{name:division+' Division'})});
-    await config.getByLabel('Tied points and wins').selectOption('Seed');
-    await config.getByLabel('Stage date').nth(1).fill('2027-04-07');
-    await config.getByLabel('Stage date').nth(2).fill('2027-04-14');
+    assert.deepEqual((await config.locator('.format-summary dd').allTextContents()).map(Number),expected);
+    await expect(config.getByLabel('Stage date').first()).toBeHidden();
+    await expect(config.getByLabel('Byes',{exact:true})).toHaveCount(0);
   }
+  await capture('playoff-format');
   if(legacy.courts.length){
     const response=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
     await page.getByRole('button',{name:'Save and Continue',exact:true}).click();
@@ -32,7 +33,7 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
   await save('playoff-generate','Generate Opening Playoff Courts');
   const bracket=page.locator('app-playoff-bracket');
   await expect(bracket.locator('.court:not(.placeholder)')).toHaveCount(7);
-  await expect(bracket.getByText(/Highest eligible season seeds/).first()).toBeVisible();
+  await expect(bracket.getByRole('heading',{name:'Fourth tier',exact:true})).toBeVisible();
   await capture('playoff-seeding');
   // Change two positions on a Gold court, then persist the pending edit through the wizard footer.
   const gold=bracket.locator('.division').filter({has:page.getByRole('heading',{name:'Gold playoffs',exact:true})});
@@ -48,6 +49,7 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
   const send=async cmd=>ok(await post(endpoint,{revision:(await read()).revision,...cmd}));
   let view=await read();
   const standings=view.standings;
+  const importedHistory=view.season.weeks.filter(w=>w.purpose!=='Playoff');
   const courtsAt=(v,date)=>v.season.weeks.find(w=>w.date===date).courts;
   const first=courtsAt(view,playoff);
   const slot=id=>first.find(c=>c.seats.some(s=>s.pairId===id)).slot;
@@ -62,16 +64,21 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     assert(pdf.length>8000);await document.close();
   }
   await page.context().addInitScript(()=>{window.print=()=>{};});
-  await print('Print Playoff Schedule','playoff-schedule','Gold playoffs');
-  await print('Print Playoff Bracket','playoff-bracket-opening','Highest eligible season seeds');
+  await print('Print Playoff Schedule','playoff-schedule','Places 13–16');
+  await print('Print Playoff Bracket','playoff-bracket-opening','Winner of opening round');
   await print(null,'playoff-scorecards','Rotation 3',()=>bracket.getByRole('link',{name:'Print Playoff Court Scorecards'}).first().click());
-  const dates=[playoff,'2027-04-07','2027-04-14'];
+  const dates=view.season.weeks.find(w=>w.date===playoff).bracket[0].format.rounds.map(r=>r.date);
+  let openingEvidence;
   for(let i=0;i<dates.length;i++) {
     view=await read();
     const courts=courtsAt(view,dates[i]);
-    assert.equal(courts.length,[7,5,2][i]);
-    const scores=courts.map((c,n)=>({number:c.number,slot:c.slot,games:Array.from({length:6},(_,g)=>
-      ({kind:'Ordinary',left:g%2?6+n:21,right:g%2?21:9+g}))}));
+    assert.equal(courts.length,7);
+    assert.equal(new Set(courts.flatMap(c=>c.seats.map(s=>s.pairId))).size,28);
+    assert(courts.every(c=>c.seats.length===4 && new Set(c.seats.map(s=>s.division)).size===1));
+    assert.notEqual(...[1,2].map(id=>courts.find(c=>c.seats.some(s=>s.pairId===id)).slot));
+    const scores=courts.map((c,n)=>({number:c.number,slot:c.slot,
+      games:[[21,n+2],[21,n+3],[21,n+4],[n+11,21],[21,n+7],[n+8,21]].map(([left,right])=>
+        ({kind:'Ordinary',left:n%2?right:left,right:n%2?left:right}))}));
     if(i===0){
       await page.goto(base+'/management?tab=Scores&date='+dates[0]);
       const card=page.getByRole('heading',{name:new RegExp(courts[0].slot+' .* Court '+courts[0].number+'$')}).locator('xpath=ancestor::article[1]');
@@ -83,32 +90,74 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
       await card.getByRole('button',{name:'Save Court Scores'}).click();await ok(await response);
       const current=await read();
       assert.equal(current.playoffs[playoff][courts[0].seats[0].division][0].courts.filter(c=>c.complete).length,1);
+      assert(current.season.weeks.find(w=>w.date===playoff).bracket.every(d=>d.generated===0));
       scores.shift();
     }
+    const staleRevision=(await read()).revision;
     await send({action:'scores',date:dates[i],scores});
+    assert.equal((await post(endpoint,{action:'scores',revision:staleRevision,date:dates[i],scores})).status(),409);
     await page.goto(base+'/management?tab=Results&date='+dates[i]);
     await expect(bracket.getByRole('heading',{name:'Gold playoffs'})).toBeVisible();
-    if(i===2)break;
-    const next=i===0?'semifinals':'championship';
-    for(const division of ['Gold','Silver']) {
+    const completeAction=i===0?'Complete Opening Round':'Complete Playoffs';
+    const completed=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST' && r.request().postDataJSON().action==='complete');
+    await page.getByRole('button',{name:completeAction,exact:true}).click();
+    await ok(await completed);
+    await expect(page.getByRole('button',{name:completeAction,exact:true})).toHaveCount(0);
+    view=await read();
+    assert.equal(view.season.weeks.find(w=>w.date===dates[i]).status,'Complete');
+    if(i===1)break;
+    openingEvidence=courtsAt(view,playoff);
+    const proposed=courtsAt(view,dates[1]);
+    assert.equal(proposed.length,7);
+    assert.equal((await post(endpoint,{revision:view.revision,action:'scores',date:dates[1],
+      scores:[{number:proposed[0].number,slot:proposed[0].slot,games:Array(6).fill(null)}]})).status(),400);
+    for(const [division, wildcards, tiers] of [['Gold',1,3],['Silver',0,4]]) {
+      const [opening, placement]=view.playoffs[playoff][division];
+      const {seasonRanks}=view.season.weeks.find(w=>w.date===playoff).bracket.find(d=>d.format.division===division);
+      const rank=(a,b)=>b.points-a.points || b.wins-a.wins || seasonRanks[a.id]-seasonRanks[b.id];
+      assert.deepEqual(opening.automatic,opening.courts.map(c=>{
+        assert.deepEqual(c.places,[...c.places].sort(rank));
+        assert(c.places.every((p,i)=>p.rank===i+1 && p.games===6));
+        return c.places[0].id;
+      }));
+      const others=opening.courts.flatMap(c=>c.places.slice(1)).sort(rank).map(p=>p.id);
+      assert.deepEqual(opening.wildcards,others.slice(0,wildcards));
+      assert.deepEqual(opening.eliminated,[]);
+      const expected=[...opening.automatic,...others];
+      assert.equal(placement.courts.length,tiers);
+      for(const [index,c] of placement.courts.entries()){
+        assert.equal(c.tier,index+1);
+        assert.deepEqual(c.places.map(p=>p.id).sort(),expected.slice(index*4,index*4+4).sort());
+      }
       const section=bracket.locator('.division').filter({has:page.getByRole('heading',{name:division+' playoffs'})});
-      const button=section.getByRole('button',{name:'Publish '+next,exact:true});
+      const button=section.getByRole('button',{name:'Publish championship and placement courts',exact:true});
       const response=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST' && r.request().postDataJSON().action==='playoff-publish');
       await button.click();await ok(await response);
       await expect(button).toHaveCount(0);
     }
   }
-  await expect(bracket.getByRole('heading',{name:'Championship placements'})).toHaveCount(2);
-  await print('Print Playoff Bracket','playoff-bracket-complete','Runner-up');
-  await capture('playoff-championships');
+  await expect(bracket.getByRole('heading',{name:'Final division placements'})).toHaveCount(2);
+  await print('Print Playoff Schedule','playoff-schedule-assigned','Places 13–16');
+  await print('Print Playoff Bracket','playoff-bracket-complete','Final division placements');
+  await capture('playoff-placements');
   await page.goto(base+'/workspace?date='+playoff);
-  await expect(bracket.getByRole('heading',{name:'Championship placements'})).toHaveCount(2);
+  await expect(bracket.getByRole('heading',{name:'Final division placements'})).toHaveCount(2);
   view=await read();assert.deepEqual(view.standings,standings);
-  const final=view.playoffs[playoff].Gold[2].placements;
+  assert.deepEqual(view.season.weeks.filter(w=>w.purpose!=='Playoff'),importedHistory);
+  assert.deepEqual(courtsAt(view,playoff),openingEvidence);
+  const final=view.playoffs[playoff].Gold[1].placements;
+  for(const [division, count] of [['Gold',12],['Silver',16]]){
+    const placement=view.playoffs[playoff][division][1];
+    assert.equal(placement.placements.length,count);
+    assert.deepEqual(placement.placements,placement.courts.flatMap(c=>c.places.map(p=>p.id)));
+    assert.deepEqual([...placement.placements].sort(),[...placement.entrants].sort());
+  }
   await page.goto(base+'/standings');
   await expect(page.getByRole('heading',{name:'Playoff results'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Regular-season pair standings'})).toBeVisible();
   await page.goto(base+'/stats?pairId='+final[0]);
   await expect(page.getByText(/Gold playoffs.*Champion/)).toBeVisible();
-  console.log('PASS isolated playoff setup, seven opening courts, automatic semifinal and final drafts, score publication, both champions, Profile stats, seven viewport widths and three Chrome print formats. '+output);
+  await page.goto(base+'/stats?pairId='+final.at(-1));
+  await expect(page.getByText(/Gold playoffs.*12/)).toBeVisible();
+  console.log('PASS isolated Fall-format playoffs, seven opening courts, seven automatic placement courts, all 28 finishes, seven viewport widths and Chrome print output. '+output);
 };

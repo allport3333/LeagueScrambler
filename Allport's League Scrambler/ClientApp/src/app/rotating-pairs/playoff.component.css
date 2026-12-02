@@ -9,3 +9,10 @@ label{display:grid;gap:.25rem;text-align:left;margin:.35rem 0}input,select{box-s
 .court-places{padding:0;list-style:none}.court-places li{margin:.45rem 0}.placeholder{border-style:dashed}.actions{display:flex;flex-wrap:wrap;gap:.4rem;justify-content:center;align-items:center;margin:.5rem 0}
 .seed-list li{padding:.2rem 0;border-bottom:1px solid var(--hub-border,#c4ccd3)}.seed-list .actions{display:inline-flex;margin-left:.5rem}
 button,a{cursor:pointer}button:disabled{cursor:default}.qualification{font-size:.95rem}@media(max-width:700px){.stage-grid,.division-grid{grid-template-columns:1fr}}
+.format-summary,.tier-summary{display:flex;flex-wrap:wrap;justify-content:center;gap:.65rem 1.15rem;margin:.8rem 0;text-align:center}
+.format-summary dd{margin:0;font-weight:700}.tier-summary{list-style:none;padding:0}.advanced-settings{margin:1rem 0 0}
+.format-option{display:flex;align-items:center;gap:.4rem}.format-option input{width:auto}
+.stage-grid.tiered{grid-template-columns:minmax(0,1fr)}
+.tiered .court-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.65rem}
+.court h5{font-size:1rem;margin:0 0 .15rem}.court h5 + small{margin-bottom:.35rem}
+.final-placements{columns:14rem;margin:1rem auto;max-width:52rem}.final-placements li{break-inside:avoid}

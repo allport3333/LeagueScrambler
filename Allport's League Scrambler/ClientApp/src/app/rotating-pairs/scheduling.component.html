@@ -49,7 +49,7 @@
             }
             @case (3) {
               <div class="toolbar"><label>Round type<select [disabled]="!canChangeRound" [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" (changed)="dirty=true"/>
+              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" [canChangeFormat]="true" (changed)="dirty=true"/>
                 @if(week.courts.length && !week.bracket){<label><input type="checkbox" [(ngModel)]="replaceOpening">Replace existing unscored draft courts with playoff seeding</label>}}
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {

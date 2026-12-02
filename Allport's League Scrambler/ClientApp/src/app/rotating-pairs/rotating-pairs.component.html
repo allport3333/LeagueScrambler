@@ -511,7 +511,7 @@
               }
               @for (c of courts; track key(c)) {
                 <article>
-                  <h3>{{ date }} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
+                  <h3>{{ date }} · @if(c.playoffTier){ {{c.seats[0].division}} · {{playoffTier(c)}} · }{{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</h3>
                   @if (tab === 'Results' && !c.hasResults && c.sourceSheet) {
                     <p>Official weekly points are available for this assignment. Individual game results await verification.</p>
                   } @else {
@@ -600,7 +600,7 @@
                       Save Court Scores
                     </button>
                   }
-                  @if (tab === 'Results') {
+                  @if (tab === 'Results' && c.playoffStage == null) {
                     <table class="court-credits">
                       <caption>
                         Credited court results
@@ -639,7 +639,7 @@
               }
               @if (tab === 'Results' && mode === 'management' && week.status === 'Published') {
                 <button mat-flat-button [disabled]="!readyToComplete" (click)="save('complete')">
-                  Complete Week
+                  {{ completeLabel }}
                 </button>
               }
             </section>
@@ -648,7 +648,7 @@
                 @if (!printCourt || printCourt === key(c)) {
                   <section>
                     <h2>{{ data.leagueName }}</h2>
-                    <p>{{ date }} · {{ week.purpose }} @if(c.playoffStage!=null){ · {{c.seats[0].division}} · Stage {{c.playoffStage+1}}} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
+                    <p>{{ date }} · {{ week.purpose }} @if(c.playoffStage!=null){ · {{c.seats[0].division}} · {{c.playoffTier ? playoffTier(c) : 'Stage '+(c.playoffStage+1)}}} · {{ c.slot || 'Time unconfirmed' }} · {{ assignmentName(c) }}</p>
                     <div class="rotations">
                       @for (r of rotations(c); track $index; let n = $index) {
                         <div>
@@ -686,7 +686,7 @@
           }
           @if (tab === 'Complete' && week) {
             <section>
-              <h2>Complete league week</h2>
+              <h2>{{ completeLabel === 'Complete Week' ? 'Complete league week' : completeLabel }}</h2>
               <p>{{ date }} · {{ week.purpose }} · {{ week.status }}</p>
               <p>
                 {{ completedCourts }} of {{ courts.length }} courts complete · {{ scored }} of
@@ -698,7 +698,7 @@
                   [disabled]="week.status !== 'Published' || !readyToComplete"
                   (click)="save('complete')"
                 >
-                  Complete Week
+                  {{ completeLabel }}
                 </button>
               } @else {
                 <div class="toolbar">

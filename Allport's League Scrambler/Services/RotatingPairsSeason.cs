@@ -35,6 +35,8 @@ public sealed partial class RotatingPairsSeason
         public List<Replacement> Replacements { get; set; } = [];
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public int? PlayoffStage { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? PlayoffTier { get; set; }
         public string SourceSheet { get; set; }
         public bool ScheduleColumn { get; set; }
         // Missing on older revisions. Only a proven automatic draft assignment may be regrouped.
@@ -231,7 +233,9 @@ public sealed partial class RotatingPairsSeason
             Require(!playoffStage.HasValue || division!=null,"The pair does not belong to this playoff field.");
             return new Seat(id, pair.First, pair.Second, division, pair.Name);
         }).ToArray();
-        ValidateCourtDivision(week.Purpose, week.Date, number, ids);
+        if (playoffStage.HasValue)
+            Require(seats.Select(s => s.Division).Distinct().Count() <= 1, $"Court {number} mixes Gold and Silver.");
+        else ValidateCourtDivision(week.Purpose, week.Date, number, ids);
         var court = new Court { Slot = slot, Number = number, Seats = seats, DraftPositions = positions, PlayoffStage = playoffStage };
         ValidateCourtPlayers(week, court);
         return court;

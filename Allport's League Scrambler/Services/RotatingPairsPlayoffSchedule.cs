@@ -79,8 +79,7 @@ public sealed partial class RotatingPairsSeason
                         foreach (int id in ids)
                         {
                             if (stageResult?.Entrants.Length > 0 && (!stageResult.Entrants.Contains(id) || stageResult.Byes.Contains(id))) continue;
-                            // A player with two pairs in the same division may have only one qualifier later.
-                            if (stage > 0 && stageResult?.Entrants.Length is null or 0 && id != ids[0]) continue;
+                            if (!f.Tiered && stage > 0 && stageResult?.Entrants.Length is null or 0 && id != ids[0]) continue;
                             var actual = stageResult?.Courts.SingleOrDefault(c => c.Places.Any(p => p.Id == id));
                             var week = Weeks.Find(w => w.Date == round.Date);
                             var allowed = week?.Availability.GetValueOrDefault(id);
@@ -140,7 +139,7 @@ public sealed partial class RotatingPairsSeason
         var previousDate = divisions.Min(d => d.Format.Rounds[stage].Date);
         var history = RotatingPairsEncounters.From(Weeks.Where(w => string.CompareOrdinal(w.Date, previousDate) <= 0),
             (w, c) => PublishedCourt(w, c) && (w.Date != previousDate || c.PlayoffStage < stage));
-        var jobs = new List<(PlayoffDivision Division, PlayoffRound Rule, int[][] Bands)>();
+        var jobs = new List<(PlayoffDivision Division, PlayoffRound Rule, int[][] Groups, bool FixedTiers)>();
         foreach (var d in divisions)
         {
             Require(stage >= 0 && stage < d.Format.Rounds.Length && d.Generated <= stage && d.Published < stage, "Only the next unpublished stage can be generated.");
@@ -149,15 +148,17 @@ public sealed partial class RotatingPairsSeason
             Require(results[stage].Ties.Length == 0 || d.Generated == stage, "Resolve the bye decision before generating this stage.");
             var field = results[stage].Entrants.Except(results[stage].Byes).ToArray();
             Require(field.Length >= 4 && field.Length % 4 == 0, "The qualified field cannot fill four-pair courts.");
-            if (field.Length == 4)
+            bool fixedTiers = d.Format.Tiered && stage == d.Format.Rounds.Length - 1;
+            var groups = field.Chunk(fixedTiers ? 4 : field.Length / 4).ToArray();
+            foreach (var ids in fixedTiers ? groups : field.Length == 4 ? [field] : [])
             {
-                var repeated = field.Select(id => SchedulingRoster(Pairs.Single(p => p.Id == id)))
+                var repeated = ids.Select(id => SchedulingRoster(Pairs.Single(p => p.Id == id)))
                     .SelectMany(p => new[] { p.First, p.Second }.OfType<int>().Select(member => (member, p.Name)))
                     .GroupBy(p => p.member).FirstOrDefault(group => group.Count() > 1);
-                Require(repeated == null, "These four qualifiers share a registered player: " + string.Join(" and ", repeated?.Select(p => p.Name) ?? []) +
-                    ". Review the qualifying field before assigning a championship court.");
+                Require(repeated == null, "Pairs assigned to the same playoff court share a registered player: " + string.Join(" and ", repeated?.Select(p => p.Name) ?? []) +
+                    ". Review the pair memberships or opening results.");
             }
-            jobs.Add((d, d.Format.Rounds[stage], field.Chunk(field.Length / 4).ToArray()));
+            jobs.Add((d, d.Format.Rounds[stage], groups, fixedTiers));
         }
         foreach (var job in jobs)
         {
@@ -178,18 +179,24 @@ public sealed partial class RotatingPairsSeason
         var best = new List<(Week Day, Court Court)>(); var bestRating = (Spread: int.MaxValue, Deviation: long.MaxValue, Repeats: long.MaxValue);
         var seeds = divisions.SelectMany(d => d.Format.Seeds.Select((id, i) => (id, seed: i + 1))).ToDictionary(p => p.id, p => p.seed);
         var random = new Random(4121);
-        for (int attempt = 0; attempt < 192; attempt++)
+        int attempts = jobs.All(j => j.FixedTiers) ? 1 : 192;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            var groups = new List<(Week Day, PlayoffRound Rule, int[] Ids)>();
+            var groups = new List<(Week Day, PlayoffRound Rule, int[] Ids, int? Tier)>();
             foreach (var job in jobs)
             {
                 var day = Weeks.Single(w => w.Date == job.Rule.Date);
-                int n = job.Bands[0].Length;
-                var bands = job.Bands.Select((b, i) => attempt == 0 ? (i % 2 == 0 ? b : b.Reverse().ToArray()) :
+                if (job.FixedTiers)
+                {
+                    groups.AddRange(job.Groups.Select((ids, i) => (day, job.Rule, ids, (int?)(i + 1))));
+                    continue;
+                }
+                int n = job.Groups[0].Length;
+                var bands = job.Groups.Select((b, i) => attempt == 0 ? (i % 2 == 0 ? b : b.Reverse().ToArray()) :
                     i == 0 ? b : b.OrderBy(_ => random.Next()).ToArray()).ToArray();
-                for (int c = 0; c < n; c++) groups.Add((day, job.Rule, bands.Select(b => b[c]).ToArray()));
+                for (int c = 0; c < n; c++) groups.Add((day, job.Rule, bands.Select(b => b[c]).ToArray(), null));
             }
-            var placed = new List<(Week Day, Court Court)>(); int budget = 1600;
+            var placed = new List<(Week Day, Court Court)>(); int budget = attempts == 1 ? 60000 : 1600;
             bool Place(int i)
             {
                 if (i == groups.Count) return true;
@@ -202,6 +209,7 @@ public sealed partial class RotatingPairsSeason
                     try
                     {
                         court = Assignment(group.Day, n, slot, group.Ids, stage);
+                        court.PlayoffTier = group.Tier;
                         ValidateBooking(group.Day, court);
                     }
                     catch (ArgumentException) { continue; }
@@ -237,21 +245,32 @@ public sealed partial class RotatingPairsSeason
     {
         var owner = PlayoffOwner(day);
         if (owner == null) return;
-        foreach (var division in owner.Bracket)
+        var ready = owner.Bracket.Where(division =>
         {
             int played = division.Published;
-            if (played < 0 || division.Generated != played || played + 1 >= division.Format.Rounds.Length || division.Format.Rounds[played].Date != day.Date) continue;
+            if (played < 0 || division.Generated != played || played + 1 >= division.Format.Rounds.Length || division.Format.Rounds[played].Date != day.Date) return false;
             var results = PlayoffResults(owner, division);
-            if (!results[played].Ready || results[played + 1].Ties.Length != 0) continue;
+            return results[played].Ready && results[played + 1].Ties.Length == 0;
+        }).ToArray();
+        bool TryGenerate(PlayoffDivision[] divisions, int stage)
+        {
             var existing = Weeks.ToHashSet();
-            try { GeneratePlayoffs(owner, [division], played + 1); }
+            try
+            {
+                GeneratePlayoffs(owner, divisions, stage);
+                return true;
+            }
             catch (ArgumentException e)
             {
                 // Keep the verified scores. An organizer can change the next stage's times and retry.
                 Weeks.RemoveAll(w => !existing.Contains(w) && w.Courts.Count == 0);
-                division.GenerationIssue = e.Message;
+                foreach (var division in divisions) division.GenerationIssue = e.Message;
+                return false;
             }
         }
+        foreach (var pending in ready.GroupBy(d => d.Published + 1))
+            if (!TryGenerate(pending.ToArray(), pending.Key) && pending.Count() > 1)
+                foreach (var division in pending) TryGenerate([division], pending.Key);
     }
 
     internal void ValidatePlayoffStage(Week owner, PlayoffDivision d, int stage)
@@ -263,11 +282,20 @@ public sealed partial class RotatingPairsSeason
         Require(courts.All(c => c.Seats.Length == 4 && r.Slots.Contains(c.Slot)) &&
             courts.SelectMany(c => c.Seats.Select(s => s.PairId)).Order().SequenceEqual(result.Entrants.Except(result.Byes).Order()),
             "These courts must contain each qualified non-bye pair exactly once.");
+        Require(PlayoffTiersMatch(d.Format, result), "Every playoff tier must retain its four assigned pairs.");
         foreach (var c in courts)
         {
             var current = Assignment(day, c.Number, c.Slot, c.Seats.Select(s => s.PairId).ToArray(), stage);
             Require(current.Seats.SequenceEqual(c.Seats), "A pair membership changed. Review the playoff assignments.");
             ValidateBooking(day, c);
         }
+    }
+
+    private static bool PlayoffTiersMatch(PlayoffFormat format, PlayoffResult result)
+    {
+        if (!format.Tiered || result.Stage != format.Rounds.Length - 1) return result.Courts.All(c => c.Tier == null);
+        var tiers = result.Entrants.Chunk(4).ToArray();
+        return tiers.Length == result.Courts.Length && result.Courts.OrderBy(c => c.Tier).Select((court, i) =>
+            court.Tier == i + 1 && court.Places.Select(p => p.Id).Order().SequenceEqual(tiers[i].Order())).All(match => match);
     }
 }
