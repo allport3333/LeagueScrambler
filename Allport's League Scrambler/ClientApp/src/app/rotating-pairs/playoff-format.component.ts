@@ -25,7 +25,10 @@ export class PlayoffFormatComponent {
   title=stageName;size=stageSize;trimTime=(t:string)=>t.trim();
   player(id:number){return this.view.season.pairs.find(p=>p.id===id)?.name;}
   get standings(){return this.view.playoffSeedStandings?.[this.formats[0]?.rounds[0]?.date] ?? [];}
-  points(id:number){return this.standings.find(s=>s.id===id)?.points;}
+  points(id:number){
+    const bracket=this.view.season.weeks.find(w=>w.date===this.formats[0]?.rounds[0]?.date)?.bracket;
+    return bracket?.find(d=>d.format.seeds.includes(id))?.seedPoints[id] ?? this.standings.find(s=>s.id===id)?.points;
+  }
   move(f:PlayoffFormat,i:number,j:number){if(j<0||j>=f.seeds.length)return;[f.seeds[i],f.seeds[j]]=[f.seeds[j],f.seeds[i]];this.changed.emit();}
   available(f:PlayoffFormat){return this.standings.filter(s=>s.division===f.division && !f.seeds.includes(s.id) && this.view.season.pairs.some(p=>p.active && p.id===s.id));}
   addRound(f:PlayoffFormat){const last=f.rounds.at(-1);f.rounds.splice(-1,0,{...last,slots:[...last.slots],advance:1});this.changed.emit();}

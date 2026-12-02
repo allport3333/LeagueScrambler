@@ -268,7 +268,7 @@ public static class RotatingPairsOperations
                 w.OpenCourts = cmd.OpenCourts.ToDictionary(t => t.Key, t => t.Value.Distinct().Order().ToArray());
                 break;
             case "availability":
-                Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(s.Settings.Slots.Contains)), "Choose availability for active pairs and configured slots.");
+                Require(editable && cmd.Availability != null && cmd.Availability.All(a => active.Contains(a.Key) && a.Value != null && a.Value.All(slot=>s.Settings.Slots.Contains(slot) || bracket?.Bracket.Any(d=>d.Format.Rounds.Any(r=>r.Date==w.Date && r.Slots.Contains(slot)))==true)), "Choose availability for active pairs and configured slots.");
                 if(cmd.PlayoffSeeds!=null) {
                     Require(w.Purpose=="Playoff" && bracket==null && w.Status=="Draft" && cmd.PlayoffSeeds.All(d=>
                         d.Key is "Gold" or "Silver" && d.Value!=null && d.Value.Distinct().Count()==d.Value.Length &&

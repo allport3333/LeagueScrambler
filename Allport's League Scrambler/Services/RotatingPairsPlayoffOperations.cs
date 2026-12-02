@@ -27,7 +27,7 @@ public sealed partial class RotatingPairsSeason
         Require(divisions.Length > 0, "Choose a playoff division.");
         if (cmd.Action == "playoff-clear")
         {
-            Require(cmd.Confirm && owner.Bracket.All(d => d.Published < 0) && owner.Courts.All(c => !c.Protected), "Only an unpublished, unscored playoff can be cleared.");
+            Require(cmd.Confirm && owner.PreviouslyPublished!=true && owner.Bracket.All(d => d.Published < 0) && owner.Courts.All(c => !c.Protected), "Only an unpublished, unscored playoff can be cleared.");
             owner.Courts.Clear(); owner.Bracket = null; owner.SchedulingStep = 2; return;
         }
         Require(divisions.All(d => stage >= 0 && stage < d.Format.Rounds.Length), "Choose a configured playoff stage.");
@@ -129,6 +129,8 @@ public sealed partial class RotatingPairsSeason
         var owner = PlayoffOwner(day);
         if (owner == null || before == null) return;
         Require(!reset || !keep, "Choose a single resolution for the affected playoff courts.");
+        var impacts = new List<string>();
+        bool mayWithdraw = true, mayKeep = true;
         foreach (var div in owner.Bracket)
         {
             var results = PlayoffResults(owner, div);
@@ -154,9 +156,15 @@ public sealed partial class RotatingPairsSeason
                     results = PlayoffResults(owner, div);
                     continue;
                 }
-                if (protectedCourt || !reset) throw new AdvancementChange(message + (protectedCourt ?
-                    " A downstream court has scores or attendance. Its saved results are protected." :
-                    " Confirm to withdraw the affected unscored assignments before regenerating."), !protectedCourt, canKeep);
+                if (protectedCourt || !reset)
+                {
+                    impacts.Add(message + (protectedCourt
+                        ? " A downstream court has scores or attendance. Its saved results are protected."
+                        : " Withdrawal will remove the affected unscored courts."));
+                    mayWithdraw &= !protectedCourt;
+                    mayKeep &= canKeep;
+                    break;
+                }
                 foreach (var week in Weeks) week.Courts.RemoveAll(c => courts.Contains(c));
                 foreach (var key in div.FieldRulings.Keys.Where(k => k >= i).ToArray()) div.FieldRulings.Remove(key);
                 PruneEmptyPlayoffDates(owner);
@@ -165,6 +173,7 @@ public sealed partial class RotatingPairsSeason
                 break;
             }
         }
+        if (impacts.Count > 0)
+            throw new AdvancementChange(string.Join(" ", impacts), mayWithdraw, mayKeep);
     }
 }
-

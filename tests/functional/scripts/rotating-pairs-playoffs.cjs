@@ -3,8 +3,14 @@ const path=require('node:path');
 const {expect}=require('@playwright/test');
 
 module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek,playoff,base,capture,output}) {
+  const initial=await read();
+  const legacy=initial.season.weeks.find(w=>w.date===playoff);
   await openWeek(playoff);
-  await save('schedule-progress');
+  if(legacy.courts.length){
+    assert.equal(legacy.schedulingStep,6);
+    await expect(page.getByRole('heading',{name:/Step 2 .* Review Qualified Pairs/})).toBeVisible();
+    assert.equal((await read()).revision,initial.revision);
+  }else await save('schedule-progress');
   await expect(page.getByRole('heading',{name:'Gold Division',exact:true})).toBeVisible();
   await expect(page.locator('.seed-list li')).toHaveCount(28);
   await save('availability');
@@ -14,13 +20,30 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     await config.getByLabel('Stage date').nth(1).fill('2027-04-07');
     await config.getByLabel('Stage date').nth(2).fill('2027-04-14');
   }
+  if(legacy.courts.length){
+    const response=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
+    await page.getByRole('button',{name:'Save and Continue',exact:true}).click();
+    assert.equal((await response).status(),400);
+    await expect(page.getByRole('alert').filter({hasText:'Confirm replacement'})).toBeVisible();
+    assert.deepEqual((await read()).season.weeks.find(w=>w.date===playoff).courts,legacy.courts);
+    await page.getByLabel('Replace existing unscored draft courts with playoff seeding').check();
+  }
   await save('playoff-format');
   await save('playoff-generate','Generate Opening Playoff Courts');
   const bracket=page.locator('app-playoff-bracket');
   await expect(bracket.locator('.court:not(.placeholder)')).toHaveCount(7);
   await expect(bracket.getByText(/Highest eligible season seeds/).first()).toBeVisible();
   await capture('playoff-seeding');
-  await save('schedule-progress');
+  // Change two positions on a Gold court, then persist the pending edit through the wizard footer.
+  const gold=bracket.locator('.division').filter({has:page.getByRole('heading',{name:'Gold playoffs',exact:true})});
+  await gold.getByRole('button',{name:'Edit opening round courts'}).click();
+  const firstPosition=gold.getByRole('combobox',{name:/^Position 1 on court /}).first(), second=gold.getByRole('combobox',{name:/^Position 2 on court /}).first();
+  const selected=(await second.locator('option:checked').textContent()).trim();
+  await firstPosition.selectOption({label:selected});
+  await save('playoff-edit');
+  await page.reload();
+  await expect(bracket.getByText(selected,{exact:false}).first()).toBeVisible();
+  assert((await read()).season.weeks.find(w=>w.date===playoff).courts.some(c=>c.generated===false && c.seats[0].name===selected));
   await save('playoff-publish','Publish Opening Playoff Schedule');
   const send=async cmd=>ok(await post(endpoint,{revision:(await read()).revision,...cmd}));
   let view=await read();
@@ -82,8 +105,10 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
   await expect(bracket.getByRole('heading',{name:'Championship placements'})).toHaveCount(2);
   view=await read();assert.deepEqual(view.standings,standings);
   const final=view.playoffs[playoff].Gold[2].placements;
+  await page.goto(base+'/standings');
+  await expect(page.getByRole('heading',{name:'Playoff results'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Regular-season pair standings'})).toBeVisible();
   await page.goto(base+'/stats?pairId='+final[0]);
   await expect(page.getByText(/Gold playoffs.*Champion/)).toBeVisible();
   console.log('PASS isolated playoff setup, seven opening courts, automatic semifinal and final drafts, score publication, both champions, Profile stats, seven viewport widths and three Chrome print formats. '+output);
 };
-

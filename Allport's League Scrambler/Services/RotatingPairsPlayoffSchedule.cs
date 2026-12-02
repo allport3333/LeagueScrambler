@@ -15,7 +15,7 @@ public sealed partial class RotatingPairsSeason
     public void ConfigurePlayoffs(Week owner, PlayoffFormat[] formats)
     {
         Require(owner?.Purpose == "Playoff" && owner.Status == "Draft" && owner.PreviouslyPublished != true &&
-            owner.Courts.Count == 0 && (owner.Bracket == null || owner.Bracket.All(d => d.Generated < 0)),
+            owner.Courts.Count == 0 && owner.OfficialPoints.Count == 0 && (owner.Bracket == null || owner.Bracket.All(d => d.Generated < 0)),
             "Configure an unpublished playoff before assigning courts. Clear the unscored playoff draft to change the format.");
         owner.Bracket = ValidatePlayoffFormat(owner, formats); owner.SessionMinutes ??= Duration(owner);
     }
@@ -28,7 +28,10 @@ public sealed partial class RotatingPairsSeason
         foreach (var f in formats)
         {
             var counts = CourtCounts(f);
-            Require(f.Seeds.Distinct().Count() == f.Seeds.Length && f.Seeds.All(id => Pairs.Any(p => p.Id == id && p.Active) && Division(id, owner.Date) == f.Division),
+            var frozen=owner.Bracket?.SingleOrDefault(d=>d.Format.Division==f.Division && d.Published>=0);
+            Require(f.Seeds.Distinct().Count() == f.Seeds.Length && (frozen!=null
+                ? frozen.Format.Seeds.SequenceEqual(f.Seeds)
+                : f.Seeds.All(id => Pairs.Any(p => p.Id == id && p.Active) && Division(id, owner.Date) == f.Division)),
                 "Every qualified pair needs an active, confirmed membership in its playoff division.");
             DateTime? end = null;
             for (int i = 0; i < f.Rounds.Length; i++)
@@ -268,4 +271,3 @@ public sealed partial class RotatingPairsSeason
         }
     }
 }
-

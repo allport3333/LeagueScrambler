@@ -17,7 +17,9 @@ export class PlayoffBracketComponent implements OnChanges {
   title=stageName;size=stageSize;
   ruleEdit:PlayoffFormat | null=null;
   editRules(d:PlayoffDivision){this.ruleEdit=structuredClone(d.format);}
-  editor=''; edits:{number:number;slot:string;ids:number[]}[]=[];
+  editor=''; editedDivision=''; editedStage=0;
+  get pendingCourtEdit(){return this.editor ? {division:this.editedDivision,playoffStage:this.editedStage,assignments:this.edits} : null;}
+  edits:{number:number;slot:string;ids:number[]}[]=[];
   orders:Record<string,number[]>={};
   newDate=''; times=''; editingTimes='';
   ngOnChanges(){this.ruleEdit=null;this.editor='';this.orders={};this.editingTimes='';}
@@ -48,7 +50,7 @@ export class PlayoffBracketComponent implements OnChanges {
     this.command.emit({action,fields:{division:d.format.division,playoffStage:i,...extra}});
   }
   edit(d:PlayoffDivision,i:number){
-    this.editor=d.format.division+i;
+    this.editor=d.format.division+i;this.editedDivision=d.format.division;this.editedStage=i;
     this.edits=this.courts(d,i).map(c=>({number:c.number,slot:c.slot,ids:c.seats.map(s=>s.pairId)}));
   }
   swap(row:{ids:number[]},pos:number,id:number){

@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -47,7 +47,9 @@ export class SchedulingComponent {
   }
   formats:PlayoffFormat[]=[];
   replaceOpening=false;
+  @ViewChild(PlayoffBracketComponent) bracketEditor?:PlayoffBracketComponent;
   get owner(){return this.week?.playoffRoot ? this.weeks.find(w=>w.date===this.week.playoffRoot) : this.week;}
+  get selectedFormats(){return this.formats.filter(f=>f.seeds.length);}
   get playoff(){return this.purpose==='Playoff' && (!this.immutable || !!this.owner?.bracket);}
   playoffCommand(c:{action:string;fields:Record<string,unknown>}){return this.save(c.action,c.fields,this.step);}
   generate() {
@@ -108,8 +110,13 @@ export class SchedulingComponent {
   get sharedPlayers() { return sharedRoster(this.data); }
   get bookings() { return new ScheduleBookings(this.data,this.week,this.rows); }
   get unscheduled() { const used = this.scheduled; return this.pairs.filter(p => !used.has(p.id)); }
+  get playoffStepLimit(){
+    if(!this.playoff || this.immutable)return 6;
+    if(!this.owner?.bracket)return 3;
+    return this.owner.bracket.every(d=>d.generated>=0)?6:4;
+  }
   get steps() {
-    const max = this.immutable ? 6 : Math.max(this.step, this.week?.schedulingStep || 1);
+    const max = this.immutable ? 6 : Math.min(this.playoffStepLimit,Math.max(this.step, this.week?.schedulingStep || 1));
     return this.titles.map((title, i) => ({ title, available: this.immutable ? i === 0 || i === 5 : i < max, complete: this.immutable || i + 1 < max }));
   }
   get divisions() {
@@ -175,7 +182,9 @@ export class SchedulingComponent {
         this.weeks.find(w => w.status === 'Draft')?.date || data.nextCalendarWeek?.date || this.weeks.at(-1)?.date || '';
       this.restore();
       const last = Number(sessionStorage.getItem(this.storage + ':' + this.date));
-      this.step = this.immutable ? 6 : last && this.steps[last - 1]?.available ? last : this.week?.schedulingStep || 1;
+      const savedStep=this.week?.schedulingStep || 1;
+      const resume=this.playoff && !this.owner?.bracket && savedStep>3 ? 2 : Math.min(savedStep,this.playoffStepLimit);
+      this.step = this.immutable ? 6 : last && this.steps[last - 1]?.available ? last : resume;
       if (this.step === 2) await this.preview();
     } catch (e) { if (token === this.generation) this.error = this.failure(e); }
     finally { if (token === this.generation) this.loading = false; }
@@ -203,8 +212,8 @@ export class SchedulingComponent {
     this.go(1);
   }
   go(step: number) {
-    this.step = step;
-    if (step === 2) void this.preview();
+    this.step = Math.min(step,this.playoffStepLimit);
+    if (this.step === 2) void this.preview();
     sessionStorage.setItem(this.storage, this.date);
     sessionStorage.setItem(this.storage + ':' + this.date, String(step));
     const url = new URL(location.href);
@@ -216,10 +225,10 @@ export class SchedulingComponent {
   }
   canLeave() {
     if (this.pendingReadback) { this.error = 'Reload the saved draft before continuing.'; return false; }
-    if (this.dirty || this.busy) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
+    if (this.dirty || this.busy || this.bracketEditor?.pendingCourtEdit) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
     return true;
   }
-  @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent) { if (this.dirty) event.preventDefault(); }
+  @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent) { if (this.dirty || this.bracketEditor?.pendingCourtEdit) event.preventDefault(); }
   toggleTime(id: number, slot: string, on: boolean) {
     const times = this.times(id);
     this.availability[id] = on ? [...times, slot] : times.filter(t => t !== slot);
@@ -270,7 +279,8 @@ export class SchedulingComponent {
     this.error = this.message = '';
     const token = this.generation;
     try {
-      const progress = (action.startsWith('playoff-') && (!['playoff-format','playoff-edit','playoff-generate'].includes(action) || this.immutable) || action === 'publish') ? {} : { schedulingStep: Math.max(this.week?.schedulingStep || 1, next) };
+      const savedStep=this.playoff && !this.owner?.bracket ? Math.min(2,this.week?.schedulingStep || 1) : this.week?.schedulingStep || 1;
+      const progress = (action.startsWith('playoff-') && (!['playoff-format','playoff-edit','playoff-generate'].includes(action) || this.immutable) || action === 'publish') ? {} : { schedulingStep: Math.max(savedStep,next) };
       await firstValueFrom(this.http.post(this.endpoint, {action, revision:this.data.revision, date:this.date, ...progress, ...fields}));
       if (token !== this.generation) return;
       this.pendingReadback = {action,next};
@@ -305,6 +315,8 @@ export class SchedulingComponent {
       ...(this.playoff && !this.owner?.bracket ? {playoffSeeds:Object.fromEntries(this.formats.map(f=>[f.division,f.seeds]))} : {})}, next);
     if (this.playoff && this.step === 3) return this.owner?.bracket?.some(d=>d.generated>=0)
       ? this.save('schedule-progress',{},next) : this.save('playoff-format',{formats:this.formats.filter(f=>f.seeds.length),openCourts:this.capacity,confirm:this.replaceOpening},next);
+    if (this.playoff && this.bracketEditor?.pendingCourtEdit)
+      return this.save('playoff-edit',this.bracketEditor.pendingCourtEdit,next);
     if (this.playoff && this.step === 5) return this.save('schedule-progress',{},next);
     if (this.step === 3) return this.save('capacity', {openCourts:this.capacity, purpose:this.purpose}, next);
     if (this.step === 5) {

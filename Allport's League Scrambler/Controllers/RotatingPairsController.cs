@@ -75,6 +75,8 @@ public sealed class RotatingPairsController : ControllerBase
                 .GroupBy(x => x.Date.ToString("yyyy-MM-dd")).ToDictionary(g => g.Key, g => g.Select(x => x.PlayerId).ToArray())
             : new();
         var calendar = RotatingPairsOperations.Calendar(s.Settings, playDay);
+        var drafts = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null && w.Bracket==null).ToArray() : [];
+        var seedStandings = drafts.ToDictionary(w=>w.Date,w=>s.Standings(w.Date));
         return Ok(new
         {
             attendance,
@@ -88,9 +90,8 @@ public sealed class RotatingPairsController : ControllerBase
             league.IsActive,
             revision = version,
             canManage = manager && !revision.HasValue,
-            playoffDefaults = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null && w.Bracket==null)
-                .ToDictionary(w=>w.Date,w=>s.PlayoffDefaults(w)) : null,
-            playoffSeedStandings = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null).ToDictionary(w=>w.Date,w=>s.Standings(w.Date).Select(p=>new { p.Id,p.Division,p.Points,p.DivisionRank })) : null,
+            playoffDefaults = drafts.ToDictionary(w=>w.Date,w=>s.PlayoffDefaults(w,seedStandings[w.Date])),
+            playoffSeedStandings = seedStandings.ToDictionary(entry=>entry.Key,entry=>entry.Value.Select(p=>new { p.Id,p.Division,p.Points,p.DivisionRank })),
             playoffs = s.Weeks.Where(w=>w.Bracket!=null).ToDictionary(w=>w.Date,w=>w.Bracket.ToDictionary(d=>d.Format.Division,d=>s.PlayoffResults(w,d))),
             season = s,
             players = await Roster(db, leagueId),

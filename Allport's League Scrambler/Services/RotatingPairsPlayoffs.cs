@@ -38,9 +38,9 @@ public sealed partial class RotatingPairsSeason
 
     public bool ReservedForPlayoffs(string date) => Weeks.Any(w => w.Bracket?.Any(d => d.Format.Rounds.Any(r => r.Date == date)) == true);
 
-    public PlayoffFormat[] PlayoffDefaults(Week day)
+    public PlayoffFormat[] PlayoffDefaults(Week day,Standing[] standings = null)
     {
-        var ranked = Standings(day.Date).Where(s => Pairs.Any(p => p.Active && p.Id == s.Id) && s.Division != "");
+        var ranked = (standings ?? Standings(day.Date)).Where(s => Pairs.Any(p => p.Active && p.Id == s.Id) && s.Division != "");
         var output = new List<PlayoffFormat>();
         foreach (var division in ranked.GroupBy(s => s.Division).OrderBy(g => g.Key))
         {
@@ -160,7 +160,10 @@ public sealed partial class RotatingPairsSeason
                 var places = rows.All(p => p.Games == 0) ? rows : Rank(rows, $"court-{court.Number}-{court.Slot}", full ? rule.Advance : 0, full && (final || rule.Wildcards > 0 && f.WildcardOrder == "Placement"));
                 courtResults.Add(new(court.Number, court.Slot, places, full));
                 if (!full) continue;
-                automatic.AddRange(places.Take(rule.Advance).Select(p => p.Id));
+                // A tie for the final automatic place or a wildcard does not reopen already earned places.
+                automatic.AddRange(places.Take(rule.Advance)
+                    .Where(p => !p.Tied || p.Rank + places.Count(other => other.Rank == p.Rank) - 1 <= rule.Advance)
+                    .Select(p => p.Id));
                 candidates.AddRange(places.Select((p, i) => (i, p)).Skip(rule.Advance));
             }
             bool complete = entrants.Length > 0 && division.Published >= stage && courtResults.Count == (entrants.Length - byes.Length) / 4 && courtResults.All(c => c.Complete);
@@ -177,7 +180,7 @@ public sealed partial class RotatingPairsSeason
             bool ready = complete && ties.Count == 0;
             var qualified = automatic.Concat(wild).Concat(byes).ToHashSet();
             var placements = final && ready ? courtResults.Single().Places.Select(p => p.Id).ToArray() : [];
-            results.Add(new(stage, entrants, ties.Any(t => t.Key.Contains("/byes/")) ? [] : byes, courtResults.ToArray(), ties.Count == 0 ? automatic.ToArray() : [],
+            results.Add(new(stage, entrants, ties.Any(t => t.Key.Contains("/byes/")) ? [] : byes, courtResults.ToArray(), automatic.ToArray(),
                 ties.Count == 0 ? wild.ToArray() : [], !final && ready ? entrants.Except(qualified).ToArray() : [], placements, ties.ToArray(), ready));
             entrants = ready ? f.Seeds.Where(qualified.Contains).ToArray() : [];
         }
@@ -191,4 +194,3 @@ public sealed partial class RotatingPairsSeason
             return (object)new { w.Date, d.Format.Division, seed = Array.IndexOf(d.Format.Seeds, pairId) + 1, place = finish < 0 ? (int?)null : finish + 1 };
         }));
 }
-

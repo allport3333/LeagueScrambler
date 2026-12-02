@@ -9,6 +9,57 @@ internal static class PlayoffChecks
         if (!valid) throw new InvalidOperationException(message);
     }
 
+    private static void VerifyOneNight(RotatingPairsSeason season, string date)
+    {
+        var day = season.Weeks.Single(w => w.Date == date);
+        void Apply(PairsCommand command) => RotatingPairsOperations.Apply(season, command, []);
+        Apply(new() { Action = "playoff-generate", Date = date });
+        for (int stage = 0; stage < 3; stage++)
+        {
+            Apply(new() { Action = "playoff-publish", Date = date, PlayoffStage = stage });
+            var courts = day.Courts.Where(c => c.PlayoffStage == stage).ToArray();
+            foreach (var c in courts) season.ValidateBooking(day, c);
+            var scores = courts.Select(c => new PairsCommand.CourtScore(c.Number, c.Slot, Enumerable.Range(0, 6)
+                .Select(i => i % 2 == 0 ? new Game(21, 14) : new Game(15, 21)).ToArray())).ToArray();
+            Apply(new() { Action = "scores", Date = date, Scores = scores, Step = 5 });
+        }
+        Apply(new() { Action = "complete", Date = date });
+        Check(day.Status == "Complete" && day.Courts.Count == 14 && day.Bracket.All(d => season.PlayoffResults(day, d)[^1].Ready),
+            "A three-stage playoff could not finish on one date.");
+    }
+
+    private static void VerifyTiedWildcard(RotatingPairsSeason season, string date)
+    {
+        var day = season.Weeks.Single(w => w.Date == date);
+        var format = day.Bracket.Single(d => d.Format.Division == "Gold").Format with { TieBreaker = "Organizer" };
+        season.ConfigurePlayoffs(day, [format]);
+        var gold = day.Bracket.Single();
+        void Apply(PairsCommand cmd) => RotatingPairsOperations.Apply(season, cmd, []);
+        Apply(new() { Date = date, Action = "playoff-generate" });
+        Apply(new() { Date = date, Action = "playoff-publish" });
+        var even = Enumerable.Range(0, 6).Select(n => n % 2 == 0 ? new Game(21, 11) : new Game(11, 21)).ToArray();
+        foreach (var court in day.Courts.ToArray())
+        {
+            Apply(new() { Date = date, Action = "scores", Scores = [new(court.Number, court.Slot, even)] });
+            var tie = season.PlayoffResults(day, gold)[0].Ties.Single(t => t.Key.Contains("/court-"));
+            // Each court's highest seed takes fourth in an authorized tie resolution.
+            var order = tie.Ids.OrderByDescending(id => Array.IndexOf(format.Seeds, id)).ToArray();
+            Apply(new() { Date = date, Action = "playoff-tie", Division = "Gold", Tie = tie.Key, Ids = order });
+            Check(gold.Generated == 0, "A wildcard advanced before its comparison was resolved.");
+        }
+        var preliminary = season.PlayoffResults(day, gold)[0];
+        var wildcard = preliminary.Ties.Single();
+        Check(preliminary.Automatic.Length == 9, "Wrong automatic qualifier count.");
+        Check(!preliminary.Ready && preliminary.Wildcards.Length == 0 && wildcard.Ids.Length == 3, "A tied wildcard was awarded without a decision.");
+        var third = format.Seeds[2];
+        var wildOrder = wildcard.Ids.OrderBy(id => id == third ? 0 : 1).ToArray();
+        Apply(new() { Date = date, Action = "playoff-tie", Division = "Gold", Tie = wildcard.Key, Ids = wildOrder });
+        var stages = season.PlayoffResults(day, gold);
+        Check(stages[0].Wildcards.SequenceEqual([third]) && stages[0].Eliminated.Order().SequenceEqual(format.Seeds.Take(2).Order()) &&
+            stages[1].Byes.SequenceEqual(format.Seeds.Skip(2).Take(2)) && gold.Generated == 1,
+            "Eliminated top seeds received byes or the authorized wildcard failed to advance.");
+    }
+
     internal static void Run()
     {
         var season = new RotatingPairsSeason { Settings = new(4, ["19:00", "20:30"], SessionMinutes: 90) };
@@ -51,7 +102,9 @@ internal static class PlayoffChecks
                 Slots = i == 0 ? ["10:00", "11:30"] : i == 1 ? ["13:00", "14:30"] : ["16:00", "17:30"]
             }).ToArray()
         }).ToArray();
-        season.ConfigurePlayoffs(opening, sameDay);
+        season.ConfigurePlayoffs(opening, sameDay.Select(f => f with { TieBreaker = "Seed" }).ToArray());
+        VerifyOneNight(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
+        VerifyTiedWildcard(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         // An organizer may change the opening seed order while keeping regular-season rank as the bye rule.
         Array.Reverse(gold.Seeds);
         Apply(new() { Action = "playoff-format", Date = opening.Date, Formats = formats });
@@ -137,6 +190,19 @@ internal static class PlayoffChecks
             throw new InvalidOperationException("A correction invalidated a scored downstream bracket.");
         }
         catch (AdvancementChange e) { Check(!e.CanReset, "Scored future stage offered for withdrawal."); }
+        var bulk = JsonSerializer.Deserialize<RotatingPairsSeason>(afterOpening);
+        var changed = bulk.Weeks.Single(w => w.Date == opening.Date).Courts.GroupBy(c => c.Seats[0].Division)
+            .Select(group => new PairsCommand.CourtScore(group.First().Number, group.First().Slot, new Game[6])).ToArray();
+        try
+        {
+            RotatingPairsOperations.Apply(bulk, new() { Action = "scores", Date = opening.Date, Scores = changed }, []);
+            throw new InvalidOperationException("A bulk correction omitted the advancement preview.");
+        }
+        catch (AdvancementChange impact)
+        {
+            Check(impact.CanReset && impact.Message.Contains("Gold stage") && impact.Message.Contains("Silver stage"),
+                "Bulk correction preview did not identify both affected divisions.");
+        }
         var draft = JsonSerializer.Deserialize<RotatingPairsSeason>(afterOpening);
         RotatingPairsOperations.Apply(draft, new()
         {

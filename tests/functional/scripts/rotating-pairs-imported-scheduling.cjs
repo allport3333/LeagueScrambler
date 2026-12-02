@@ -37,6 +37,7 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
       'Ryan/Nicole','Alan/Ellen','Dave/Chloe','Zac/Sami','Mike S/Traci','Terry/Rebecca','Steve/Ashley',
       'Brian/Sev','Aaron/Danielle','Mike T/Alana','Julian/Jenny','Flori/Lisa','Jeffrey/Donni','Connor/Alexis','Andrew/Claire'];
     pairs.forEach((p,i)=>{p.Name=names[i];[source[p.Id].FirstName,source[p.Id].SecondName]=p.Name.split('/');});
+    Object.assign(season.Weeks.find(w=>w.Date===playoff),{SchedulingStep:6,PreviouslyPublished:false,Courts:legacyCourts});
     season.Settings.Starts='2027-02-24';
     season.Weeks.push({Date:season.Settings.Starts,Purpose:'Seeding',Status:'Complete',Target:21,
       Courts:mixedGroups.map((group,i)=>({Number:i%4+1,Slot:slots[i<4?0:1],

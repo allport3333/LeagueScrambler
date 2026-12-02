@@ -49,7 +49,7 @@
             }
             @case (3) {
               <div class="toolbar"><label>Round type<select [disabled]="!canChangeRound" [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="formats" [locked]="!!owner?.bracket && !!owner?.courts?.length" (changed)="dirty=true"/>
+              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" (changed)="dirty=true"/>
                 @if(week.courts.length && !week.bracket){<label><input type="checkbox" [(ngModel)]="replaceOpening">Replace existing unscored draft courts with playoff seeding</label>}}
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
@@ -65,7 +65,7 @@
               </details>}
               @if(playoff){<p>Opening courts receive one pair from each seed band. Courts are balanced by season seed, with previous encounters used to choose between similarly seeded arrangements.</p>
                 <button mat-flat-button [disabled]="!owner?.bracket" (click)="generate()">Generate Opening Playoff Courts</button>
-                @if(owner?.bracket && !immutable){<details><summary>Change qualifiers or format</summary>
+                @if(owner?.bracket && !owner.previouslyPublished && !immutable){<details><summary>Change qualifiers or format</summary>
                   <button mat-stroked-button (click)="save('playoff-clear',{confirm:true},2)">Clear unpublished playoff draft</button></details>}
               } @else{
               <p>Generate a new suggestion for this week. Manual assignments are kept by default.</p>
@@ -147,11 +147,11 @@
             @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}
             @if(step<6){
               @if(dirty){<button mat-stroked-button (click)="persist(step)">Save Draft</button>}
-              @if(step===4){@if(!playoff || rows.length){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}}
+              @if(step===4){@if(!playoff || playoffStepLimit>=5){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}}
               @else {<button mat-flat-button (click)="persist(step+1)" [disabled]="!date">{{immutable?'View schedule':'Save and Continue'}}</button>}
             } @else if (!immutable) {
               <button mat-stroked-button (click)="persist(6)">Save Draft</button>
-              @if(playoff){<button mat-flat-button [disabled]="!rows.length" (click)="save('playoff-publish',{playoffStage:0},6)">Publish Opening Playoff Schedule</button>}
+              @if(playoff){<button mat-flat-button [disabled]="playoffStepLimit<6 || !rows.length || !!bracketEditor?.pendingCourtEdit" (click)="save('playoff-publish',{playoffStage:0},6)">Publish Opening Playoff Schedule</button>}
               @else{<button mat-flat-button [disabled]="!rows.length || issues.length>0" (click)="save('publish',{},6)">Publish Schedule</button>}
             } @else {
               <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'schedule']" [queryParams]="{date}">View Published Schedule</a>
