@@ -121,31 +121,27 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     await ok(await postAt('publish',{date:regular.date}));
     const beforeScores = await read();
     assert.deepEqual(beforeScores.stalePlayoffDrafts,[]);
-    const regularCourt = beforeScores.season.weeks.find(w=>w.date===regular.date).courts[0];
-    await ok(await postAt('scores',{date:regular.date,scores:[{
-      number:regularCourt.number,slot:regularCourt.slot,
-      games:Array.from({length:6},()=>({kind:'Ordinary',left:21,right:5}))
-    }]}));
+    const baseline = beforeScores.standings.find(s=>s.id===7);
+    assert.deepEqual([baseline.divisionRank,baseline.points],[5,1102]);
+    const increments={3:119,4:116,5:120,6:102,7:123};
+    const scores=beforeScores.season.weeks.find(w=>w.date===regular.date).courts.map(c=>({
+      number:c.number,slot:c.slot,
+      games:Array.from({length:6},(_,game)=>({kind:'Award',awards:Object.fromEntries(c.seats.map(s=>[
+        s.pairId,{points:Math.min(21,Math.max(0,(increments[s.pairId] ?? 0)-game*21)),won:increments[s.pairId]>0 && game<4}
+      ]))}))
+    }));
+    await ok(await postAt('scores',{date:regular.date,scores}));
     const stale = await read();
     assert.deepEqual(stale.stalePlayoffDrafts,[playoff]);
     assert.deepEqual(week(stale).courts,week(regenerated).courts);
     assert.deepEqual(week(stale).bracket,week(regenerated).bracket);
-    await page.goto(base+'/management?date='+playoff);
-    const refreshLink=page.getByRole('link',{name:'Open Scheduling Workspace to refresh'});
-    await expect(refreshLink).toHaveAttribute('href','/rotating-pairs/'+id+'/scheduling?date='+playoff);
-    await openWeek(playoff);
-    await page.reload();
-    const warning=page.getByText('Standings have changed since this playoff draft was generated.',{exact:true});
-    await expect(warning).toBeVisible();
-    await wizard.getByRole('button',{name:/Review Qualified Pairs/}).click();
-    await expect(wizard.getByRole('button',{name:/Generate Opening Courts/})).not.toContainText('Completed');
-    await expect(page.locator('.seed-list li')).toHaveCount(28);
-    await expect(page.getByRole('button',{name:/Raise /}).first()).toBeVisible();
-    await capture('playoff-standings-changed');
-    const refreshLabel='Refresh Standings and Redraw Playoffs';
+    await page.goto(base+'/standings');
+    const chris=page.getByRole('row').filter({has:page.getByRole('button',{name:'Chris/Erika',exact:true})});
+    await expect(chris.getByRole('cell').first()).toHaveText('4');
+    await expect(chris.getByRole('cell').nth(2)).toHaveText('1225');
     const refreshResponse=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST' &&
-      r.request().postDataJSON().action==='playoff-refresh');
-    await page.getByRole('button',{name:refreshLabel,exact:true}).evaluate(button=>{button.click();button.click();});
+      r.request().postDataJSON().action==='playoff-sync');
+    await openWeek(playoff);
     const refreshedResult=await refreshResponse;
     const {redraw}=await ok(refreshedResult);
     assert.equal(refreshedResult.request().postDataJSON().confirm,undefined);
@@ -153,19 +149,21 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     assert.equal(redraw.previousRevision,beforeGeneration.revision);
     assert.equal(redraw.currentRevision,stale.revision);
     assert.equal(redraw.courts,7);
-    assert(redraw.changes.some(change=>change.previous.rank!==change.current.rank));
-    await expect(warning).toHaveCount(0);
-    await expect(page.getByRole('heading',{name:'7 opening courts regenerated'})).toBeVisible();
+    assert(redraw.changes.some(change=>change.id===7 && change.previous.rank===5 && change.current.rank===4));
+    await expect(page.getByRole('heading',{name:'Playoff seeding updated using the latest regular season standings.'})).toBeVisible();
     await capture('playoff-redraw-summary');
     const refreshed=await read();
     assert.equal(refreshed.revision,stale.revision+1);
-    assert.equal(refreshed.audit[0].action,'playoff-refresh');
+    assert.equal(refreshed.audit[0].action,'playoff-sync');
     assert.deepEqual(refreshed.stalePlayoffDrafts,[]);
     assert.deepEqual(refreshed.season.divisions,stale.season.divisions);
     assert.deepEqual(week(await readRevision(stale.revision)).courts,week(regenerated).courts);
     assert.notDeepEqual(week(refreshed).courts,week(regenerated).courts);
     assert.equal(new Set(week(refreshed).courts.map(c=>c.slot+'/'+c.number)).size,7);
     assert.equal(new Set(week(refreshed).courts.flatMap(c=>c.seats.map(s=>s.pairId))).size,28);
+    const savedChris=week(refreshed).bracket.find(d=>d.format.division==='Gold');
+    assert.equal(savedChris.format.seeds[3],7);
+    assert.equal(savedChris.seedPoints[7],1225);
     for(const d of week(refreshed).bracket) {
       const previous=week(regenerated).bracket.find(b=>b.format.division===d.format.division);
       assert.deepEqual({...d.format,seeds:[]},{...previous.format,seeds:[]});
@@ -179,10 +177,11 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     await goldFormat.locator('summary').click();
     await expect(goldFormat.getByLabel('Start times (Eastern)').first()).toBeEnabled();
     await wizard.getByRole('button',{name:/Review Seeding and Assignments/}).click();
+    await expect(page.getByRole('heading',{name:/Step 5 .* Review Seeding and Assignments/})).toBeVisible();
     const refreshedMatrix=page.waitForResponse(r=>r.url().endsWith(endpoint+'/encounters') &&
       r.request().postDataJSON()?.revision===refreshed.revision && r.request().postDataJSON()?.includeDraft);
     await page.reload();
-    const changed=redraw.changes.find(c=>c.previous.rank!==c.current.rank);
+    const changed=redraw.changes.find(c=>c.id===7);
     const changedName=refreshed.season.pairs.find(p=>p.id===changed.id).name;
     await expect(bracket.locator('.court-places li').filter({hasText:changedName}))
       .toContainText('Season rank '+changed.current.rank);
@@ -193,8 +192,8 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
       const expected=i!==j && refreshedGroups.some(c=>c.has(a.id) && c.has(b.id)) ? 1 : 0;
       assert.equal(encounterReport.counts[i][j]-encounterReport.previous[i][j],expected);
     }
-    const repeated=await ok(await postAt('playoff-refresh',{schedulingStep:5}));
-    assert.deepEqual(repeated.redraw.changes,[]);
+    const repeated=await ok(await postAt('playoff-sync'));
+    assert.equal(repeated.revision,refreshed.revision);
     assert.deepEqual(week(await read()).courts,week(refreshed).courts);
     await page.goto(base+'/standings');
     const standingRow=page.getByRole('row').filter({has:page.getByRole('button',{name:changedName,exact:true})});
@@ -202,13 +201,52 @@ module.exports=async function playoffs({page,endpoint,post,read,ok,save,openWeek
     await page.goto(base+'/management?date='+playoff);
     await expect(bracket.locator('.court-places li').filter({hasText:changedName}))
       .toContainText('Season rank '+changed.current.rank);
-    await expect(warning).toHaveCount(0);
+    await expect(page.getByText(/saved playoff seeding from an earlier/)).toHaveCount(0);
     await openWeek(playoff);
+    await wizard.getByRole('button',{name:/Review Qualified Pairs/}).click();
+    await page.getByRole('button',{name:'Raise Hemory/Tara',exact:true}).click();
+    await expect(page.locator('.seed-list li').filter({hasText:'Hemory/Tara'})).toContainText('Manual seed 1');
+    await save('playoff-format');
+    const manual=week(await read()).bracket.find(d=>d.format.division==='Gold');
+    assert.equal(manual.format.seeds[0],4);
+    assert.equal(manual.seasonRanks[4],2);
+    await wizard.getByRole('button',{name:/Review Seeding and Assignments/}).click();
+    await expect(bracket.locator('.court-places li').filter({hasText:'Hemory/Tara'})).toContainText('Manual seed');
+    const beforeRevisit=await read();
+    const mattCourt=beforeRevisit.season.weeks.find(w=>w.date===regular.date).courts.find(c=>c.seats.some(s=>s.pairId===3));
+    mattCourt.games[0].awards[3].points--;
+    await ok(await postAt('scores',{date:regular.date,scores:[{number:mattCourt.number,slot:mattCourt.slot,games:mattCourt.games}]}));
+    await wizard.getByRole('button',{name:/Review Qualified Pairs/}).click();
+    await expect(page.locator('.seed-list li').filter({hasText:'Matt/Casey'})).toContainText('1355 season points');
+    const revisited=week(await read());
+    assert.deepEqual(revisited.courts,week(beforeRevisit).courts);
+    assert.equal(revisited.bracket[0].manualSeedPositions[4],0);
+    await wizard.getByRole('button',{name:/Review Seeding and Assignments/}).click();
     return changedName+'Season rank '+changed.current.rank;
   }
   const bracketPrintEvidence=process.argv.includes('--playoffs') ? await verifyChangedStandings() : 'Winner of opening round';
   await save('schedule-progress');
   await save('playoff-publish','Publish Opening Playoff Schedule');
+  if(process.argv.includes('--playoffs')) {
+    const before=await read();
+    const regular=before.season.weeks.find(w=>w.purpose==='Split' && w.date<playoff);
+    const court=regular.courts.find(c=>c.seats.some(s=>s.pairId===7));
+    court.games[0].awards[7].points--;
+    await ok(await postAt('scores',{date:regular.date,scores:[{number:court.number,slot:court.slot,games:court.games}]}));
+    const stalePublished=await read();
+    await openWeek(playoff);
+    await expect(page.getByText('The saved playoff seeding reflects an earlier standings revision.')).toBeVisible();
+    await page.getByText('Current regular-season standings through '+playoff).click();
+    await expect(page.getByText(/Chris\/Erika · Gold rank 4 · 1224 points/)).toBeVisible();
+    assert.equal((await read()).revision,stalePublished.revision);
+    assert.equal(week(stalePublished).bracket[0].seedPoints[7],1225);
+    await save('playoff-republish','Update Seeding and Republish Opening Courts');
+    const republished=week(await read());
+    assert.equal(republished.status,'Published');
+    assert.equal(republished.bracket[0].seedPoints[7],1224);
+    assert.deepEqual(republished.courts,week(before).courts);
+    console.log('PASS automatic synchronization from Gold 5th/1102 to 4th/1225, no-op reopening, manual seed preservation and explicit republishing.');
+  }
   async function protectedReplacement(reason,court) {
     const before=await read();
     for(const action of ['playoff-format','playoff-generate','playoff-refresh']){

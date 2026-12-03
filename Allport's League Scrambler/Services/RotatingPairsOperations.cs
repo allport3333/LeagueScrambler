@@ -120,6 +120,8 @@ public static class RotatingPairsOperations
         switch (cmd.Action)
         {
             case "playoff-refresh":
+            case "playoff-sync":
+            case "playoff-republish":
                 redraw = s.RefreshPlayoff(w, cmd);
                 break;
             case "playoff-format":

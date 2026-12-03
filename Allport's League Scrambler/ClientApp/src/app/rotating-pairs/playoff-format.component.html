@@ -2,10 +2,12 @@
 @for(f of formats;track f.division){
 <section class="division"><h3>{{f.division}} Division</h3>
 @if(seedsOnly){
-  <p>{{f.seeds.length}} qualified pairs · season seed order</p>
-  @if(!locked){<p>The approved seed order breaks ties between equal regular-season ranks.</p>}
+  <p>{{f.seeds.length}} qualified pairs · playoff seed order</p>
   <ol class="seed-list">@for(id of f.seeds;track id;let i=$index){<li>
-    <span>{{player(id)}} <small>{{points(id)}} season points</small></span>
+    <span>{{player(id)}}
+      @if(standing(id); as row){<small>Current season rank {{row.divisionRank}} · {{row.points}} season points · {{row.wins}} wins</small>}
+      @if(manualSeed(f,id,i)){<small>Manual seed {{i+1}} @if(defaultSeed(f,id); as seed){· Automatic seed {{seed}}}</small>}
+    </span>
     @if(!locked){<span class="actions"><button type="button" [disabled]="i===0" [attr.aria-label]="'Raise '+player(id)" (click)="move(f,i,i-1)">↑</button>
     <button type="button" [disabled]="i===f.seeds.length-1" [attr.aria-label]="'Lower '+player(id)" (click)="move(f,i,i+1)">↓</button>
     <button type="button" [attr.aria-label]="'Remove '+player(id)" (click)="f.seeds.splice(i,1);changed.emit()">Remove</button></span>}

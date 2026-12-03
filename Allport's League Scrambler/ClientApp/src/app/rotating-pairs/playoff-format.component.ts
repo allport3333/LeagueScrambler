@@ -46,9 +46,16 @@ export class PlayoffFormatComponent {
   tiers(f:PlayoffFormat){return Array.from({length:stageSize(f,0).courts},(_,i)=>i+1);}
   player(id:number){return this.view.season.pairs.find(p=>p.id===id)?.name;}
   get standings(){return this.view.playoffSeedStandings?.[this.formats[0]?.rounds[0]?.date] ?? [];}
-  points(id:number){
-    const bracket=this.view.season.weeks.find(w=>w.date===this.formats[0]?.rounds[0]?.date)?.bracket;
-    return bracket?.find(d=>d.format.seeds.includes(id))?.seedPoints[id] ?? this.standings.find(s=>s.id===id)?.points;
+  standing(id:number){return this.standings.find(s=>s.id===id);}
+  defaultSeed(f:PlayoffFormat,id:number){
+    return this.standings.filter(s=>s.division===f.division && f.seeds.includes(s.id)).findIndex(s=>s.id===id)+1;
+  }
+  manualSeed(f:PlayoffFormat,id:number,index:number){
+    const division=this.view.season.weeks.find(w=>w.date===f.rounds[0]?.date)?.bracket?.find(d=>d.format.division===f.division);
+    if(division?.format.seeds[index]===id && division.manualSeedPositions?.[id]===index)return true;
+    if(this.locked)return false;
+    const automatic=this.defaultSeed(f,id);
+    return automatic>0 && automatic!==index+1;
   }
   move(f:PlayoffFormat,i:number,j:number){if(j<0||j>=f.seeds.length)return;[f.seeds[i],f.seeds[j]]=[f.seeds[j],f.seeds[i]];this.changed.emit();}
   available(f:PlayoffFormat){return this.standings.filter(s=>s.division===f.division && !f.seeds.includes(s.id) && this.view.season.pairs.some(p=>p.active && p.id===s.id));}

@@ -50,7 +50,9 @@ public sealed partial class RotatingPairsSeason
                 Require(day == null || day == owner || day.PlayoffRoot == owner.Date, "Another league week already occupies " + r.Date + ". Choose a different stage date.");
                 Require(!Weeks.Any(w => w != owner && w.Bracket?.Any(b => b.Format.Rounds.Any(s => s.Date == r.Date)) == true), "Another playoff already reserves " + r.Date + ".");
             }
-            bracket.Add(new() { Format = f, SeasonRanks = f.Seeds.ToDictionary(id => id, id => standings[id].DivisionRank ?? standings[id].Rank), SeedPoints = f.Seeds.ToDictionary(id => id, id => standings[id].Points) });
+            var division = new PlayoffDivision { Format = f };
+            SaveSeedMetrics(division, standings);
+            bracket.Add(division);
         }
         // Reserve physical capacity for all future courts before allowing publication, even though the teams are unknown.
         var bookings = new List<(string Division, int Stage, DateTime Start, int Court)>();
@@ -132,6 +134,14 @@ public sealed partial class RotatingPairsSeason
         }
         Require(Reserve(0), "A complete playoff schedule could not fit the court sessions and shared players. Add a nonoverlapping start time or move a stage.");
         return bracket.ToArray();
+    }
+
+    private static void SaveSeedMetrics(PlayoffDivision division, Dictionary<int, Standing> standings)
+    {
+        var ids = division.Format.Seeds;
+        division.SeasonRanks = ids.ToDictionary(id => id, id => standings[id].DivisionRank ?? standings[id].Rank);
+        division.SeedPoints = ids.ToDictionary(id => id, id => standings[id].Points);
+        division.SeasonWins = ids.ToDictionary(id => id, id => standings[id].Wins);
     }
 
     internal void GeneratePlayoffs(Week owner, PlayoffDivision[] divisions, int stage)

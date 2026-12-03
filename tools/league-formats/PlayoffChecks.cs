@@ -271,7 +271,7 @@ internal static class PlayoffChecks
         legacyOpening.PlayoffStandings = null;
         Check(legacy.PlayoffStandingsChanged(legacyOpening), "An existing draft without revision metadata missed changed standings.");
 
-        var redraw = new PairsCommand { Action = "playoff-refresh", Date = date, Revision = 6, SchedulingStep = 5 };
+        var redraw = new PairsCommand { Action = "playoff-sync", Date = date, Revision = 6 };
         void Reject(PairsCommand command, string reason)
         {
             var snapshot = JsonSerializer.Serialize(season);
@@ -302,11 +302,31 @@ internal static class PlayoffChecks
             !opening.Courts.Intersect(oldCourts).Any() && divisions == JsonSerializer.Serialize(season.Divisions) &&
             before == JsonSerializer.Serialize(season.Weeks.Where(w => w != opening)), "Redraw affected history, divisions, or duplicate assignments.");
         Check((newGold.Format with { Seeds = oldGold.Format.Seeds }) == oldGold.Format, "Redraw reset the selected format.");
-        var unchanged = Apply(redraw);
-        Check(unchanged.Changes.Length == 0 && unchanged.Courts == 7, "Unchanged standings introduced seed changes or duplicate courts.");
+        Check(Apply(redraw) == null, "Unchanged standings triggered another synchronization.");
+        var manualFormats = opening.Bracket.Select(d => d.Format).ToArray();
+        var manualGold = manualFormats[0].Seeds.ToArray();
+        (manualGold[0], manualGold[1]) = (manualGold[1], manualGold[0]);
+        manualFormats[0] = manualFormats[0] with { Seeds = manualGold };
+        Apply(new() { Action = "playoff-format", Date = date, Revision = 7, Formats = manualFormats });
+        var manualCourts = opening.Courts.ToArray();
+        regular.OfficialPoints[12] = regular.OfficialPoints[12] with { Points = 313 };
+        var metrics = Apply(redraw);
+        Check(metrics.Courts == 0 && opening.Courts.SequenceEqual(manualCourts) &&
+            opening.Bracket[0].Format.Seeds.SequenceEqual(manualGold) &&
+            opening.Bracket[0].ManualSeedPositions[manualGold[0]] == 0,
+            "A metrics-only change disturbed manual seeds or assignments.");
+        Apply(new() { Action = "playoff-publish", Date = date });
+        regular.OfficialPoints[12] = regular.OfficialPoints[12] with { Points = 314 };
+        Check(season.PlayoffStandingsChanged(opening) && !season.CanSynchronizePlayoff(opening) &&
+            season.CanSynchronizePlayoff(opening, true), "Published seeding was not kept separate.");
+        Reject(redraw, "(published)");
+        var republish = new PairsCommand { Action = "playoff-republish", Date = date, Revision = 8 };
+        Check(Apply(republish).Courts == 0 && opening.Status == "Published" &&
+            opening.Bracket.All(d => d.Published == 0), "Republishing did not retain the published state.");
         opening.Courts[0].Games[0] = new(21, 16);
         Check(!season.PlayoffStandingsChanged(opening), "Playoff results entered the regular-season calculation.");
         Reject(redraw, "(saved scores)");
+        Reject(republish, "Only an unscored published");
         opening.Status = "Complete";
         Reject(redraw, "(completed or recorded)");
     }

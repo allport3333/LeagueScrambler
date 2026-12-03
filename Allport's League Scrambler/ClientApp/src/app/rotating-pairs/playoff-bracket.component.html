@@ -1,7 +1,7 @@
 <div class="actions screen-only"><button mat-stroked-button (click)="print(report,true)">Print Playoff Schedule</button><button mat-stroked-button (click)="print(report,false)">Print Playoff Bracket</button></div>
 @if(manage && operate && view.stalePlayoffDrafts?.includes(owner.date)){
-  <p class="screen-only" role="status">Standings have changed since this playoff draft was generated.
-    <a [routerLink]="['/rotating-pairs',leagueId,'scheduling']" [queryParams]="{date:owner.date}">Open Scheduling Workspace to refresh</a>
+  <p class="screen-only" role="status">This bracket shows the saved playoff seeding from an earlier standings revision.
+    <a [routerLink]="['/rotating-pairs',leagueId,'scheduling']" [queryParams]="{date:owner.date}">Review current standings in Scheduling Workspace</a>
   </p>
 }
 <div #report><h2>Playoff bracket</h2><p>{{view.leagueName}} · {{owner.date}}</p>
@@ -45,7 +45,8 @@
     <strong>Court {{c.number}} · {{c.slot | wallTime}}</strong>
     @if(!c.tier){<small class="score-detail">Average seed {{strength(d,c.places)}}</small>}
     <ul class="court-places">@for(p of c.places;track p.id){<li>@if(c.complete && p.rank){<b class="score-detail">{{p.tied?'Tied ':'Place '}}{{p.rank+(c.tier ? (c.tier-1)*4 : 0)}} · </b>}<span>#{{seed(d,p.id)}} {{name(p.id)}}</span>
-      <small class="score-detail">Season rank {{d.seasonRanks[p.id]}} · {{d.seedPoints[p.id]}} season points@if(p.games){ · {{p.points}} playoff points · {{p.wins}} W · {{p.games}} games}</small></li>}</ul>
+      <small class="score-detail">Season rank {{d.seasonRanks[p.id]}} · {{d.seedPoints[p.id]}} season points@if(d.seasonWins){ · {{d.seasonWins[p.id]}} season wins}@if(p.games){ · {{p.points}} playoff points · {{p.wins}} W · {{p.games}} games}</small>
+      @if(d.manualSeedPositions?.[p.id] != null){<small class="score-detail">Manual seed · Automatic seed {{d.defaultSeeds.indexOf(p.id)+1}}</small>}</li>}</ul>
     @if(c.complete){<span class="score-detail">Six games scored</span>}</article>}</div>
     @if(s.automatic.length){<p class="qualification result-summary"><strong>{{s.ready?'Automatic qualifiers':'Provisional qualifiers'}}</strong><br>{{names(s.automatic)}}</p>}
     @if(s.wildcards.length){<p class="qualification"><strong>Wildcard qualifiers</strong><br>{{names(s.wildcards)}}</p>}

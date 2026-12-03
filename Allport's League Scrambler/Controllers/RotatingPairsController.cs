@@ -77,7 +77,7 @@ public sealed class RotatingPairsController : ControllerBase
             : new();
         var calendar = RotatingPairsOperations.Calendar(s.Settings, playDay);
         var drafts = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null && w.Bracket==null).ToArray() : [];
-        var playoffDrafts = manager ? s.Weeks.Where(w => w.Bracket != null && w.Status == "Draft").ToArray() : [];
+        var playoffDrafts = manager ? s.Weeks.Where(w => w.Bracket != null).ToArray() : [];
         if (!revision.HasValue)
             foreach (var draft in playoffDrafts)
                 await RotatingPairsStore.ResolveLegacyPlayoffStandings(db, leagueId, version, s, draft);
@@ -96,8 +96,10 @@ public sealed class RotatingPairsController : ControllerBase
             revision = version,
             canManage = manager && !revision.HasValue,
             playoffDefaults = drafts.ToDictionary(w=>w.Date,w=>s.PlayoffDefaults(w,seedStandings[w.Date])),
-            playoffSeedStandings = seedStandings.ToDictionary(entry=>entry.Key,entry=>entry.Value.Select(p=>new { p.Id,p.Division,p.Points,p.DivisionRank })),
+            playoffSeedStandings = seedStandings.ToDictionary(entry=>entry.Key,entry=>entry.Value.Select(p=>new { p.Id,p.Division,p.Points,p.Wins,p.DivisionRank })),
             stalePlayoffDrafts = playoffDrafts.Where(w => s.PlayoffStandingsChanged(w, seedStandings[w.Date])).Select(w => w.Date),
+            synchronizablePlayoffs = playoffDrafts.Where(w => league.IsActive && s.CanSynchronizePlayoff(w)).Select(w => w.Date),
+            republishablePlayoffs = playoffDrafts.Where(w => league.IsActive && s.CanSynchronizePlayoff(w, true)).Select(w => w.Date),
             playoffs = s.Weeks.Where(w=>w.Bracket!=null).ToDictionary(w=>w.Date,w=>w.Bracket.ToDictionary(d=>d.Format.Division,d=>s.PlayoffResults(w,d))),
             season = s,
             players = await Roster(db, leagueId),
@@ -227,11 +229,13 @@ public sealed class RotatingPairsController : ControllerBase
         try
         {
             var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
-            if (command.Action is "suggest" or "capacity" or "playoff-format" or "playoff-refresh")
+            if (command.Action is "suggest" or "capacity" or "playoff-format" or "playoff-refresh" or "playoff-sync")
                 await RotatingPairsStore.ResolveDraftOrigins(db, leagueId, version, s.Weeks.Find(w => w.Date == command.Date));
-            if (command.Action is "playoff-refresh" or "playoff-format" or "playoff-generate" or "playoff-publish")
+            if (command.Action is "playoff-refresh" or "playoff-sync" or "playoff-republish" or "playoff-format" or "playoff-generate" or "playoff-publish")
                 await RotatingPairsStore.ResolveLegacyPlayoffStandings(db, leagueId, version, s, s.PlayoffOwner(s.Weeks.Find(w => w.Date == command.Date)));
             redraw = RotatingPairsOperations.Apply(s, command, players);
+            if (redraw == null && command.Action is "playoff-sync" or "playoff-republish")
+                return Ok(new { revision = version });
             if (command.Action == "pair")
             {
                 var savedPair = priorPair == null ? s.Pairs.Last() : s.Pairs.Single(p => p.Id == priorPair.Id);

@@ -41,6 +41,8 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
     Object.assign(season.Weeks.find(w=>w.Date===playoff),{Purpose:'Position',SchedulingStep:6,PreviouslyPublished:false,Courts:legacyCourts});
     season.Settings.Starts='2027-02-24';
     season.Weeks.push({Date:season.Settings.Starts,Purpose:'Seeding',Status:'Complete',Target:21,
+      OfficialPoints:Object.fromEntries([[3,1237],[4,1147],[5,1129],[6,1109],[7,1102]].map(([id,points])=>
+        [id,{Points:points,Source:'Synthetic totals matching the reported production comparison'}])),
       Courts:mixedGroups.map((group,i)=>({Number:i%4+1,Slot:slots[i<4?0:1],
         Seats:group.map(id=>({PairId:id,First:pairs[id-1].First,Second:pairs[id-1].Second,Division:'',Name:pairs[id-1].Name})),
         Games:Array.from({length:6},(_,n)=>({Kind:'Ordinary',Left:n%2?15-i:21,Right:n%2?21:i+9}))}))});

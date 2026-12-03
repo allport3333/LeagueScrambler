@@ -35,6 +35,7 @@ export class SchedulingComponent {
   loading = true;
   busy = false;
   dirty = false;
+  qualifiersEdited = false;
   error = '';
   message = '';
   pendingReadback: {action:string; next:number; redraw?:PlayoffRedraw} | null = null;
@@ -56,8 +57,31 @@ export class SchedulingComponent {
   get openingDraft(){return this.owner === this.week && !this.immutable && !this.owner?.previouslyPublished &&
     !this.owner?.courts.some(c=>c.protected) && !this.owner?.bracket?.some(d=>d.published>=0 || d.generated>0);}
   playoffCommand(c:{action:string;fields:Record<string,unknown>}){return this.save(c.action,c.fields,this.step);}
-  refreshPlayoffs() {
-    if (this.canLeave()) return this.save('playoff-refresh', {}, this.step === 4 ? 5 : this.step);
+  get canRepublish(){return this.stalePlayoff && this.data.republishablePlayoffs?.includes(this.owner?.date);}
+  get currentPlayoffStandings(){return this.data.playoffSeedStandings?.[this.owner?.date] ?? [];}
+  async synchronize(view:View, token:number, retry=true): Promise<View> {
+    const week = view.season.weeks.find(w=>w.date===this.date);
+    const date = week?.playoffRoot ?? week?.date;
+    if (!view.stalePlayoffDrafts?.includes(date) || !view.synchronizablePlayoffs?.includes(date)) return view;
+    try {
+      const {redraw} = await firstValueFrom(this.http.post<{redraw?:PlayoffRedraw}>(this.endpoint,
+        {action:'playoff-sync',date,revision:view.revision}));
+      if (token !== this.generation) return view;
+      const current = await firstValueFrom(this.http.get<View>(this.endpoint));
+      if (token === this.generation && redraw) this.redrawSummary = redraw;
+      return current;
+    } catch (error) {
+      if (token !== this.generation) return view;
+      if (error?.status === 409) {
+        const current = await firstValueFrom(this.http.get<View>(this.endpoint));
+        if (!current.stalePlayoffDrafts?.includes(date)) return current;
+        if (retry && token === this.generation) return this.synchronize(current, token, false);
+        this.error = 'The schedule changed during synchronization. Recheck the current standings.';
+        return current;
+      }
+      this.error = 'Automatic synchronization could not finish. The saved bracket is shown below. '+this.failure(error);
+      return view;
+    }
   }
   seedPosition(position:PlayoffSeedPosition) {
     return position ? `${position.division} rank ${position.rank} (seed ${position.seed})` : 'Outside the qualified field';
@@ -184,7 +208,8 @@ export class SchedulingComponent {
   async load() {
     const token = ++this.generation;
     this.loading = true;
-    this.error = '';
+    this.busy = false;
+    this.error = this.message = '';
     this.redrawSummary = undefined;
     this.pendingReadback = null;
     try {
@@ -195,6 +220,9 @@ export class SchedulingComponent {
       const existing = sessionStorage.getItem(this.storage);
       this.date ||= this.weeks.find(w => w.date === existing && w.status === 'Draft')?.date ||
         this.weeks.find(w => w.status === 'Draft')?.date || data.nextCalendarWeek?.date || this.weeks.at(-1)?.date || '';
+      const synchronized = await this.synchronize(data, token);
+      if (token !== this.generation) return;
+      this.data = synchronized;
       this.restore();
       const last = Number(sessionStorage.getItem(this.storage + ':' + this.date));
       const savedStep=this.week?.schedulingStep || 1;
@@ -218,13 +246,15 @@ export class SchedulingComponent {
     this.rows = [...(this.week?.courts ?? [])].sort((a,b) => a.slot.localeCompare(b.slot) || a.number-b.number)
       .map(c => ({number:c.number, slot:c.slot, locked:c.protected, column:c.scheduleColumn, ids:c.draftPositions?.slice() ?? this.positions.map(i => c.seats[i]?.pairId || 0)}));
     this.dirty = false;
+    this.qualifiersEdited = false;
   }
+  editQualifiers() { this.dirty = this.qualifiersEdited = true; }
   selectDate(date: string) {
     if (!this.canLeave()) return;
     this.redrawSummary = undefined;
     this.date = date;
     this.restore();
-    this.go(1);
+    this.revisit(1);
   }
   go(step: number) {
     this.step = Math.min(step,this.playoffStepLimit);
@@ -236,11 +266,37 @@ export class SchedulingComponent {
     history.replaceState(history.state, '', url);
   }
   navigate(step: number) {
-    if (this.canLeave() && this.steps[step-1]?.available) { this.error = ''; this.message = ''; this.go(step); }
+    if (this.canLeave() && this.steps[step-1]?.available) this.revisit(step);
+  }
+  async revisit(step: number) {
+    this.error = this.message = '';
+    if (!this.playoff) { this.go(step); return; }
+    const token = ++this.generation;
+    this.busy = true;
+    try {
+      const view = await firstValueFrom(this.http.get<View>(this.endpoint));
+      if (token !== this.generation) return;
+      const synchronized = await this.synchronize(view, token);
+      if (token !== this.generation) return;
+      this.data = synchronized;
+      this.restore();
+      this.go(step);
+    } catch (error) {
+      if (token === this.generation) this.error = 'Could not check current standings. '+this.failure(error);
+    } finally {
+      if (token === this.generation) this.busy = false;
+    }
+  }
+  @HostListener('window:focus') checkOnReturn() {
+    if (this.data && !this.loading && this.playoff && !this.busy && !this.pendingReadback &&
+      !this.dirty && !this.bracketEditor?.pendingCourtEdit && !this.bracketEditor?.ruleEdit) void this.revisit(this.step);
+  }
+  @HostListener('window:pageshow', ['$event']) checkRestoredPage(event: PageTransitionEvent) {
+    if (event.persisted) this.checkOnReturn();
   }
   canLeave() {
     if (this.pendingReadback) { this.error = 'Reload the saved draft before continuing.'; return false; }
-    if (this.dirty || this.busy || this.bracketEditor?.pendingCourtEdit) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
+    if (this.dirty || this.busy || this.bracketEditor?.pendingCourtEdit || this.bracketEditor?.ruleEdit) { this.error = 'Save the draft or discard pending edits before leaving.'; return false; }
     return true;
   }
   @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent) { if (this.dirty || this.bracketEditor?.pendingCourtEdit) event.preventDefault(); }
@@ -310,10 +366,12 @@ export class SchedulingComponent {
     try {
       const view = await firstValueFrom(this.http.get<View>(this.endpoint));
       if (token !== this.generation) return;
-      this.data = view;
-      this.restore();
-      this.redrawSummary = pending.redraw;
       this.error = '';
+      const synchronized = await this.synchronize(view, token);
+      if (token !== this.generation) return;
+      this.data = synchronized;
+      this.restore();
+      if (pending.redraw) this.redrawSummary = pending.redraw;
       const stayed = this.step === pending.next;
       this.go(this.immutable ? 6 : pending.next);
       this.message = pending.redraw ? '' : ['publish','playoff-publish'].includes(pending.action) ? 'Schedule published.' :
@@ -326,18 +384,18 @@ export class SchedulingComponent {
   }
   persist(next: number) {
     if (!this.date) { this.error = 'Choose a league date.'; return; }
-    if (this.immutable) { this.go(this.playoff ? next : 6); return; }
+    if (this.immutable) { this.revisit(this.playoff ? next : 6); return; }
     if (this.step === 1 && !this.week) return this.save('week', {purpose:this.purpose}, next);
     if (this.step === 2) {
       if (this.playoff && this.owner?.bracket) {
-        if (!this.dirty) { this.go(next); return; }
+        if (!this.dirty) { this.revisit(next); return; }
         return this.save('playoff-format', {formats:this.selectedFormats, availability:this.activeAvailability()}, next);
       }
       return this.save('availability', {availability:this.activeAvailability(),
-        ...(this.playoff ? {playoffSeeds:Object.fromEntries(this.formats.map(f=>[f.division,f.seeds]))} : {})}, next);
+        ...(this.playoff && this.qualifiersEdited ? {playoffSeeds:Object.fromEntries(this.formats.map(f=>[f.division,f.seeds]))} : {})}, next);
     }
     if (this.playoff && this.step === 3) {
-      if (this.owner?.bracket && !this.dirty) { this.go(next); return; }
+      if (this.owner?.bracket && !this.dirty) { this.revisit(next); return; }
       return this.save('playoff-format',{formats:this.selectedFormats,openCourts:this.capacity},5);
     }
     if (this.playoff && this.bracketEditor?.pendingCourtEdit)

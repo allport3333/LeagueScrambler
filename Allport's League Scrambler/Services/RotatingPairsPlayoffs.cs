@@ -26,6 +26,10 @@ public sealed class PlayoffDivision
     public int Published { get; set; } = -1;
     public Dictionary<int, int> SeasonRanks { get; set; } = [];
     public Dictionary<int, int> SeedPoints { get; set; } = [];
+    public Dictionary<int, int> SeasonWins { get; set; }
+    public int[] DefaultSeeds { get; set; }
+    public Dictionary<int, int> ManualSeedPositions { get; set; }
+    public bool? ManualField { get; set; }
     public Dictionary<string, int[]> Decisions { get; set; } = [];
 }
 public sealed record PlayoffPlace(int Id, int Points, int Wins, int Games, int? Rank = null, bool Tied = false, int Losses = 0);
@@ -67,7 +71,11 @@ public sealed partial class RotatingPairsSeason
     {
         var eligible = source.EligiblePlayoffPairs(source.PlayoffQualification(day));
         if (MatchesSavedPlayoffField(day, eligible))
+        {
             day.PlayoffStandings = new(revision, StandingsFingerprint(eligible));
+            foreach (var division in day.Bracket.Where(d => d.DefaultSeeds == null))
+                SaveSeedPreferences(division, eligible);
+        }
     }
 
     // A legacy draft without a recoverable audit revision still has saved ranks and points to compare.

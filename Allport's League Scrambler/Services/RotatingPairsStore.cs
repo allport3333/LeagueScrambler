@@ -24,7 +24,13 @@ public static class RotatingPairsStore
     public static async Task ResolveLegacyPlayoffStandings(DataContext db, int leagueId, int revision,
         RotatingPairsSeason season, RotatingPairsSeason.Week owner)
     {
-        if (owner?.Bracket == null || owner.PlayoffStandings != null || owner.Status != "Draft") return;
+        if (owner?.Bracket == null || owner.Bracket.All(d => d.DefaultSeeds != null) && owner.PlayoffStandings != null) return;
+        if (owner.PlayoffStandings?.Revision is > 0 and var recorded)
+        {
+            var (existing, original) = await Read(db, leagueId, recorded);
+            if (existing == recorded) season.RecoverPlayoffStandings(owner, original, existing);
+            return;
+        }
         // A format save on another week carries the old bracket forward verbatim.
         var saved = await db.Database.SqlQuery<int>($@"
             SELECT TOP (1) r.Revision AS Value

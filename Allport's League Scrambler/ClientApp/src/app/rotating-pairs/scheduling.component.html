@@ -12,11 +12,19 @@
         @if (week) { <p>{{date}} · {{week.purpose}} · {{week.status}}</p> }
         @if (error) { <p role="alert">{{error}}</p> }
         @if (message) { <p role="status">{{message}}</p> }
-        @if (stalePlayoff) { <p role="status">Standings have changed since this playoff draft was generated.</p> }
+        @if (stalePlayoff) {
+          <p role="status">The saved playoff seeding reflects an earlier standings revision.</p>
+          <details class="redraw-summary">
+            <summary>Current regular-season standings through {{owner.date}}</summary>
+            <ul>@for (row of currentPlayoffStandings; track row.id) {
+              @if(row.division){<li>{{name(row.id)}} · {{row.division}} rank {{row.divisionRank}} · {{row.points}} points · {{row.wins}} wins</li>}
+            }</ul>
+          </details>
+        }
         @if (redrawSummary; as redraw) {
           <section class="redraw-summary" aria-label="Playoff redraw summary" aria-live="polite">
-            <h3>{{redraw.courts}} opening courts regenerated</h3>
-            <p>Standings revision {{redraw.previousRevision ?? 'unavailable for legacy draft'}} → {{redraw.currentRevision}}. No scheduling conflicts.</p>
+            <h3>Playoff seeding updated using the latest regular season standings.</h3>
+            <p>{{redraw.courts ? redraw.courts + ' opening courts regenerated.' : 'The opening court assignments stayed the same.'}}</p>
             @if (redraw.changes.length) {
               <details><summary>{{redraw.changes.length}} pairs changed seed, rank, division or qualification</summary>
                 <ul>@for(change of redraw.changes; track change.id) {
@@ -28,9 +36,14 @@
         }
         @if(pendingReadback && !busy){<button mat-stroked-button (click)="readSavedDraft()">Reload saved draft</button>}
         <fieldset [disabled]="busy || !!pendingReadback">
-          @if (playoff && owner?.bracket && owner === week && (step === 2 || step === 5 || stalePlayoff && step >= 4)) {
+          @if (playoff && error && !dirty && !pendingReadback && !bracketEditor?.pendingCourtEdit) {
             <div class="toolbar">
-              <button mat-flat-button class="redraw-action" (click)="refreshPlayoffs()">Refresh Standings and Redraw Playoffs</button>
+              <button mat-stroked-button (click)="navigate(step)">Retry standings check</button>
+            </div>
+          }
+          @if (canRepublish) {
+            <div class="toolbar">
+              <button mat-flat-button class="redraw-action" (click)="save('playoff-republish',{date:owner.date},6)">Update Seeding and Republish Opening Courts</button>
             </div>
           }
           @switch (step) {
@@ -52,7 +65,7 @@
             }
             @case (2) {
               <p>{{availableCount}} of {{pairs.length}} pairs available · {{capacityCount}} court openings ({{capacityCount*4}} pair positions)</p>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="formats" [seedsOnly]="true" [locked]="!openingDraft" (changed)="dirty=true"/>}
+              @if(playoff){<app-playoff-format [view]="data" [formats]="formats" [seedsOnly]="true" [locked]="!openingDraft" (changed)="editQualifiers()"/>}
               @else if(schedulable != null){<p role="status">{{schedulable}} pairs fit on full courts with this availability.</p>}
               @if(previewMessage){<p role="alert">{{previewMessage}} <button mat-button (click)="preview()">Retry preview</button></p>}
               @if(sharedPlayers.length){<details open><summary>Shared players</summary><ul>

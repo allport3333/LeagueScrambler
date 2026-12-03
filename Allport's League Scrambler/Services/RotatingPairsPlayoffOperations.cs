@@ -16,8 +16,19 @@ public sealed partial class RotatingPairsSeason
             Require(day == owner, "Configure the playoffs from the opening date.");
             RequireReplaceablePlayoffDraft(owner);
             var qualification = PlayoffQualification(owner);
-            var orderByCurrentRank = owner.Bracket != null && PlayoffStandingsChanged(owner, qualification);
-            ReplacePlayoffDraft(owner, cmd, cmd.Formats, qualification, orderByCurrentRank);
+            var previous = owner.Bracket;
+            ReplacePlayoffDraft(owner, cmd, cmd.Formats, qualification);
+            var eligible = EligiblePlayoffPairs(qualification);
+            foreach (var division in owner.Bracket)
+            {
+                SaveSeedPreferences(division, eligible);
+                var prior = previous?.SingleOrDefault(d => d.Format.Division == division.Format.Division);
+                if (prior == null) continue;
+                if (prior.Format.Seeds.ToHashSet().SetEquals(division.Format.Seeds) && prior.ManualField == true)
+                    division.ManualField = true;
+                if (prior.Format.Seeds.SequenceEqual(division.Format.Seeds) && prior.ManualSeedPositions != null)
+                    division.ManualSeedPositions = prior.ManualSeedPositions;
+            }
             return;
         }
         Require(day.Purpose == "Playoff", "Select a playoff date.");
@@ -125,17 +136,58 @@ public sealed partial class RotatingPairsSeason
         ValidatePlayoffStage(owner, div, stage);
     }
 
+    public bool CanSynchronizePlayoff(Week owner, bool republish = false) =>
+        owner?.Bracket is { Length: > 0 } &&
+        owner.Bracket.All(d => republish ? d.Generated == 0 && d.Published == 0 : d.Generated <= 0 && d.Published < 0) &&
+        (republish ? owner.Status == "Published" : owner.Status == "Draft" && owner.PreviouslyPublished != true) &&
+        Weeks.Where(w => w == owner || w.PlayoffRoot == owner.Date).All(w =>
+            w.OfficialPoints.Count == 0 && w.Status is not ("Complete" or "Recorded") &&
+            w.Courts.All(c => w == owner && !c.Protected && (!republish || c.PlayoffStage == 0)));
+
+    private static void SaveSeedPreferences(PlayoffDivision division, Standing[] eligible)
+    {
+        var seeds = division.Format.Seeds;
+        var field = eligible.Where(s => s.Division == division.Format.Division).Select(s => s.Id).ToArray();
+        division.DefaultSeeds = field.Where(seeds.Contains).ToArray();
+        division.ManualSeedPositions = SeedPositions(seeds, division.DefaultSeeds);
+        division.ManualField = !seeds.ToHashSet().SetEquals(field.Take(seeds.Length));
+    }
+
+    private static Dictionary<int, int> SeedPositions(int[] seeds, int[] defaults) => seeds
+        .Select((id, index) => (id, index)).Where(row => Array.IndexOf(defaults, row.id) != row.index)
+        .ToDictionary(row => row.id, row => row.index);
+
     internal PlayoffRedraw RefreshPlayoff(Week owner, PairsCommand cmd)
     {
         Require(owner?.Purpose == "Playoff" && owner.Bracket != null, "Select a configured playoff draft on its opening date.");
-        RequireReplaceablePlayoffDraft(owner);
+        bool republish = cmd.Action == "playoff-republish";
+        if (republish)
+            Require(CanSynchronizePlayoff(owner, true), "Only an unscored published opening round can be redrawn and republished.");
+        else
+            RequireReplaceablePlayoffDraft(owner);
         var standings = PlayoffQualification(owner);
+        if (cmd.Action != "playoff-refresh" && !PlayoffStandingsChanged(owner, standings)) return null;
         var eligible = EligiblePlayoffPairs(standings);
+        var preferences = new Dictionary<string, (int[] Defaults, Dictionary<int, int> Positions, bool ManualField)>();
         var formats = owner.Bracket.Select(d =>
         {
-            var count = d.Format.Seeds.Length;
-            var seeds = eligible.Where(s => s.Division == d.Format.Division).Take(count).Select(s => s.Id).ToArray();
-            Require(seeds.Length == count, $"{d.Format.Division} now has {seeds.Length} eligible pairs. Review the qualified field and format before redrawing.");
+            var old = d.Format.Seeds;
+            var field = eligible.Where(s => s.Division == d.Format.Division).Select(s => s.Id).ToArray();
+            var baseline = d.DefaultSeeds ?? old.OrderBy(id => d.SeasonRanks.GetValueOrDefault(id)).ToArray();
+            var pins = d.ManualSeedPositions ?? SeedPositions(old, baseline);
+            // An older draft with no recoverable baseline may contain an intentionally selected field.
+            var manualField = d.ManualField ?? true;
+            Require(pins.Keys.All(field.Contains),
+                $"{d.Format.Division} has an ineligible qualifier or manual seed. Review the qualified pairs and save a valid field.");
+            var selected = manualField ? field.Where(old.Contains) :
+                pins.Keys.Concat(field.Where(id => !pins.ContainsKey(id)).Take(old.Length - pins.Count));
+            var defaults = field.Where(selected.ToHashSet().Contains).ToArray();
+            Require(defaults.Length == old.Length && pins.Keys.All(defaults.Contains),
+                $"{d.Format.Division} has an ineligible qualifier. Review the qualified pairs and save a valid field.");
+            var remaining = new Queue<int>(defaults.Where(id => !pins.ContainsKey(id)));
+            var pinned = pins.ToDictionary(p => p.Value, p => p.Key);
+            var seeds = Enumerable.Range(0, old.Length).Select(i => pinned.TryGetValue(i, out int id) ? id : remaining.Dequeue()).ToArray();
+            preferences.Add(d.Format.Division, (defaults, pins, manualField));
             return d.Format with { Seeds = seeds };
         }).ToArray();
 
@@ -144,11 +196,22 @@ public sealed partial class RotatingPairsSeason
             .ToDictionary(row => row.Id, row => row.Position);
         var before = Positions();
         int? previous = owner.PlayoffStandings?.Revision;
-        ReplacePlayoffDraft(owner, new PairsCommand { Revision = cmd.Revision }, formats, standings);
+        bool regenerate = cmd.Action == "playoff-refresh" || !owner.Bracket.Zip(formats)
+            .All(row => row.First.Format.Seeds.SequenceEqual(row.Second.Seeds));
+        if (regenerate)
+            ReplacePlayoffDraft(owner, new PairsCommand { Revision = cmd.Revision }, formats, standings, republish);
+        else
+        {
+            var rows = standings.ToDictionary(s => s.Id);
+            foreach (var d in owner.Bracket) SaveSeedMetrics(d, rows);
+            owner.PlayoffStandings = new(cmd.Revision, StandingsFingerprint(eligible));
+        }
+        foreach (var d in owner.Bracket)
+            (d.DefaultSeeds, d.ManualSeedPositions, d.ManualField) = preferences[d.Format.Division];
         var after = Positions();
         var changes = before.Keys.Union(after.Keys).Select(id => new PlayoffSeedChange(id, before.GetValueOrDefault(id), after.GetValueOrDefault(id)))
             .Where(change => change.Previous != change.Current).ToArray();
-        return new(previous, owner.PlayoffStandings.Revision, changes, owner.Courts.Count);
+        return new(previous, owner.PlayoffStandings.Revision, changes, regenerate ? owner.Courts.Count : 0);
     }
 
     private void RequireReplaceablePlayoffDraft(Week owner)
@@ -162,10 +225,10 @@ public sealed partial class RotatingPairsSeason
             "Choose an unpublished opening draft without recorded results or later assignments.");
     }
 
-    private void ReplacePlayoffDraft(Week owner, PairsCommand cmd, PlayoffFormat[] formats, Standing[] standings, bool orderByCurrentRank = false)
+    private void ReplacePlayoffDraft(Week owner, PairsCommand cmd, PlayoffFormat[] formats, Standing[] standings, bool republish = false)
     {
         var previous = (owner.Purpose, owner.OpenCourts, owner.Courts, owner.Bracket, owner.SessionMinutes,
-            owner.PlayoffSeeds, owner.PlayoffStandings, owner.Availability);
+            owner.PlayoffSeeds, owner.PlayoffStandings, owner.Availability, owner.Status, owner.PreviouslyPublished);
         try
         {
             owner.Purpose = "Playoff";
@@ -179,18 +242,21 @@ public sealed partial class RotatingPairsSeason
             }
             owner.Courts = [];
             owner.Bracket = null;
+            if (republish) { owner.Status = "Draft"; owner.PreviouslyPublished = false; }
             ConfigurePlayoffs(owner, formats, standings);
-            if (orderByCurrentRank)
-                foreach (var division in owner.Bracket)
-                    division.Format = division.Format with { Seeds = division.Format.Seeds.OrderBy(id => division.SeasonRanks[id]).ToArray() };
             GeneratePlayoffs(owner, owner.Bracket, 0);
+            if (republish)
+            {
+                foreach (var d in owner.Bracket) { ValidatePlayoffStage(owner, d, 0); d.Published = 0; }
+                owner.Status = "Published"; owner.PreviouslyPublished = true;
+            }
             owner.PlayoffSeeds = owner.Bracket.ToDictionary(d => d.Format.Division, d => d.Format.Seeds);
             owner.PlayoffStandings = new(cmd.Revision, StandingsFingerprint(EligiblePlayoffPairs(standings)));
         }
         catch
         {
             (owner.Purpose, owner.OpenCourts, owner.Courts, owner.Bracket, owner.SessionMinutes,
-                owner.PlayoffSeeds, owner.PlayoffStandings, owner.Availability) = previous;
+                owner.PlayoffSeeds, owner.PlayoffStandings, owner.Availability, owner.Status, owner.PreviouslyPublished) = previous;
             throw;
         }
     }
