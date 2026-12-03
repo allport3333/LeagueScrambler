@@ -242,6 +242,75 @@ internal static class PlayoffChecks
         Reject("playoff-generate", "(completed or recorded)");
     }
 
+    private static void VerifyStandingsRedraw(RotatingPairsSeason season, string date)
+    {
+        var opening = season.Weeks.Single(w => w.Date == date);
+        var regular = season.Weeks.Single(w => w.Purpose == "Split");
+        foreach (int id in new[] { 10, 11, 12 })
+            regular.OfficialPoints[id] = new(300 + id, "Fixture standings");
+        regular.OfficialPoints[9] = new(115, "Fixture standings");
+        var late = new Week { Date = "2026-12-02", Purpose = "Split", Status = "Published", Target = 21 };
+        var outsideCutoff = new Week { Date = "2026-12-30", Purpose = "Split", Status = "Published", Target = 21 };
+        season.Weeks.AddRange([late, outsideCutoff]);
+        foreach (var week in new[] { late, outsideCutoff })
+            week.Courts.Add(season.Assignment(week, 1, "19:00", [8, 5, 6, 7]));
+
+        PlayoffRedraw Apply(PairsCommand command) => RotatingPairsOperations.Apply(season, command, []);
+        var formats = season.PlayoffDefaults(opening).Select(f => f.Division == "Gold" ? f with { WildcardOrder = "Placement" } : f).ToArray();
+        Apply(new() { Action = "playoff-format", Date = date, Revision = 3, Formats = formats });
+        var oldCourts = opening.Courts.ToArray();
+        var oldGold = opening.Bracket.Single(d => d.Format.Division == "Gold");
+        Check(oldGold.SeasonRanks[8] == 5 && !season.PlayoffStandingsChanged(opening), "Unexpected original Gold seed.");
+        var scores = new PairsCommand.CourtScore(1, "19:00", Enumerable.Repeat(new Game(21, 0), 6).ToArray());
+        Apply(new() { Action = "scores", Date = outsideCutoff.Date, Scores = [scores] });
+        Check(!season.PlayoffStandingsChanged(opening), "An out-of-cutoff score staled the playoff.");
+        Apply(new() { Action = "scores", Date = late.Date, Scores = [scores] });
+        Check(season.PlayoffStandingsChanged(opening) && oldGold.SeasonRanks[8] == 5, "Late regular results did not flag the saved draft.");
+        var legacy = JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season));
+        var legacyOpening = legacy.Weeks.Single(w => w.Date == date);
+        legacyOpening.PlayoffStandings = null;
+        Check(legacy.PlayoffStandingsChanged(legacyOpening), "An existing draft without revision metadata missed changed standings.");
+
+        var redraw = new PairsCommand { Action = "playoff-refresh", Date = date, Revision = 6, SchedulingStep = 5 };
+        void Reject(PairsCommand command, string reason)
+        {
+            var snapshot = JsonSerializer.Serialize(season);
+            try { Apply(command); }
+            catch (ArgumentException e) when (e.Message.Contains(reason))
+            {
+                Check(snapshot == JsonSerializer.Serialize(season), "Rejected redraw changed saved state.");
+                return;
+            }
+            throw new InvalidOperationException("Expected rejection: " + reason);
+        }
+        Reject(new() { Action = "playoff-generate", Date = date }, "Standings have changed");
+        Reject(new() { Action = "playoff-publish", Date = date }, "Standings have changed");
+        opening.Availability[8] = [];
+        Reject(redraw, "No complete seeded arrangement");
+        opening.Availability.Clear();
+        var before = JsonSerializer.Serialize(season.Weeks.Where(w => w != opening));
+        var divisions = JsonSerializer.Serialize(season.Divisions);
+        var summary = Apply(redraw);
+        var newGold = opening.Bracket.Single(d => d.Format.Division == "Gold");
+        var ranks = season.PlayoffQualification(opening).Where(s => s.Division == "Gold").ToArray();
+        Check(summary.PreviousRevision == 3 && summary.CurrentRevision == 6 && summary.Courts == 7 &&
+            summary.Changes.Any(c => c.Id == 8 && c.Previous.Rank == 5 && c.Current.Rank == 4), "Redraw summary missed the rank change.");
+        Check(newGold.Format.Seeds.SequenceEqual(ranks.Select(s => s.Id)) &&
+            ranks.All(s => newGold.SeasonRanks[s.Id] == s.DivisionRank && newGold.SeedPoints[s.Id] == s.Points) &&
+            newGold.SeedPoints[8] == 234 && !season.PlayoffStandingsChanged(opening), "Refreshed ranks, points and seed order disagree.");
+        Check(opening.Courts.Count == 7 && opening.Courts.SelectMany(c => c.Seats).Select(s => s.PairId).Distinct().Count() == 28 &&
+            !opening.Courts.Intersect(oldCourts).Any() && divisions == JsonSerializer.Serialize(season.Divisions) &&
+            before == JsonSerializer.Serialize(season.Weeks.Where(w => w != opening)), "Redraw affected history, divisions, or duplicate assignments.");
+        Check((newGold.Format with { Seeds = oldGold.Format.Seeds }) == oldGold.Format, "Redraw reset the selected format.");
+        var unchanged = Apply(redraw);
+        Check(unchanged.Changes.Length == 0 && unchanged.Courts == 7, "Unchanged standings introduced seed changes or duplicate courts.");
+        opening.Courts[0].Games[0] = new(21, 16);
+        Check(!season.PlayoffStandingsChanged(opening), "Playoff results entered the regular-season calculation.");
+        Reject(redraw, "(saved scores)");
+        opening.Status = "Complete";
+        Reject(redraw, "(completed or recorded)");
+    }
+
     internal static void Run()
     {
         var season = new RotatingPairsSeason { Settings = new(4, ["19:00", "20:30"], SessionMinutes: 90) };
@@ -261,6 +330,7 @@ internal static class PlayoffChecks
         VerifyTieredDefaults(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         VerifyTierBoundaryTie(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         VerifyDraftReplacement(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
+        VerifyStandingsRedraw(JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season)), opening.Date);
         // Explicit legacy formats still replay their existing advancement and correction rules.
         var formats = season.PlayoffDefaults(opening).Select(f =>
         {

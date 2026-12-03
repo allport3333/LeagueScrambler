@@ -65,6 +65,8 @@ public sealed partial class RotatingPairsSeason
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,int[]> PlayoffSeeds { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PlayoffStandingsSnapshot PlayoffStandings { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string PlayoffRoot { get; set; }
         public List<Court> Courts { get; set; } = [];
         public Dictionary<int, string[]> Availability { get; set; } = [];

@@ -58,7 +58,7 @@ module.exports = async function importedScheduling({origin,page,id,token,name,en
     await ok(response);
     await expect(page.locator('fieldset:disabled')).toHaveCount(0);
   };
-  const verifyPlayoffs=()=>require('./rotating-pairs-playoffs.cjs')({page,endpoint,post,read,ok,save,openWeek,playoff,base,capture,output});
+  const verifyPlayoffs=()=>require('./rotating-pairs-playoffs.cjs')({page,endpoint,post,read,ok,save,openWeek,playoff,base,capture,output,sql,id,name});
   if(process.argv.includes('--playoffs'))return await verifyPlayoffs();
   const available=n=>page.getByText(new RegExp('^'+n+' of 28 pairs available'));
   const box=(pair,slot)=>page.getByRole('checkbox',{name:pair+' at '+display[slot],exact:true});

@@ -95,16 +95,17 @@ public static class RotatingPairsOperations
         return dates.Select((date, index) => new CalendarWeek(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             index < rules.SeedingWeeks ? "Seeding" : index == rules.SeedingWeeks ? "Position" : index == dates.Length - 1 ? "Playoff" : "Split")).ToArray();
     }
-    public static void Apply(RotatingPairsSeason s, PairsCommand cmd, Dictionary<int, bool> players)
+    public static PlayoffRedraw Apply(RotatingPairsSeason s, PairsCommand cmd, Dictionary<int, bool> players)
     {
+        PlayoffRedraw redraw = null;
         Require(cmd.Reason?.Length is null or <= 400, "Use a note of up to 400 characters.");
         var w = s.Weeks.Find(v => v.Date == cmd.Date);
         bool editable = w != null && w.Status is "Draft" or "Published";
         var court = w?.Courts.Find(c => c.Number == cmd.Court && c.Slot == cmd.Slot);
         var active = s.Pairs.Where(p => p.Active).Select(p => p.Id).ToArray();
         if (cmd.SchedulingStep.HasValue)
-            Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action is "week" or "playoff-format" or "playoff-generate") &&
-                cmd.Action is "playoff-format" or "playoff-generate" or "playoff-edit" or "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
+            Require(cmd.SchedulingStep is >= 1 and <= 6 && (w?.Status == "Draft" || cmd.Action is "week" or "playoff-format" or "playoff-generate" or "playoff-refresh") &&
+                cmd.Action is "playoff-format" or "playoff-generate" or "playoff-refresh" or "playoff-edit" or "week" or "schedule-progress" or "availability" or "capacity" or "schedule-draft" or "suggest",
                 "Select an editable schedule and a valid scheduling step.");
         var bracket = s.PlayoffOwner(w);
         if (bracket != null && cmd.Action is "reschedule" or "cancel" or "capacity" or "assignment" or "schedule-draft" or "suggest" or "publish")
@@ -118,6 +119,9 @@ public static class RotatingPairsOperations
             Require(bracket.Bracket.Single(d=>d.Format.Division==court.Seats[0].Division).Published>=subStage,"Publish the stage before changing attendance.");
         switch (cmd.Action)
         {
+            case "playoff-refresh":
+                redraw = s.RefreshPlayoff(w, cmd);
+                break;
             case "playoff-format":
             case "playoff-clear":
             case "playoff-generate":
@@ -480,6 +484,7 @@ public static class RotatingPairsOperations
             var scheduledWeek = s.Weeks.Single(week => week.Date == cmd.Date);
             if (scheduledWeek.Status == "Draft") scheduledWeek.SchedulingStep = schedulingStep;
         }
+        return redraw;
     }
     internal static Dictionary<string, int[]> ValidateOpenCourts(RotatingPairsSeason season, Dictionary<string, int[]> openCourts)
     {

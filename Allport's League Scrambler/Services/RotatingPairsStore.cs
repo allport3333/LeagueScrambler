@@ -21,6 +21,27 @@ public static class RotatingPairsStore
         db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Reason,Season)
             VALUES ({leagueId},{revision},{actor},{cmd.Action},{cmd.Reason},COMPRESS(CONVERT(nvarchar(max),{JsonSerializer.Serialize(season)})))");
 
+    public static async Task ResolveLegacyPlayoffStandings(DataContext db, int leagueId, int revision,
+        RotatingPairsSeason season, RotatingPairsSeason.Week owner)
+    {
+        if (owner?.Bracket == null || owner.PlayoffStandings != null || owner.Status != "Draft") return;
+        // A format save on another week carries the old bracket forward verbatim.
+        var saved = await db.Database.SqlQuery<int>($@"
+            SELECT TOP (1) r.Revision AS Value
+            FROM dbo.RotatingPairsRevision r
+            LEFT JOIN dbo.RotatingPairsRevision p ON p.LeagueId=r.LeagueId AND p.Revision=r.Revision-1
+            CROSS APPLY OPENJSON(CONVERT(nvarchar(max),DECOMPRESS(r.Season)), '$.Weeks')
+                WITH ([Date] varchar(10), Bracket nvarchar(max) AS JSON) w
+            OUTER APPLY (SELECT Bracket FROM OPENJSON(CONVERT(nvarchar(max),DECOMPRESS(p.Season)), '$.Weeks')
+                WITH ([Date] varchar(10), Bracket nvarchar(max) AS JSON) WHERE [Date]={owner.Date}) priorWeek
+            WHERE r.LeagueId={leagueId} AND r.Revision<={revision} AND r.Action='playoff-format'
+                AND w.[Date]={owner.Date} AND w.Bracket IS NOT NULL AND (priorWeek.Bracket IS NULL OR priorWeek.Bracket<>w.Bracket)
+            ORDER BY r.Revision DESC").ToListAsync();
+        if (saved.Count != 1) return;
+        var (basis, source) = await Read(db, leagueId, saved[0] - 1);
+        if (basis == saved[0] - 1) season.RecoverPlayoffStandings(owner, source, basis);
+    }
+
     public sealed record CourtRevision(string Action,string Status,string Courts);
     public static async Task ResolveDraftOrigins(DataContext db,int leagueId,int revision,RotatingPairsSeason.Week week)
     {

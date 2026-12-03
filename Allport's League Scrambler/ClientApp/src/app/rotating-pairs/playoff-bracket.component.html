@@ -1,4 +1,9 @@
 <div class="actions screen-only"><button mat-stroked-button (click)="print(report,true)">Print Playoff Schedule</button><button mat-stroked-button (click)="print(report,false)">Print Playoff Bracket</button></div>
+@if(manage && operate && view.stalePlayoffDrafts?.includes(owner.date)){
+  <p class="screen-only" role="status">Standings have changed since this playoff draft was generated.
+    <a [routerLink]="['/rotating-pairs',leagueId,'scheduling']" [queryParams]="{date:owner.date}">Open Scheduling Workspace to refresh</a>
+  </p>
+}
 <div #report><h2>Playoff bracket</h2><p>{{view.leagueName}} · {{owner.date}}</p>
 @for(d of owner.bracket;track d.format.division){
 <section class="division"><h3>{{d.format.division}} playoffs</h3>

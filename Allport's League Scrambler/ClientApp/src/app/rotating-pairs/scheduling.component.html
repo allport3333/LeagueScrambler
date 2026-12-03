@@ -12,8 +12,27 @@
         @if (week) { <p>{{date}} · {{week.purpose}} · {{week.status}}</p> }
         @if (error) { <p role="alert">{{error}}</p> }
         @if (message) { <p role="status">{{message}}</p> }
+        @if (stalePlayoff) { <p role="status">Standings have changed since this playoff draft was generated.</p> }
+        @if (redrawSummary; as redraw) {
+          <section class="redraw-summary" aria-label="Playoff redraw summary" aria-live="polite">
+            <h3>{{redraw.courts}} opening courts regenerated</h3>
+            <p>Standings revision {{redraw.previousRevision ?? 'unavailable for legacy draft'}} → {{redraw.currentRevision}}. No scheduling conflicts.</p>
+            @if (redraw.changes.length) {
+              <details><summary>{{redraw.changes.length}} pairs changed seed, rank, division or qualification</summary>
+                <ul>@for(change of redraw.changes; track change.id) {
+                  <li>{{name(change.id)}} · {{seedPosition(change.previous)}} → {{seedPosition(change.current)}}</li>
+                }</ul>
+              </details>
+            } @else { <p>Seed order, ranks, divisions and qualified pairs stayed the same.</p> }
+          </section>
+        }
         @if(pendingReadback && !busy){<button mat-stroked-button (click)="readSavedDraft()">Reload saved draft</button>}
         <fieldset [disabled]="busy || !!pendingReadback">
+          @if (playoff && owner?.bracket && owner === week && (step === 2 || step === 5 || stalePlayoff && step >= 4)) {
+            <div class="toolbar">
+              <button mat-flat-button class="redraw-action" (click)="refreshPlayoffs()">Refresh Standings and Redraw Playoffs</button>
+            </div>
+          }
           @switch (step) {
             @case (1) {
               <div class="fields">
@@ -33,7 +52,7 @@
             }
             @case (2) {
               <p>{{availableCount}} of {{pairs.length}} pairs available · {{capacityCount}} court openings ({{capacityCount*4}} pair positions)</p>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="formats" [seedsOnly]="true" [locked]="!!owner?.bracket" (changed)="dirty=true"/>}
+              @if(playoff){<app-playoff-format [view]="data" [formats]="formats" [seedsOnly]="true" [locked]="!openingDraft" (changed)="dirty=true"/>}
               @else if(schedulable != null){<p role="status">{{schedulable}} pairs fit on full courts with this availability.</p>}
               @if(previewMessage){<p role="alert">{{previewMessage}} <button mat-button (click)="preview()">Retry preview</button></p>}
               @if(sharedPlayers.length){<details open><summary>Shared players</summary><ul>
@@ -42,18 +61,18 @@
               <p>Check each time a pair can play. Clear every time for an unavailable pair.</p>
               <table class="roster"><thead><tr><th>Permanent pair</th>@for (slot of slots; track slot) {<th>{{slot | wallTime}}</th>}</tr></thead>
                 <tbody>@for (p of pairs; track p.id) {<tr [class.unavailable]="!times(p.id).length"><th scope="row">{{p.name}} @if (!p.first || !p.second) { <small>Player identity needs review</small> }</th>
-                  @for (slot of slots; track slot) {<td><input type="checkbox" [attr.aria-label]="p.name+' at '+(slot | wallTime)" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
+                  @for (slot of slots; track slot) {<td><input type="checkbox" [disabled]="playoff && !openingDraft" [attr.aria-label]="p.name+' at '+(slot | wallTime)" [checked]="times(p.id).includes(slot)" (change)="toggleTime(p.id,slot,$any($event.target).checked)" /></td>}
                 </tr>}</tbody>
               </table>
               @if (purpose!=='Playoff' && schedulable != null && availableCount > schedulable) { <p>The current proposal leaves {{availableCount-schedulable}} available pairs outside full courts.</p> }
             }
             @case (3) {
               <div class="toolbar"><label>Round type<select [disabled]="!canChangeRound" [(ngModel)]="purpose" (ngModelChange)="dirty=true">@for (type of purposes; track type) {<option>{{type}}</option>}</select></label></div>
-              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!!owner?.bracket && !!owner?.courts?.length" [canChangeFormat]="true" (changed)="dirty=true"/>}
+              @if(playoff){<app-playoff-format [view]="data" [formats]="selectedFormats" [locked]="!openingDraft" [canChangeFormat]="true" (changed)="dirty=true"/>}
               <p>{{availableCount}} available pairs · {{capacityCount}} court openings · four pairs per opening</p>
               @for (slot of slots; track slot) {
                 <article><h3>{{slot | wallTime}}</h3><div class="toolbar">@for (n of numbers; track n) {
-                  <label><input type="checkbox" [disabled]="!!owner?.bracket" [checked]="capacity[slot]?.includes(n)" (change)="toggleCourt(slot,n,$any($event.target).checked)" />Court {{n}}</label>
+                  <label><input type="checkbox" [disabled]="playoff && !openingDraft" [checked]="capacity[slot]?.includes(n)" (change)="toggleCourt(slot,n,$any($event.target).checked)" />Court {{n}}</label>
                 }</div></article>
               }
             }
@@ -63,9 +82,7 @@
                 <ul>@for(member of sharedPlayers;track member.id){<li>{{member.player}} · {{member.pairs.join(' and ')}}</li>}</ul>
               </details>}
               @if(playoff){<p>Opening courts receive one pair from each seed band. Courts are balanced by season seed, with previous encounters used to choose between similarly seeded arrangements.</p>
-                <button mat-flat-button [disabled]="!owner?.bracket" (click)="generate()">Generate Opening Playoff Courts</button>
-                @if(owner?.bracket && !owner.previouslyPublished && !immutable){<details><summary>Change qualifiers or format</summary>
-                  <button mat-stroked-button (click)="save('playoff-clear',{confirm:true},2)">Clear unpublished playoff draft</button></details>}
+                <button mat-flat-button [disabled]="!owner?.bracket || !openingDraft || stalePlayoff" (click)="generate()">Generate Opening Playoff Courts</button>
               } @else{
               <p>Generate a new suggestion for this week. Manual assignments are kept by default.</p>
               @if(heldCourts.length && !week.previouslyPublished){
@@ -142,15 +159,15 @@
               <ul>@for(item of review;track item){<li>{{item}}</li>}</ul></details>}}
           @if(step===5){<app-encounter-matrix [view]="data" [leagueId]="id" [date]="date" [draftJson]="matrixDraft" [embedded]="true"/>}
           <div class="toolbar">
-            @if(step>1){<button mat-button (click)="navigate(immutable ? 1 : step-1)">Back</button>}
+            @if(step>1){<button mat-button (click)="navigate(immutable && !playoff ? 1 : step-1)">Back</button>}
             @if(dirty){<button mat-button (click)="discard()">Discard edits</button>}
             @if(step<6){
               @if(dirty && !(playoff && step===3)){<button mat-stroked-button (click)="persist(step)">Save Draft</button>}
-              @if(step===4){@if(!playoff){<button mat-stroked-button (click)="persist(5)">Save and Continue</button>}}
+              @if(step===4){@if(!playoff || immutable){<button mat-stroked-button (click)="persist(5)">{{immutable?'Continue':'Save and Continue'}}</button>}}
               @else {<button mat-flat-button (click)="persist(step+1)" [disabled]="!date">{{immutable?'View schedule':'Save and Continue'}}</button>}
             } @else if (!immutable) {
               <button mat-stroked-button (click)="persist(6)">Save Draft</button>
-              @if(playoff){<button mat-flat-button [disabled]="playoffStepLimit<6 || !rows.length || !!bracketEditor?.pendingCourtEdit" (click)="save('playoff-publish',{playoffStage:0},6)">Publish Opening Playoff Schedule</button>}
+              @if(playoff){<button mat-flat-button [disabled]="playoffStepLimit<6 || !rows.length || stalePlayoff || !!bracketEditor?.pendingCourtEdit" (click)="save('playoff-publish',{playoffStage:0},6)">Publish Opening Playoff Schedule</button>}
               @else{<button mat-flat-button [disabled]="!rows.length || issues.length>0" (click)="save('publish',{},6)">Publish Schedule</button>}
             } @else {
               <a mat-stroked-button [routerLink]="['/rotating-pairs',id,'schedule']" [queryParams]="{date}">View Published Schedule</a>

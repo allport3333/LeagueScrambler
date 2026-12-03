@@ -56,6 +56,13 @@ export interface Court {
 export interface PlayoffRound {date:string; slots:string[]; byes:number; advance:number; wildcards:number}
 export interface PlayoffFormat {division:string; seeds:number[]; rounds:PlayoffRound[]; tieBreaker:string; wildcardOrder:string; byeOrder:string; tiered?:boolean}
 export interface PlayoffDivision {fieldRulings?:Record<number,{entrants:number[];calculatedEntrants:number[];byes:number[];calculatedByes:number[]}>; generationIssue?:string; format:PlayoffFormat; generated:number; published:number; seasonRanks:Record<number,number>; seedPoints:Record<number,number>}
+export interface PlayoffSeedPosition {division:string;rank:number;seed:number}
+export interface PlayoffRedraw {
+  previousRevision?:number;
+  currentRevision:number;
+  changes:{id:number;previous?:PlayoffSeedPosition;current?:PlayoffSeedPosition}[];
+  courts:number;
+}
 export interface PlayoffPlace {id:number;points:number;wins:number;losses:number;games:number;rank?:number;tied:boolean}
 export interface PlayoffResult {stage:number;entrants:number[];byes:number[];automatic:number[];wildcards:number[];eliminated:number[];
   placements:number[];ties:{key:string;ids:number[]}[];ready:boolean;courts:{number:number;slot:string;complete:boolean;places:PlayoffPlace[];tier?:number}[]}
@@ -106,6 +113,7 @@ export interface Standing {
   }[];
 }
 export interface View {
+  stalePlayoffDrafts?:string[];
   playoffSeedStandings?:Record<string,{id:number;division:string;points:number;divisionRank:number}[]>;
   playoffDefaults?:Record<string,PlayoffFormat[]>;
   playoffs?:Record<string,Record<string,PlayoffResult[]>>;

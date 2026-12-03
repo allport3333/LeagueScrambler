@@ -12,18 +12,18 @@ public sealed partial class RotatingPairsSeason
         round.Slots.SelectMany(slot => (day.OpenCourts != null && day.OpenCourts.TryGetValue(slot, out var allowed) ? allowed :
             day.OpenCourts != null && Settings.Slots.Contains(slot) ? [] : Enumerable.Range(1, Settings.Courts).ToArray()).Select(n => (slot, n)));
 
-    public void ConfigurePlayoffs(Week owner, PlayoffFormat[] formats)
+    public void ConfigurePlayoffs(Week owner, PlayoffFormat[] formats, Standing[] standings = null)
     {
         Require(owner?.Purpose == "Playoff" && owner.Status == "Draft" && owner.PreviouslyPublished != true &&
             owner.Courts.Count == 0 && owner.OfficialPoints.Count == 0 && (owner.Bracket == null || owner.Bracket.All(d => d.Generated < 0)),
-            "Configure an unpublished playoff before assigning courts. Clear the unscored playoff draft to change the format.");
-        owner.Bracket = ValidatePlayoffFormat(owner, formats); owner.SessionMinutes ??= Duration(owner);
+            "Configure an unpublished playoff before assigning courts, or update it through the playoff draft.");
+        owner.Bracket = ValidatePlayoffFormat(owner, formats, standings); owner.SessionMinutes ??= Duration(owner);
     }
-    private PlayoffDivision[] ValidatePlayoffFormat(Week owner, PlayoffFormat[] formats)
+    private PlayoffDivision[] ValidatePlayoffFormat(Week owner, PlayoffFormat[] formats, Standing[] qualification = null)
     {
         Require(formats is { Length: >= 1 and <= 2 } && formats.All(f => f != null && f.Division is "Gold" or "Silver") &&
             formats.Select(f => f.Division).Distinct().Count() == formats.Length, "Choose a separate format for each participating division.");
-        var standings = Standings(owner.Date).ToDictionary(s => s.Id);
+        var standings = (qualification ?? PlayoffQualification(owner)).ToDictionary(s => s.Id);
         var bracket = new List<PlayoffDivision>();
         foreach (var f in formats)
         {

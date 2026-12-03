@@ -52,6 +52,7 @@ public sealed class RotatingPairsController : ControllerBase
             }
             foreach(var week in s.Weeks) {
                 week.PlayoffSeeds=null;
+                week.PlayoffStandings=null;
                 if (week.Bracket==null)continue;
                 week.Bracket=week.Bracket.Where(d=>d.Published>=0).ToArray();
                 foreach(var division in week.Bracket) division.Generated=division.Published;
@@ -76,7 +77,11 @@ public sealed class RotatingPairsController : ControllerBase
             : new();
         var calendar = RotatingPairsOperations.Calendar(s.Settings, playDay);
         var drafts = manager ? s.Weeks.Where(w=>w.Status=="Draft" && w.PlayoffRoot==null && w.Bracket==null).ToArray() : [];
-        var seedStandings = drafts.ToDictionary(w=>w.Date,w=>s.Standings(w.Date));
+        var playoffDrafts = manager ? s.Weeks.Where(w => w.Bracket != null && w.Status == "Draft").ToArray() : [];
+        if (!revision.HasValue)
+            foreach (var draft in playoffDrafts)
+                await RotatingPairsStore.ResolveLegacyPlayoffStandings(db, leagueId, version, s, draft);
+        var seedStandings = drafts.Concat(playoffDrafts).ToDictionary(w => w.Date, s.PlayoffQualification);
         return Ok(new
         {
             attendance,
@@ -92,6 +97,7 @@ public sealed class RotatingPairsController : ControllerBase
             canManage = manager && !revision.HasValue,
             playoffDefaults = drafts.ToDictionary(w=>w.Date,w=>s.PlayoffDefaults(w,seedStandings[w.Date])),
             playoffSeedStandings = seedStandings.ToDictionary(entry=>entry.Key,entry=>entry.Value.Select(p=>new { p.Id,p.Division,p.Points,p.DivisionRank })),
+            stalePlayoffDrafts = playoffDrafts.Where(w => s.PlayoffStandingsChanged(w, seedStandings[w.Date])).Select(w => w.Date),
             playoffs = s.Weeks.Where(w=>w.Bracket!=null).ToDictionary(w=>w.Date,w=>w.Bracket.ToDictionary(d=>d.Format.Division,d=>s.PlayoffResults(w,d))),
             season = s,
             players = await Roster(db, leagueId),
@@ -217,11 +223,15 @@ public sealed class RotatingPairsController : ControllerBase
         if (version != command.Revision) return Conflict(new { message = "The league changed. Reload and review the latest revision." });
         var priorPair = command.Action == "pair" ? s.Pairs.Find(p => p.Id == command.Pair?.Id) : null;
         int? savedPairId = null;
+        PlayoffRedraw redraw;
         try
         {
             var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
-            if (command.Action is "suggest" or "capacity" or "playoff-format") await RotatingPairsStore.ResolveDraftOrigins(db,leagueId,version,s.Weeks.Find(w=>w.Date==command.Date));
-            RotatingPairsOperations.Apply(s, command, players);
+            if (command.Action is "suggest" or "capacity" or "playoff-format" or "playoff-refresh")
+                await RotatingPairsStore.ResolveDraftOrigins(db, leagueId, version, s.Weeks.Find(w => w.Date == command.Date));
+            if (command.Action is "playoff-refresh" or "playoff-format" or "playoff-generate" or "playoff-publish")
+                await RotatingPairsStore.ResolveLegacyPlayoffStandings(db, leagueId, version, s, s.PlayoffOwner(s.Weeks.Find(w => w.Date == command.Date)));
+            redraw = RotatingPairsOperations.Apply(s, command, players);
             if (command.Action == "pair")
             {
                 var savedPair = priorPair == null ? s.Pairs.Last() : s.Pairs.Single(p => p.Id == priorPair.Id);
@@ -244,8 +254,13 @@ public sealed class RotatingPairsController : ControllerBase
             day.SettingValue = command.PlayDay;
             await db.SaveChangesAsync();
         }
+        if (redraw != null)
+        {
+            var previous = redraw.PreviousRevision?.ToString() ?? "legacy draft";
+            command.Reason = $"Standings {previous} → {redraw.CurrentRevision}. Regenerated {redraw.Courts} opening courts. Changed seed or qualification for {redraw.Changes.Length} pairs.";
+        }
         await RotatingPairsStore.Append(db, leagueId, actor, version + 1, command, s);
         await tx.CommitAsync();
-        return Ok(new { revision = version + 1, pairId = savedPairId });
+        return Ok(new { revision = version + 1, pairId = savedPairId, redraw });
     }
 }

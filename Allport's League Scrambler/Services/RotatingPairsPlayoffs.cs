@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using static Allport_s_League_Scrambler.Services.RotatingPairsSeason;
 
 namespace Allport_s_League_Scrambler.Services;
@@ -11,6 +13,10 @@ public sealed record PlayoffRound(string Date, string[] Slots, int Byes, int Adv
 public sealed record PlayoffFormat(string Division, int[] Seeds, PlayoffRound[] Rounds,
     string TieBreaker = "Organizer", string WildcardOrder = "Points", string ByeOrder = "Seed", bool Tiered = false);
 public sealed record PlayoffFieldRuling(int[] Entrants, int[] Byes, int[] CalculatedEntrants, int[] CalculatedByes);
+public sealed record PlayoffStandingsSnapshot(int Revision, string Fingerprint);
+public sealed record PlayoffSeedPosition(string Division, int Rank, int Seed);
+public sealed record PlayoffSeedChange(int Id, PlayoffSeedPosition Previous, PlayoffSeedPosition Current);
+public sealed record PlayoffRedraw(int? PreviousRevision, int CurrentRevision, PlayoffSeedChange[] Changes, int Courts);
 public sealed class PlayoffDivision
 {
     public PlayoffFormat Format { get; set; }
@@ -38,9 +44,45 @@ public sealed partial class RotatingPairsSeason
 
     public bool ReservedForPlayoffs(string date) => Weeks.Any(w => w.Bracket?.Any(d => d.Format.Rounds.Any(r => r.Date == date)) == true);
 
+    public Standing[] PlayoffQualification(Week day) => Standings(day.Date);
+
+    private Standing[] EligiblePlayoffPairs(Standing[] standings)
+    {
+        var active = Pairs.Where(p => p.Active).Select(p => p.Id).ToHashSet();
+        return standings.Where(s => s.Division != "" && active.Contains(s.Id)).ToArray();
+    }
+
+    private static string StandingsFingerprint(Standing[] standings) => Convert.ToHexString(SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(standings.Select(s => new { s.Id, s.Division, s.DivisionRank, s.Points, s.Wins, s.Losses, s.Games, s.Tie }))));
+
+    public bool PlayoffStandingsChanged(Week day, Standing[] standings = null)
+    {
+        var eligible = EligiblePlayoffPairs(standings ?? PlayoffQualification(day));
+        if (day.PlayoffStandings != null)
+            return day.PlayoffStandings.Fingerprint != StandingsFingerprint(eligible);
+        return !MatchesSavedPlayoffField(day, eligible);
+    }
+
+    internal void RecoverPlayoffStandings(Week day, RotatingPairsSeason source, int revision)
+    {
+        var eligible = source.EligiblePlayoffPairs(source.PlayoffQualification(day));
+        if (MatchesSavedPlayoffField(day, eligible))
+            day.PlayoffStandings = new(revision, StandingsFingerprint(eligible));
+    }
+
+    // A legacy draft without a recoverable audit revision still has saved ranks and points to compare.
+    private static bool MatchesSavedPlayoffField(Week day, Standing[] eligible)
+    {
+        var current = eligible.ToDictionary(s => s.Id);
+        return day.Bracket.All(d => d.Format.Seeds.All(id =>
+            current.TryGetValue(id, out var row) && row.Division == d.Format.Division &&
+            d.SeasonRanks.GetValueOrDefault(id) == (row.DivisionRank ?? row.Rank) &&
+            d.SeedPoints.GetValueOrDefault(id) == row.Points));
+    }
+
     public PlayoffFormat[] PlayoffDefaults(Week day,Standing[] standings = null)
     {
-        var ranked = (standings ?? Standings(day.Date)).Where(s => Pairs.Any(p => p.Active && p.Id == s.Id) && s.Division != "");
+        var ranked = EligiblePlayoffPairs(standings ?? PlayoffQualification(day));
         var output = new List<PlayoffFormat>();
         foreach (var division in ranked.GroupBy(s => s.Division).OrderBy(g => g.Key))
         {
