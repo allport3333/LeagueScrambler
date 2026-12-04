@@ -129,6 +129,7 @@ public sealed partial class PickupController
         if (!IsOwner(session)) return NotFound();
         var roster = await Roster(db, id);
         return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.AttendanceVersion, session.CheckedInOnly,
+            invitationOpen = session.Visibility != SessionVisibility.Private && await SessionSignupOpen(db, session),
             Locked = session.State is not (SessionState.Published or SessionState.InProgress),
             Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
                 new { row.Id, row.Name, row.Gender, Present = Eligible(session, row) }) });
@@ -354,7 +355,10 @@ public sealed partial class PickupController
                 db.Players.Where(p => p.Id == r.PlayerId).Select(p => p.Gender).FirstOrDefault(), r.SeriesRsvp)).ToListAsync();
 
     private static bool Eligible(PickupSession session, RosterPlayer row) =>
-        row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly));
+        row.State == RegistrationState.Confirmed && IsPlaying(session, row.Playing, row.SeriesRsvp);
+
+    private static bool IsPlaying(PickupSession session, bool? playing, bool seriesRsvp) =>
+        playing ?? (seriesRsvp || !session.CheckedInOnly);
 
     private bool CanRead(PickupSession session, PickupRegistration mine) =>
         CanRead(session) || (session?.State != SessionState.Draft && mine?.State == RegistrationState.Confirmed);

@@ -1,6 +1,7 @@
 import { GoogleSignInComponent } from './google-auth/google-sign-in.component';
 import { FacilityConflict, FacilityMatchDraft, FacilityMatchReviewComponent } from './facilities/facility-match-review.component';
 import { googleStatus } from './google-auth/google-status';
+import { pickupSignupIntent, setPickupSignupIntent } from './pickup-signup-intent';
 ﻿import { AsyncPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, ViewChild } from '@angular/core';
@@ -32,7 +33,8 @@ interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZ
     seriesId?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
-    registrationOpen: boolean; weeklyRegistered?: boolean; hasLinkedPlayer?: boolean; registrations?: {id: string; name: string; state: number}[];
+    registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean;
+    registrations?: {id: string; name: string; state: number}[];
 }
 const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const durations = [60, 90, 120, 180];
@@ -93,7 +95,6 @@ export class PickupComponent implements OnInit {
     fieldErrors: Record<string, string> = {};
     resume?: {id: string; name: string};
     blockedSessionId?: string;
-    shareUrl = '';
     private venueRequest = 0;
     join = { name: '', email: '' };
     session?: Session;
@@ -136,12 +137,12 @@ export class PickupComponent implements OnInit {
             this.guestForm = false;
             this.verificationPending = false;
             this.blockedSessionId = undefined;
-            this.shareUrl = '';
             this.resetCreation();
             if (this.sports == null && !await this.loadCatalog()) return;
             if (this.view === 'create') void this.searchVenues();
             await this.load();
             await this.verifyIfReady();
+            if (!this.destroy.destroyed) await this.resumeSignup();
         });
     }
 
@@ -181,9 +182,10 @@ export class PickupComponent implements OnInit {
     }
 
     sessionTime(game: {startsUtc: string; endsUtc: string; hasStartTime?: boolean; localDate?: string; venue: {timeZone: string}}): string {
-        if (game.hasStartTime === false)
-            return formatCalendarDate(game.localDate || calendarDayInZone(game.startsUtc, game.venue.timeZone));
-        return easternTimeRange(game.startsUtc, game.endsUtc);
+        const date = game.localDate || calendarDayInZone(game.startsUtc, game.venue.timeZone);
+        if (game.hasStartTime === false) return formatCalendarDate(date);
+        const range = easternTimeRange(game.startsUtc, game.endsUtc);
+        return date === calendarDayInZone(game.startsUtc, easternTimeZone) ? range : formatCalendarDate(date) + ' · ' + range;
     }
 
     distanceLabel(miles: number, approximate = false): string {
@@ -515,15 +517,37 @@ export class PickupComponent implements OnInit {
         return matching.size === 1 ? [...matching][0] : null;
     }
 
-    async copyInvitation(): Promise<void> {
-        const url = new URL('/pickup/' + this.id, window.location.origin).href;
-        try {
-            await navigator.clipboard.writeText(url);
-            this.notifications.success('Invitation link copied.');
-        } catch {
-            this.shareUrl = url;
-            this.notifications.error('Automatic copying is unavailable. Copy the invitation link shown in the session.');
+    get pickupDestination(): string { return '/pickup/' + this.session?.id; }
+
+    rememberSignup(waitlist: boolean | null): void {
+        setPickupSignupIntent(this.pickupDestination, waitlist);
+    }
+
+    async joinGame(): Promise<void> {
+        const game = this.session;
+        if (!game?.registrationOpen || this.busy) return;
+        const waitlist = this.sessionFull;
+        this.rememberSignup(null);
+        await this.submitSignup(waitlist);
+    }
+
+    private async resumeSignup(): Promise<void> {
+        const game = this.session;
+        if (!game) return;
+        const intent = pickupSignupIntent(this.pickupDestination);
+        if (intent === null) return;
+        const signedIn = await firstValueFrom(this.auth.isLoggedIn$.pipe(takeUntilDestroyed(this.destroy)), {defaultValue: false});
+        if (!signedIn || this.session !== game) return;
+        if (game.playing || !game.registrationOpen || this.registered || game.registration === 4) {
+            this.rememberSignup(null);
+            return;
         }
+        this.rememberSignup(null);
+        await this.submitSignup(intent);
+    }
+
+    private submitSignup(waitlist: boolean): Promise<void> {
+        return this.change(waitlist ? 'join?waitlist=true' : 'join');
     }
 
     async sendGuestLink(): Promise<void> {
@@ -549,16 +573,24 @@ export class PickupComponent implements OnInit {
 
     private registrationFeedback(): string | undefined {
         switch (this.session?.registration) {
-            case 1: return 'Registration sent for organizer approval.';
+            case 1: return 'Request sent.';
             case 2: return 'Registration confirmed.';
             case 5: return 'You joined the waitlist.';
         }
         return undefined;
     }
 
-    get registered(): boolean { return [1, 2, 5].includes(this.session?.registration); }
+    get registered(): boolean {
+        const game = this.session;
+        if (!game) return false;
+        if (game.registration === 2) return !game.seriesId || !!game.weeklyRegistered;
+        return [1, 5, 6].includes(game.registration);
+    }
     get sessionFull(): boolean { return this.session?.capacity != null && this.session.confirmed >= this.session.capacity; }
-    get joinLabel(): string { return this.sessionFull ? 'Join Waitlist' : 'Join Session'; }
+    get joinLabel(): string {
+        if (this.sessionFull) return 'Join Waitlist';
+        return this.session?.requestRequired ? 'Request to Play' : 'Join Game';
+    }
 
     readonly format = easternTimestamp;
 

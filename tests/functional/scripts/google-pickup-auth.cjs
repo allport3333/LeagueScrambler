@@ -107,8 +107,13 @@ withPickupTestHost(async origin => {
         await page.getByRole('link', {name: 'Back to the Pickup Game'}).click();
         await expect(page).toHaveURL(origin + route);
         assert.equal(sql("SELECT COUNT(*) FROM dbo.PickupRegistration WHERE SessionId='" + id + "'"), '0');
-        await page.getByRole('button', {name: 'Join Game', exact: true}).click();
-        await expect(page.getByText('Your registration: Confirmed')).toBeVisible();
+        await page.getByRole('button', {name: 'Request to Play', exact: true}).click();
+        await expect(page.getByText('Waiting for manager approval')).toBeVisible();
+        const requests = await (await owner.request.get(origin + '/api/pickup/sessions/' + id)).json();
+        assert.equal((await post(owner, '/api/pickup/sessions/' + id + '/registrations/' + requests.registrations[0].id,
+            {approve: true})).status(), 204);
+        await page.reload();
+        await expect(page.getByText('You’re signed up')).toBeVisible();
         await page.reload();
         await expect(page.getByRole('button', {name: 'Join Game', exact: true})).toHaveCount(0);
         assert.equal(sql("SELECT PlayerId FROM dbo.PickupRegistration WHERE SessionId='" + id + "' AND AccountId=" + userId), String(playerId));
@@ -117,7 +122,7 @@ withPickupTestHost(async origin => {
         await page.goto(origin + route);
         await page.getByRole('button', {name: 'Continue with Google'}).click();
         await expect(page).toHaveURL(origin + route);
-        await expect(page.getByText('Your registration: Confirmed')).toBeVisible();
+        await expect(page.getByText('You’re signed up')).toBeVisible();
         const linkedPlayer = await (await existing.request.get(origin + '/api/login/getusersplayer')).json();
         assert.equal(linkedPlayer.playerId, playerId);
 
@@ -136,7 +141,7 @@ withPickupTestHost(async origin => {
         await newcomerPage.getByRole('button', {name: 'Continue with Google'}).click();
         assert.match((await callback).headers()['cache-control'] ?? '', /no-store/);
         await expect(newcomerPage).toHaveURL(origin + route);
-        await expect(newcomerPage.getByRole('button', {name: 'Join Game', exact: true})).toBeVisible();
+        await expect(newcomerPage.getByRole('button', {name: 'Request to Play', exact: true})).toBeVisible();
         const newId = Number(sql("SELECT UserId FROM dbo.[User] WHERE Email=N'" + newEmail + "' AND PasswordHash IS NULL"));
         assert(newId > 0);
         assert.equal(sql('SELECT COUNT(*) FROM dbo.UsersPlayer WHERE UserId=' + newId), '0');
@@ -144,8 +149,10 @@ withPickupTestHost(async origin => {
         await post(newcomer, '/api/login/logout', {});
         await provider(newcomer, 'new-changed');
         await newcomerPage.goto(origin + route);
+        await newcomerPage.getByRole('link', {name: 'Request to Play', exact: true}).click();
         await newcomerPage.getByRole('button', {name: 'Continue with Google'}).click();
-        await expect(newcomerPage.getByRole('button', {name: 'Join Game', exact: true})).toBeVisible();
+        await expect(newcomerPage).toHaveURL(origin + route);
+        await expect(newcomerPage.getByText('Waiting for manager approval')).toBeVisible();
         assert.equal(sql("SELECT UserId FROM dbo.GoogleAccount WHERE Subject=N'new-" + token + "'"), String(newId));
         assert.equal(sql("SELECT COUNT(*) FROM dbo.[User] WHERE Email=N'changed-" + token + "@example.invalid'"), '0');
 

@@ -164,14 +164,19 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             .OrderByDescending(s => s.StartsUtc).Take(100)));
     }
 
-    [HttpGet("sessions/{id:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("sessions/{id:guid}")]
     public async Task<IActionResult> Get(Guid id)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
         var session = await db.PickupSessions.AsNoTracking().Include(s => s.Venue).SingleOrDefaultAsync(s => s.Id == id);
+        if (session == null) return NotFound();
         var mine = await FindRegistration(db, id);
-        if (session == null || (!CanRead(session, mine) && !CanDelete(session))) return NotFound();
+        if (!CanRead(session, mine) && !CanDelete(session)) return NotFound();
+        LeagueAccess.TryGetAccountId(User, out var accountId);
+        var player = await RegistrationPlayer(db, accountId);
+        var playing = mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
+        var seriesMember = session.SeriesId is Guid seriesId && player != null && await IsSeriesMember(db, seriesId, player.Id);
         var owner = IsOwner(session);
         var registrations = owner ? await db.PickupRegistrations.AsNoTracking().Where(r => r.SessionId == id &&
             (r.State == RegistrationState.Confirmed || r.State == RegistrationState.PendingApproval || r.State == RegistrationState.Waitlisted))
@@ -189,12 +194,12 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             session.LocalDate, session.Description, session.Skill, session.Capacity, session.Visibility, session.State,
             session.ApprovalRequired, organizer, owner, canReopen = CanReopen(session), canDelete = CanDelete(session),
             organizerNotes = owner ? session.OrganizerNotes : null,
-            confirmed = await Confirmed(db, id),
-            registrationOpen = RegistrationOpen(session),
-            hasLinkedPlayer = LeagueAccess.TryGetAccountId(User, out var accountId)
-                ? (bool?)await db.UsersPlayer.AnyAsync(link => link.UserId == accountId) : null,
+            confirmed = await Confirmed(db, session),
+            registrationOpen = await SessionSignupOpen(db, session),
+            requestRequired = session.ApprovalRequired || (session.SeriesId.HasValue ? !seriesMember : !await HasLeagueMembership(db, player?.Id)),
             registration = mine?.State,
-            weeklyRegistered = mine?.SeriesRsvp == true && mine.Playing != false,
+            playing,
+            weeklyRegistered = playing && mine.SeriesRsvp,
             registrations
         });
     }
@@ -244,31 +249,32 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/join")]
     public Task<IActionResult> Join(Guid id, bool waitlist = false) => WithSession(id, async (db, session) =>
     {
-        if (session.SeriesId.HasValue) return await ChangeSeriesRsvp(db, session, true);
-        if (!CanRead(session)) return NotFound();
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
+        var mine = await FindRegistration(db, id);
+        if (!CanRead(session, mine)) return NotFound();
+        if (mine?.State is RegistrationState.PendingApproval or RegistrationState.Waitlisted or RegistrationState.Offered ||
+            mine?.State == RegistrationState.Confirmed && (!session.SeriesId.HasValue || IsPlaying(session, mine.Playing, mine.SeriesRsvp)))
+            return Ok(new { registration = mine.State });
+        if (mine?.State == RegistrationState.Declined) return ConflictMessage("This registration was declined.");
+
+        var player = (await RegistrationPlayer(db, account))?.Id;
+        if (session.SeriesId is Guid seriesId && player is int playerId && await IsSeriesMember(db, seriesId, playerId))
+            return await ChangeSeriesRsvp(db, session, true, waitlist);
+
         var user = await db.Users.SingleOrDefaultAsync(u => u.UserId == account);
         if (user == null || string.IsNullOrWhiteSpace(user.Email)) return Unauthorized();
         var key = EmailKey(user.Email);
-        var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == account);
-        row ??= await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key);
-        if (row != null && row.AccountId != account)
+        var row = mine;
+        var registrationId = row?.Id;
+        if (await db.PickupRegistrations.AnyAsync(r => r.SessionId == id && r.EmailKey == key && r.Id != registrationId))
             return ConflictMessage("This session already has a guest request for this email. Use the guest verification link to manage it.");
-        var player = await db.UsersPlayer.Where(p => p.UserId == account).OrderBy(p => p.UsersPlayerId)
-            .Select(p => (int?)p.PlayerId).FirstOrDefaultAsync();
-        if (row == null && player.HasValue)
+        if (row != null && row.AccountId == null)
         {
-            var direct = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player).ToListAsync();
-            if (direct.Count != 0)
-            {
-                if (direct.Count != 1 || direct[0].AccountId.HasValue) return ConflictMessage("This player already has a registration.");
-                row = direct[0];
-                row.AccountId = account;
-                row.EmailKey = key;
-            }
+            row.AccountId = account;
+            row.EmailKey = key;
         }
-        if (row?.State is RegistrationState.Confirmed or RegistrationState.PendingApproval or RegistrationState.Waitlisted) return Ok(new { registration = row.State });
-        if (row?.State == RegistrationState.Declined) return ConflictMessage("This registration was declined.");
+        if (row == null && player.HasValue && await db.PickupRegistrations.AnyAsync(r => r.SessionId == id && r.PlayerId == player))
+            return ConflictMessage("Ask the organizer to review your existing session registration.");
         if (await CannotJoin(db, session, waitlist) is { } blocked) return blocked;
         if (row == null)
         {
@@ -276,8 +282,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 EmailKey = key, Name = (user.FirstName + " " + user.LastName).Trim(), CreatedUtc = DateTimeOffset.UtcNow };
             db.PickupRegistrations.Add(row);
         }
-        row.State = await JoiningState(db, session);
-        if (row.State == RegistrationState.Confirmed) row.Playing = true;
+        row.State = await JoiningState(db, session, row);
+        row.Playing = row.State == RegistrationState.Confirmed;
         return Ok(new { registration = row.State });
     }, lockSeries: true);
 
@@ -291,7 +297,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         string token = null;
         var result = await WithSession(id, async (db, session) =>
         {
-            if (session.SeriesId.HasValue || !CanRead(session)) return NotFound();
+            if (!CanRead(session)) return NotFound();
             var key = EmailKey(address.Address);
             var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key);
             if (row?.AccountId != null) return Accepted();
@@ -314,7 +320,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             row.VerificationHash = Hash(token);
             row.VerificationExpiresUtc = now.AddMinutes(20);
             return Accepted();
-        });
+        }, lockSeries: true);
         if (token == null) return result;
         using var message = new MailMessage { Subject = "Verify your Pickup Games registration",
             Body = "Open this link within 20 minutes to verify your request:\r\n" + PickupEnvironment.Origin +
@@ -342,7 +348,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             if (row.State is RegistrationState.PendingVerification or RegistrationState.Cancelled)
             {
                 if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
-                row.State = await JoiningState(db, session);
+                row.State = await JoiningState(db, session, row);
                 if (row.State == RegistrationState.Confirmed) row.Playing = true;
             }
             row.VerifiedUtc ??= now;
@@ -352,7 +358,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             row.AccessHash = Hash(access);
             row.AccessExpiresUtc = now.AddDays(30);
             return Ok(new { registration = row.State });
-        });
+        }, lockSeries: true);
         if (access != null) Response.Cookies.Append(CookieName(id), access, new CookieOptions
         {
             HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, MaxAge = TimeSpan.FromDays(30),
@@ -364,16 +370,16 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     [SameOrigin, HttpPost("sessions/{id:guid}/leave")]
     public Task<IActionResult> Leave(Guid id) => WithSession(id, async (db, session) =>
     {
-        if (session.SeriesId.HasValue) return await ChangeSeriesRsvp(db, session, false);
         var row = await FindRegistration(db, id);
+        if (session.SeriesId.HasValue && row?.SeriesRsvp == true) return await ChangeSeriesRsvp(db, session, false);
         if (!CanRead(session, row)) return NotFound();
         if (row == null) return NotFound();
-        if (session.EndsUtc <= DateTimeOffset.UtcNow || session.State == SessionState.Completed)
+        if (session.EndsUtc <= DateTimeOffset.UtcNow || session.State is SessionState.Completed or SessionState.Cancelled)
             return ConflictMessage("Past registrations are preserved.");
-        var confirmed = row.State == RegistrationState.Confirmed;
-        if (row.State is RegistrationState.Confirmed or RegistrationState.PendingApproval or RegistrationState.Waitlisted)
+        var confirmed = row.State == RegistrationState.Confirmed && (!session.SeriesId.HasValue || IsPlaying(session, row.Playing, row.SeriesRsvp));
+        if (row.State is RegistrationState.Confirmed or RegistrationState.PendingApproval or RegistrationState.Waitlisted or RegistrationState.Offered)
             row.State = RegistrationState.Cancelled;
-        if (confirmed) await PromoteWaitlist(db, session, await Confirmed(db, id) - 1);
+        if (confirmed) await PromoteWaitlist(db, session, await Confirmed(db, session) - 1);
         return NoContent();
     }, lockSeries: true);
 
@@ -382,13 +388,15 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     {
         if (!IsOwner(session)) return NotFound();
         var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.Id == registration);
+        var decision = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
+        if (row?.State == decision) return NoContent();
         if (row?.State != RegistrationState.PendingApproval) return NotFound();
         if (input.Approve && await CannotJoin(db, session) is { } blocked) return blocked;
-        row.State = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
-        if (input.Approve && !session.SeriesId.HasValue) row.Playing = true;
-        if (!input.Approve) await PromoteWaitlist(db, session, await Confirmed(db, id));
+        row.State = decision;
+        if (input.Approve) row.Playing = true;
+        if (!input.Approve) await PromoteWaitlist(db, session, await Confirmed(db, session));
         return NoContent();
-    });
+    }, lockSeries: true);
 
     private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false)
     {
@@ -499,7 +507,15 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     private async Task<PickupRegistration> FindRegistration(DataContext db, Guid id)
     {
         if (LeagueAccess.TryGetAccountId(User, out var account))
-            return await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == account);
+        {
+            var own = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == account);
+            if (own != null) return own;
+            var player = await RegistrationPlayer(db, account);
+            if (player == null || await db.UsersPlayer.AnyAsync(link => link.PlayerId == player.Id && link.UserId != account)) return null;
+            var matches = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player.Id && r.AccountId == null)
+                .Take(2).ToArrayAsync();
+            return matches.Length == 1 ? matches[0] : null;
+        }
         if (!Request.Cookies.TryGetValue(CookieName(id), out var token) || !ValidToken(token)) return null;
         var hash = Hash(token);
         var now = DateTimeOffset.UtcNow;
@@ -509,31 +525,41 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
 
     private static Task<int> Confirmed(DataContext db, Guid id) => db.PickupRegistrations.CountAsync(r =>
         r.SessionId == id && r.State == RegistrationState.Confirmed);
+    private static Task<int> Confirmed(DataContext db, PickupSession session) => !session.SeriesId.HasValue
+        ? Confirmed(db, session.Id)
+        : db.PickupRegistrations.CountAsync(row => row.SessionId == session.Id && row.State == RegistrationState.Confirmed &&
+            (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)));
     private static bool RegistrationOpen(PickupSession s) => (s.State is SessionState.Published or SessionState.InProgress) &&
         s.EndsUtc > DateTimeOffset.UtcNow && (s.DeadlineUtc ?? s.StartsUtc) > DateTimeOffset.UtcNow;
+    private static async Task<bool> SessionSignupOpen(DataContext db, PickupSession session) =>
+        session.SeriesId is Guid seriesId ? SeriesSignupOpen(await db.PickupSeries.FindAsync(seriesId), session) : RegistrationOpen(session);
     private async Task<IActionResult> CannotJoin(DataContext db, PickupSession s, bool allowWaitlist = false) =>
-        !RegistrationOpen(s) ? ConflictMessage("Registration is closed for this session.") :
+        !await SessionSignupOpen(db, s) ? ConflictMessage("Registration is closed for this session.") :
         !allowWaitlist && await IsFull(db, s) ? ConflictMessage("This session is full.") : null;
 
     private static async Task<bool> IsFull(DataContext db, PickupSession session) =>
-        session.Capacity is { } limit && await Confirmed(db, session.Id) >= limit;
+        session.Capacity is { } limit && await Confirmed(db, session) >= limit;
 
-    private static async Task<RegistrationState> JoiningState(DataContext db, PickupSession session) =>
-        await IsFull(db, session) ? RegistrationState.Waitlisted : ActiveRegistration(session);
+    private static async Task<RegistrationState> JoiningState(DataContext db, PickupSession session, PickupRegistration row) =>
+        await IsFull(db, session) ? RegistrationState.Waitlisted : await ActiveRegistration(db, session, row);
 
-    private static RegistrationState ActiveRegistration(PickupSession session) =>
-        session.ApprovalRequired ? RegistrationState.PendingApproval : RegistrationState.Confirmed;
+    private static async Task<bool> HasLeagueMembership(DataContext db, int? playerId) =>
+        playerId.HasValue && await db.PlayersLeagues.AnyAsync(row => row.PlayerID == playerId);
+
+    private static async Task<RegistrationState> ActiveRegistration(DataContext db, PickupSession session, PickupRegistration row) =>
+        session.ApprovalRequired || (session.SeriesId.HasValue ? !row.SeriesRsvp : !await HasLeagueMembership(db, row.PlayerId))
+            ? RegistrationState.PendingApproval : RegistrationState.Confirmed;
 
     private static async Task PromoteWaitlist(DataContext db, PickupSession session, int confirmed)
     {
-        if (!RegistrationOpen(session)) return;
+        if (!await SessionSignupOpen(db, session)) return;
         var vacancies = session.Capacity is { } limit ? Math.Max(0, limit - confirmed) : int.MaxValue;
         if (vacancies == 0) return;
         var waiting = await db.PickupRegistrations.Where(row => row.SessionId == session.Id && row.State == RegistrationState.Waitlisted)
             .OrderBy(row => row.CreatedUtc).ThenBy(row => row.Id).Take(vacancies).ToListAsync();
         foreach (var row in waiting)
         {
-            row.State = ActiveRegistration(session);
+            row.State = await ActiveRegistration(db, session, row);
             if (row.State == RegistrationState.Confirmed) row.Playing = true;
         }
     }

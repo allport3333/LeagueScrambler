@@ -13,6 +13,7 @@
     "verify": "node scripts/verify.cjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.55.1"
+    "@playwright/test": "1.55.1",
+    "jsqr": "1.4.0"
   }
 }

@@ -3,6 +3,10 @@
 .session-counts { text-align: center; gap: clamp(.5rem, 3vw, 2rem); margin-block: 0 1rem; }
 .session-counts strong { display: block; font-size: 1.45em; }
 .workspace-actions { margin-block: .7rem; }
+.pickup-requests { max-width: 38rem; margin: 1rem auto; }
+.pickup-requests h3 { font-size: 1.15rem; text-align: center; }
+.pickup-requests article + article { margin-top: .35rem; }
+.request-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .workspace-actions button[aria-selected=true] { background: var(--hub-primary-action, #30577e); color: var(--hub-action-text, white); }
 .workspace-fields, .pickup-matchups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .8rem; margin-block: .75rem; }
 .workspace-fields label, .score-fields label { min-width: 0; }

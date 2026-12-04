@@ -57,7 +57,7 @@
       @if (googleMessage) { <p class="text-center" role="status">{{ googleMessage }}</p> }
       <div class="login-form">
         <h2>Login</h2>
-        @if (pickupReturn) { <p><a [routerLink]="pickupReturn">Back to the Pickup Game</a></p> }
+        @if (pickupReturn) { <p><a [routerLink]="pickupReturn" (click)="clearPickupSignup()">Back to the Pickup Game</a></p> }
         @if (googleLinkRequired) {
           <section class="google-link-notice" role="status" aria-labelledby="google-link-heading">
             <h3 id="google-link-heading">Connect Google to Your Existing Account</h3>
@@ -94,7 +94,7 @@
         <div class="account-form-links">
           <button mat-button type="button" (click)="openForgotPasswordDialog()">Forgot Password</button>
           @if (!googleLinkRequired) {
-            <button mat-button type="button" (click)="toggleRegistrationForm()">Register</button>
+            <button mat-button type="button" (click)="toggleRegistrationForm()">{{ pickupReturn ? 'Create an Account' : 'Register' }}</button>
           }
         </div>
       </div>
@@ -109,7 +109,8 @@
     }
     @if (showRegistrationForm) {
       <div class="login-form registration-form">
-        <h2>Register</h2>
+        <h2>{{ pickupReturn ? 'Create an Account' : 'Register' }}</h2>
+        @if (pickupReturn) { <p><a [routerLink]="pickupReturn" (click)="clearPickupSignup()">Back to the Pickup Game</a></p> }
         <app-google-sign-in label="Sign Up with Google" [returnTo]="googleReturn" [showSeparator]="true"></app-google-sign-in>
         <form [formGroup]="registerForm" (ngSubmit)="register()" novalidate>
           <div>

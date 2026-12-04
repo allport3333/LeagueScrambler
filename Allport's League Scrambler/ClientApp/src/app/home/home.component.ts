@@ -3,6 +3,7 @@ import { inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { backgroundPageRequest, PageReadiness } from '../page-readiness';
 import { isActiveLandingEvent } from '../event-selection';
+import { setPickupSignupIntent } from '../pickup-signup-intent';
 import { ProfileMatch } from '../data-models/profile-match';
 import { Component, OnInit, DestroyRef, ViewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { LeagueService } from '../services/league.service';
@@ -118,7 +119,9 @@ export class HomeComponent implements OnInit {
                 })) : '/');
             this.googleLinkRequired = queryParams.google === 'existing-account';
             this.googleMessage = googleStatus(queryParams.google ?? null);
-            if (queryParams.toggleLoginForm === 'true' || this.googleMessage || this.googleLinkRequired) {
+            if (this.pickupReturn && queryParams.toggleRegistrationForm === 'true') {
+                this.toggleRegistrationForm();
+            } else if (queryParams.toggleLoginForm === 'true' || this.googleMessage || this.googleLinkRequired) {
                 this.toggleLoginForm();
             }
         });
@@ -334,15 +337,21 @@ export class HomeComponent implements OnInit {
         // If the control reaches here, the form is valid, and passwords match
         // Proceed with registration
         this.registrationPending = true;
+        const pickupReturn = this.pickupReturn;
         this.loginService.register(
             this.registerForm.get('registerEmail').value,
             password,
             this.registerForm.get('registerFirstName').value,
             this.registerForm.get('registerLastName').value
-        ).subscribe(
+        ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
             (response) => {
                 // After a successful registration, show the snackbar.
                 this.registrationPending = false;
+                if (pickupReturn) {
+                    this.authService.setLoggedIn(true);
+                    void this.router.navigateByUrl(pickupReturn, {replaceUrl: true});
+                    return;
+                }
                 this.userId = response.userId;
                 this.showLoginForm = true;
                 this.showRegistrationForm = false;
@@ -497,10 +506,15 @@ export class HomeComponent implements OnInit {
     }
 
     cancel() {
+        this.clearPickupSignup();
         this.loginError = '';
         this.loginPassword = '';
         this.showLoginForm = false;
         this.showRegistrationForm = false;
+    }
+
+    clearPickupSignup(): void {
+        if (this.pickupReturn) setPickupSignupIntent(this.pickupReturn, null);
     }
 
 

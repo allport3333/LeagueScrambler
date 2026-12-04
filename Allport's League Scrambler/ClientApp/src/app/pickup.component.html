@@ -194,29 +194,38 @@
       @if (game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }
       @if (game.state === 4) { <p class="registration-note">Session cancelled. Previous registrations are preserved.</p> }
       <ng-template #registrationActions>
-      @if (game.seriesId) {
-        @if (game.weeklyRegistered) { <p role="status">Signed up to play.</p> }
-        <a [routerLink]="['/pickup/series', game.seriesId]">Manage Registration on the Recurring Series</a>
-      } @else if (game.state !== 4) {
-      @if (game.capacity != null) { <p>{{ game.capacity - game.confirmed }} spots open</p> }
+      @if (game.state !== 4) {
+      @if (game.capacity != null && game.registrationOpen) { <p>{{ game.capacity > game.confirmed ? game.capacity - game.confirmed : 0 }} spots open</p> }
       @if (verificationPending) { <p role="status">Check your email for a verification link. If you already have a League Hub account, sign in to join.</p> }
-      @if (game.registration != null) { <p role="status">Your registration: <strong>{{ statuses[game.registration] }}</strong></p> }
-      @if (registered) {
-        <button type="button" [disabled]="busy" (click)="change('leave')">Cancel Registration</button>
+      @if (game.playing) {
+        <p role="status">You’re signed up</p>
+      } @else if (game.registration === 1) {
+        <p role="status">Waiting for manager approval</p>
+      } @else if (game.registration != null && (!game.seriesId || game.registration !== 2)) {
+        <p role="status">Your registration: <strong>{{ statuses[game.registration] }}</strong></p>
+      }
+      @if (registered || game.playing) {
+        @if (registered && (game.seriesId ? game.registrationOpen : game.state !== 3)) {
+          <button type="button" [disabled]="busy" (click)="change('leave')">Cancel Registration</button>
+        }
       } @else if (game.registration !== 4 && game.registrationOpen) {
         @let account = signedIn | async;
         @if (account === true) {
-          <button type="button" class="primary" [disabled]="busy" (click)="change(sessionFull ? 'join?waitlist=true' : 'join')">{{ sessionFull ? 'Join Waitlist' : 'Join Game' }}</button>
-          @if (game.hasLinkedPlayer === false) {
-            <p class="registration-note">You can join with your account. To use an existing player profile, link it from <a routerLink="/">Home</a> before joining.</p>
-          }
+          <button type="button" class="primary" [disabled]="busy" (click)="joinGame()">{{ joinLabel }}</button>
         } @else if (account === false) {
           <section class="panel pickup-join-options" aria-label="Join this Pickup Game">
             @if (googleMessage) { <p role="status">{{ googleMessage }}</p> }
+            @if (!guestForm) {
+              <p><a class="pickup-join-sign-in" routerLink="/" (click)="rememberSignup(sessionFull)"
+                [queryParams]="{toggleLoginForm: true, returnTo: pickupDestination}">{{ joinLabel }}</a></p>
+            }
             <div class="pickup-join-actions">
-              <app-google-sign-in [returnTo]="'/pickup/' + game.id"></app-google-sign-in>
-              <a class="pickup-join-sign-in" routerLink="/" [queryParams]="{toggleLoginForm: true, returnTo: '/pickup/' + game.id}">Sign in with an Existing Account</a>
-              <button type="button" (click)="guestForm = !guestForm" [attr.aria-expanded]="guestForm">Join as Guest</button>
+              <app-google-sign-in [returnTo]="pickupDestination" (submit)="rememberSignup(null)"></app-google-sign-in>
+              <a class="pickup-join-sign-in" routerLink="/" (click)="rememberSignup(null)"
+                [queryParams]="{toggleLoginForm: true, returnTo: pickupDestination}">Sign In</a>
+              <a class="pickup-join-sign-in" routerLink="/" (click)="rememberSignup(null)"
+                [queryParams]="{toggleRegistrationForm: true, returnTo: pickupDestination}">Create an Account</a>
+              <button type="button" (click)="guestForm = !guestForm; rememberSignup(null)" [attr.aria-expanded]="guestForm">Join as Guest</button>
             </div>
             @if (guestForm) {
               <form #guest="ngForm" class="guest-form" (ngSubmit)="sendGuestLink()">
@@ -228,7 +237,8 @@
             }
           </section>
         }
-      } @else if (game.state !== 4) { <p>Registration is closed.</p> }
+      }
+      @if (!game.registrationOpen && game.state !== 4) { <p>Registration is closed.</p> }
       }
       </ng-template>
       @if (game.owner && game.state !== 4) {
@@ -241,8 +251,8 @@
       }
       </div>
       @if (game.owner || game.canReopen || game.canDelete) {
-        <app-pickup-workspace [session]="game" [statuses]="statuses" [shareUrl]="shareUrl" (sessionUpdated)="load()"
-          (deleted)="sessionDeleted($event)" (editSettings)="edit(game)" (invite)="copyInvitation()" (viewDetails)="sessionDetails.open = true; sessionDetails.scrollIntoView({block: 'nearest'})"></app-pickup-workspace>
+        <app-pickup-workspace [session]="game" [statuses]="statuses" (sessionUpdated)="load()"
+          (deleted)="sessionDeleted($event)" (editSettings)="edit(game)" (viewDetails)="sessionDetails.open = true; sessionDetails.scrollIntoView({block: 'nearest'})"></app-pickup-workspace>
       }
     </section>
   } @else if (sports && !id) {

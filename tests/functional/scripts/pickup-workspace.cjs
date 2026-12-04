@@ -252,7 +252,7 @@ withPickupTestHost(async origin => {
         assert.equal((await api(organizer, session.api + '/sets/' + set.id + '/teams', 'PUT', {version: scored.version, teams: layout})).status, 409);
 
         await player.goto(session.url);
-        await expect(player.getByText('Your registration: Confirmed')).toBeVisible();
+        await expect(player.getByText('You’re signed up')).toBeVisible();
         await player.getByRole('button', {name: /^Game Set 1/}).click();
         await expect(player.getByText(/Your assignment: Team/)).toBeVisible();
         await expect(player.getByRole('button', {name: 'Edit Scores'})).toHaveCount(0);

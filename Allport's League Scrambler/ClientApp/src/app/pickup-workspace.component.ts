@@ -13,6 +13,7 @@ import { ExistingPlayerBrowserComponent, PickupPlayerBrowser, PickupBrowserPlaye
 import { injectConfirmation } from './confirmation-dialog';
 import { TournamentNotifications } from './tournament-notifications.service';
 import { calendarDayInZone, easternDay, formatCalendarDate, parseWallTime } from './league-time';
+import { PickupInvitationQrComponent, pickupInvitationUrl } from './pickup-invitation-qr.component';
 
 interface Participant { id: string; playerId: number | null; name: string; gender: string | null; }
 interface Registration extends Participant { state: number; playing: boolean | null; seriesRsvp?: boolean; }
@@ -30,7 +31,7 @@ interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean
 @Component({
     selector: 'app-pickup-workspace',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, NgClass, RouterLink],
+    imports: [FormsModule, NgClass, RouterLink, PickupInvitationQrComponent],
     templateUrl: './pickup-workspace.component.html',
     styleUrls: ['./pickup.component.css', './pickup-workspace.component.css']
 })
@@ -41,8 +42,8 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     @Output() sessionUpdated = new EventEmitter<void>();
     @Output() editSettings = new EventEmitter<void>();
     @Output() viewDetails = new EventEmitter<void>();
-    @Input() shareUrl = '';
-    @Output() invite = new EventEmitter<void>();
+    shareUrl = '';
+    showInvitationQr = false;
 
     private readonly route = inject(ActivatedRoute);
     private readonly http = inject(HttpClient);
@@ -169,6 +170,8 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.dialog?.close();
             this.currentId = this.session.id;
             this.data = undefined;
+            this.shareUrl = '';
+            this.showInvitationQr = false;
             this.drawExclusions = new Set<string>();
             this.closeTv();
             this.tab = this.session.owner || this.session.canReopen || this.session.canDelete ? this.savedTab() : 'Teams & Scores';
@@ -200,6 +203,23 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         if (!this.session.owner) return this.session.canReopen || this.session.canDelete ? ['Session Settings'] : [];
         return ['Players', ...(this.active ? ['Scramble Teams'] : []), 'Teams & Scores',
             ...(this.session.visibility !== 2 ? ['Invite Players'] : []), 'Session Settings'];
+    }
+
+    get invitationDate(): string {
+        return this.session.localDate || calendarDayInZone(this.session.startsUtc, this.session.venue.timeZone);
+    }
+
+    async copyInvitation(): Promise<void> {
+        const id = this.session.id;
+        const url = pickupInvitationUrl(id);
+        try {
+            await navigator.clipboard.writeText(url);
+            this.notifications.success('Invitation link copied.');
+        } catch {
+            if (this.session.id !== id) return;
+            this.shareUrl = url;
+            this.notifications.error('Automatic copying is unavailable. Copy the invitation link shown in the session.');
+        }
     }
 
     tabId(tab: string): string { return 'pickup-tab-' + tab.split(' ')[0].toLowerCase(); }
@@ -239,7 +259,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
     private get endpoint(): string { return '/api/pickup/sessions/' + this.session.id; }
 
-    get participants(): Registration[] { return (this.data?.players ?? []).filter(player => player.state !== 0); }
+    get pendingRequests(): Registration[] { return (this.data?.players ?? []).filter(player => player.state === 1); }
     get verifying(): Registration[] { return (this.data?.players ?? []).filter(player => player.state === 0); }
 
     playing(player: Registration): boolean {

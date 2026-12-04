@@ -114,7 +114,7 @@ withPickupTestHost(async origin => {
         await visitor.getByRole('button', {name: 'Join as Guest'}).click();
         await visitor.getByLabel('Name', {exact: true}).fill('Guest ' + token);
         await visitor.getByLabel('Email address', {exact: true}).fill(guestEmail);
-        await visitor.getByRole('button', {name: 'Join Session'}).click();
+        await visitor.getByRole('button', {name: 'Request to Play'}).click();
         await expect(visitor.getByRole('status')).toContainText('Check your email');
         await organizer.reload();
         await organizer.getByRole('tab',{name:'Players',exact:true}).click();
@@ -129,7 +129,11 @@ withPickupTestHost(async origin => {
         const link = mail.match(/https:\/\/localhost:5003\/pickup\/[\w-]+#verify=[A-F\d]{64}/)?.[0];
         assert(link, 'Expected a local verification URL');
         await visitor.goto(link);
-        await expect(visitor.getByText('Your registration: Confirmed')).toBeVisible();
+        await expect(visitor.getByText('Waiting for manager approval')).toBeVisible();
+        await organizer.reload();
+        await organizer.getByRole('region', {name: 'Requests to Play'}).getByRole('button', {name: 'Approve'}).click();
+        await visitor.reload();
+        await expect(visitor.getByText('You’re signed up')).toBeVisible();
         assert.equal(visitor.url(), sessionUrl);
         assert(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         const replay = await api(visitor, endpoint + '/verify', 'POST', {token: link.split('=').at(-1)});
@@ -152,8 +156,12 @@ withPickupTestHost(async origin => {
         });
         assert.equal(claim.status, 200, JSON.stringify(claim));
         await player.goto(sessionUrl);
-        await player.getByRole('button', {name: 'Join Game'}).click();
-        await expect(player.getByText('Your registration: Confirmed')).toBeVisible();
+        await player.getByRole('button', {name: 'Request to Play'}).click();
+        await expect(player.getByText('Waiting for manager approval')).toBeVisible();
+        const playerRequest = (await api(organizer, endpoint)).data.registrations.find(row => row.state === 1);
+        assert.equal((await api(organizer, endpoint + '/registrations/' + playerRequest.id, 'POST', {approve: true})).status, 204);
+        await player.reload();
+        await expect(player.getByText('You’re signed up')).toBeVisible();
         assert.equal((await api(player, endpoint + '/join', 'POST', {})).status, 200);
         assert.equal((await api(organizer, endpoint)).data.confirmed, 1);
         assert.equal((await api(player, endpoint, 'PUT', values)).status, 404);
@@ -191,14 +199,22 @@ withPickupTestHost(async origin => {
         assert.equal((await api(second, approval)).data.registration, 4);
 
         const finalSpot = await create(capacityHost, {capacity: 2, name: 'Capacity ' + token});
-        assert.equal((await api(capacityHost, finalSpot + '/join', 'POST', {})).status, 200);
-        const results = await Promise.all([player, second].map(page => api(page, finalSpot + '/join', 'POST', {})));
-        assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+        assert.equal((await api(capacityHost, finalSpot + '/join', 'POST', {})).data.registration, 1);
+        const approveSpot = id => api(capacityHost, finalSpot + '/registrations/' + id, 'POST', {approve: true});
+        assert.equal((await approveSpot((await api(capacityHost, finalSpot)).data.registrations[0].id)).status, 204);
+        for (const page of [player, second])
+            assert.equal((await api(page, finalSpot + '/join', 'POST', {})).data.registration, 1);
+        const requests = (await api(capacityHost, finalSpot)).data.registrations.filter(row => row.state === 1);
+        const results = await Promise.all(requests.map(row => approveSpot(row.id)));
+        assert.deepEqual(results.map(result => result.status).sort(), [204, 409]);
         assert.equal((await api(capacityHost, finalSpot)).data.confirmed, 2);
 
-        const rejected = results[0].status === 409 ? player : second;
+        const rejected = (await api(player, finalSpot)).data.registration === 1 ? player : second;
+        assert.equal((await api(rejected, finalSpot + '/leave', 'POST', {})).status, 204);
         assert.equal((await api(rejected, finalSpot + '/join?waitlist=true', 'POST', {})).data.registration, 5);
         assert.equal((await api(capacityHost, finalSpot + '/leave', 'POST', {})).status, 204);
+        assert.equal((await api(rejected, finalSpot)).data.registration, 1);
+        assert.equal((await approveSpot((await api(capacityHost, finalSpot)).data.registrations.find(row => row.state === 1).id)).status, 204);
         assert.equal((await api(rejected, finalSpot)).data.registration, 2);
         assert.equal((await api(capacityHost, finalSpot)).data.confirmed, 2);
         assert.equal((await api(capacityHost, finalSpot + '/cancel', 'POST', {})).status, 204);
@@ -220,12 +236,15 @@ withPickupTestHost(async origin => {
                 await Promise.all(participants.map(async ctx => {
                     const joined = await ctx.post(origin + endpoint + '/join?waitlist=true', {data: {}});
                     assert.equal(joined.status(), 200, await joined.text());
-                    assert.equal((await joined.json()).registration, 2);
+                    assert.equal((await joined.json()).registration, 1);
                 }));
             } finally {
                 await Promise.all(participants.map(ctx => ctx.dispose()));
             }
         }
+        const pendingRequests = (await api(organizer, endpoint)).data.registrations.filter(row => row.state === 1);
+        for (const row of pendingRequests)
+            assert.equal((await api(organizer, endpoint + '/registrations/' + row.id, 'POST', {approve: true})).status, 204);
         assert.equal((await api(organizer, endpoint)).data.confirmed, 85);
         const original = await api(organizer, endpoint);
         assert.equal((await api(organizer, endpoint, 'PUT', {...values, capacity: null, description: 'Updated fixture'})).status, 204);

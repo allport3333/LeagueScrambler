@@ -27,6 +27,7 @@ interface PickupAttendance {
     attendanceVersion: number;
     checkedInOnly: boolean;
     locked: boolean;
+    invitationOpen: boolean;
     players: {id: string; name: string; gender: string | null; present: boolean}[];
 }
 

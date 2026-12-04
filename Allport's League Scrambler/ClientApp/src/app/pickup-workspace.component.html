@@ -77,6 +77,20 @@
             <a class="primary" [routerLink]="busy ? null : ['/pickup', session.id, 'sign-in']" [attr.aria-disabled]="busy ? 'true' : null">Open Sign In Mode</a>
             <button type="button" class="primary" [disabled]="busy || workspace.playing < 2" (click)="selectTab('Scramble Teams')">Scramble Teams</button>
           </div>
+          @if (pendingRequests.length) {
+            <section class="pickup-requests" aria-labelledby="pickup-requests-heading">
+              <h3 id="pickup-requests-heading">Requests to Play</h3>
+              @for (player of pendingRequests; track player.id) {
+                <article class="player-line">
+                  <strong class="player-name">{{ player.name }}</strong>
+                  <div class="request-actions">
+                    <button class="primary" type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: true})">Approve</button>
+                    <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: false})">Decline</button>
+                  </div>
+                </article>
+              }
+            </section>
+          }
           <details class="player-tools">
             <summary>More Player Actions</summary>
             <div class="player-toolbar">
@@ -94,14 +108,6 @@
               <div class="picker"><label>Walk-in guest name<input maxlength="100" [(ngModel)]="guestName"></label>
                 <button type="button" [disabled]="busy || !guestName.trim()" (click)="mutate('/players', {guestName}, 'POST', clearGuest)">Add Guest</button>
               </div>
-            }
-            @for (player of participants; track player.id) {
-              @if (player.state === 1) {
-                <p>{{ player.name }}
-                  <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: true})">Approve</button>
-                  <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: false})">Decline</button>
-                </p>
-              }
             }
             @if (verifying.length) {
               <h3>Pending Verification</h3>
@@ -307,8 +313,17 @@
       }
       @if (tab === 'Invite Players') {
         <h2>Invite Players</h2>
-        <p>Share the session link so players can open this pickup game.</p>
-        <button type="button" class="primary" (click)="invite.emit()">Copy Invitation Link</button>
+        <div class="workspace-actions">
+          <button type="button" class="primary" (click)="copyInvitation()">Copy Invitation Link</button>
+          <button type="button" (click)="showInvitationQr = !showInvitationQr" [attr.aria-expanded]="showInvitationQr" aria-controls="pickup-invitation-qr">
+            {{ showInvitationQr ? 'Hide QR Code' : 'Show QR Code' }}
+          </button>
+        </div>
+        <div id="pickup-invitation-qr" [hidden]="!showInvitationQr">
+          @if (showInvitationQr) {
+            <app-pickup-invitation-qr [sessionId]="session.id" [name]="session.name" [localDate]="invitationDate"></app-pickup-invitation-qr>
+          }
+        </div>
         @if (shareUrl) {
           <label class="share-link">Invitation Link<input readonly [value]="shareUrl" (focus)="$any($event.target).select()"></label>
         }
