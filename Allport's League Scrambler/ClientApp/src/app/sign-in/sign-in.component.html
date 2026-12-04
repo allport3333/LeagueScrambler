@@ -289,7 +289,7 @@
 
 <ng-template #pickupEntryDialog>
   <h2 mat-dialog-title>{{ pickupEntryKind === 'guest' ? 'Add Walk-In Guest' : 'Create New Player' }}</h2>
-  <form class="pickup-entry-form" (ngSubmit)="submitPickupEntry(true)">
+  <form class="pickup-entry-form" (ngSubmit)="submitPickupEntry()">
     <mat-dialog-content>
       @if (pickupEntryKind === 'guest') {
         <label>Guest name
@@ -341,14 +341,9 @@
     </mat-dialog-content>
     <mat-dialog-actions align="center">
       <button mat-button type="button" mat-dialog-close [disabled]="pickupEntryBusy">Cancel</button>
-      @if (pickupEntryKind === 'profile') {
-        <button mat-stroked-button type="button" [disabled]="!pickupEntryValid || pickupEntryBusy" (click)="submitPickupEntry(false)">
-          {{ pickupProfileChoice && pickupProfileChoice !== 'separate' ? (pickupAttendance.seriesId ? 'Add to Pickup Roster' : 'Add to Session')
-            : (pickupAttendance.seriesId ? 'Create and Add to Pickup' : 'Create and Add to Session') }}
-        </button>
-      }
       <button mat-flat-button color="primary" type="submit" [disabled]="!pickupEntryValid || pickupEntryBusy">
-        {{ pickupEntryKind === 'guest' || (pickupProfileChoice && pickupProfileChoice !== 'separate') ? 'Add and Sign In' : 'Create and Sign In' }}
+        {{ pickupEntryKind === 'guest' ? 'Add Guest'
+          : pickupProfileChoice && pickupProfileChoice !== 'separate' ? 'Add Existing Player' : 'Create and Add Player' }}
       </button>
     </mat-dialog-actions>
   </form>

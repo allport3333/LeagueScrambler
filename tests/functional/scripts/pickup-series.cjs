@@ -497,7 +497,7 @@ withPickupTestHost(async origin => {
         await expect(page.getByText('Open · 3 playing', {exact: true})).toBeVisible();
         await page.getByRole('button', {name: 'Add Walk-In Guest'}).click();
         await page.getByLabel('Guest name').fill('Saturday Walk-In');
-        await page.getByRole('button', {name: 'Add and Sign In'}).click();
+        await page.getByRole('button', {name: 'Add Guest', exact: true}).click();
         await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();
         await page.reload();
         await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();

@@ -20,7 +20,7 @@
     <div class="browser-error" role="alert">{{ error }} @if (!players.length && !blocked) {
       <button mat-button type="button" (click)="load()">Retry</button>
     } @if (pendingGuest) {
-      <button mat-button type="button" [disabled]="saving" (click)="saveSelection(false, true)">Approve Guest Request</button>
+      <button mat-button type="button" [disabled]="saving" (click)="saveSelection(true)">Approve Guest Request</button>
     }</div>
   }
   <div #playerScroll class="browser-scroll" [attr.aria-busy]="loading">
@@ -58,7 +58,6 @@
   }
   <div class="browser-actions">
     <button mat-button type="button" mat-dialog-close [disabled]="saving">Cancel</button>
-    <button mat-stroked-button type="button" [disabled]="!selected.size || saving" (click)="saveSelection(false)">{{ selection.recurring ? 'Add to Pickup Roster' : 'Add to Session' }}</button>
-    <button mat-flat-button color="primary" type="button" [disabled]="!selected.size || saving" (click)="saveSelection(true)">Add and Sign In</button>
+    <button mat-flat-button color="primary" type="button" [disabled]="!selected.size || saving" (click)="saveSelection()">Add Selected Players</button>
   </div>
 }

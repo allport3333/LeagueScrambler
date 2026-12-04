@@ -201,7 +201,7 @@ public sealed partial class PickupController
             return Invalid("Choose players or enter a walk-in guest name.");
         var known = await db.Players.Where(p => ids.Contains(p.Id)).ToListAsync();
         if (known.Count != ids.Length) return Invalid("One or more players no longer exist.");
-        return await AddDatedPlayers(db, session, known, signIn: true, guestName: guestName);
+        return await AddDatedPlayers(db, session, known, guestName: guestName);
     }, allowSignInAdmin: true);
 
     [Authorize, SameOrigin, HttpPut("sessions/{id:guid}/attendance")]

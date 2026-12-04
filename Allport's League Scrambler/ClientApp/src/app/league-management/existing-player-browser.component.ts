@@ -20,8 +20,7 @@ export interface PickupPlayerBrowser {
     load: () => Observable<{players: PickupBrowserPlayer[]}>;
     add?: (id: number) => Observable<unknown>;
     selection?: {
-        recurring: boolean;
-        save: (ids: number[], signIn: boolean) => Promise<unknown>;
+        save: (ids: number[]) => Promise<unknown>;
         approve: (id: string, keepOpen: boolean) => Promise<unknown>;
     };
 }
@@ -118,7 +117,7 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
     }
     get browserPages(): number { return Math.ceil(this.filteredPlayers.length / this.browserPageSize); }
 
-    async saveSelection(signIn: boolean, approveGuest = false): Promise<void> {
+    async saveSelection(approveGuest = false): Promise<void> {
         if (this.saving || !this.selection || !this.selected.size) return;
         this.saving = this.dialogRef.disableClose = true;
         this.error = '';
@@ -130,7 +129,7 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
                     this.error = 'Guest approved. Review the selected players before continuing.';
                     return;
                 }
-            } else await this.selection.save([...this.selected], signIn);
+            } else await this.selection.save([...this.selected]);
             this.dialogRef.close(true);
         } catch (error) {
             this.error = error.error?.message || 'Could not save the selected players. Try again.';

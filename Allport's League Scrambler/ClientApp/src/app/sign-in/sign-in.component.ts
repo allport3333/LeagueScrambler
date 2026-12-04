@@ -575,9 +575,8 @@ export class SignInComponent implements OnInit {
             const pickup: PickupPlayerBrowser = {
                 load: () => this.http.get<{players: PickupBrowserPlayer[]}>(this.pickupEndpoint + '/player-options?rosterOnly=true'),
                 selection: {
-                    recurring: !!this.pickupAttendance.seriesId,
-                    save: (playerIds, signIn) => this.savePickupPlayers('/sign-in/players',
-                        {playerIds, signIn, version: this.pickupAttendance.attendanceVersion}),
+                    save: playerIds => this.savePickupPlayers('/sign-in/players',
+                        {playerIds, version: this.pickupAttendance.attendanceVersion}),
                     approve: async (id, keepOpen) => {
                         await this.savePickupPlayers('/registrations/' + id, {approve: true});
                         if (keepOpen) await this.loadPickupAttendance();
@@ -600,7 +599,7 @@ export class SignInComponent implements OnInit {
         }
         this.pickupDialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(async saved => {
             this.pickupDialogRef = undefined;
-            if (saved === true) await this.loadPickupAttendance();
+            if (saved === true && await this.loadPickupAttendance()) this.pickupFeedback = 'Playing roster updated.';
             if (this.destroyRef.destroyed) return;
             afterNextRender(() => {
                 const target = opener.isConnected && !opener.matches(':disabled')
@@ -634,15 +633,15 @@ export class SignInComponent implements OnInit {
             (!this.pickupProfileMatches.length || this.pickupProfileChoice === 'separate'));
     }
 
-    async submitPickupEntry(signIn: boolean): Promise<void> {
+    async submitPickupEntry(): Promise<void> {
         if (!this.pickupEntryValid) return;
         const version = this.pickupAttendance.attendanceVersion;
         if (this.pickupEntryKind === 'guest') {
             await this.submitPickupDialog('/players', {guestName: this.pickupGuest.trim(), attendanceVersion: version});
         } else if (typeof this.pickupProfileChoice === 'number') {
-            await this.submitPickupDialog('/sign-in/players', {playerIds: [this.pickupProfileChoice], signIn, version});
+            await this.submitPickupDialog('/sign-in/players', {playerIds: [this.pickupProfileChoice], version});
         } else {
-            await this.submitPickupDialog('/sign-in/profile', {...this.pickupProfile, signIn, version,
+            await this.submitPickupDialog('/sign-in/profile', {...this.pickupProfile, version,
                 requestId: this.pickupProfileRequestId, reviewedMatches: this.pickupProfileMatches.map(player => player.id)});
         }
     }

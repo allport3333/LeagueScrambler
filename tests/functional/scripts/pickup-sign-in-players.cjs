@@ -55,6 +55,13 @@ withPickupTestHost(async origin => {
         const signIn = session + '/sign-in';
         const pickupUrl = origin + '/pickup/' + id;
         const page = await owner.newPage();
+        async function browserAccount() {
+            const response = await page.request.get(origin + '/api/login/getuserinfo');
+            assert(response.ok(), await response.text());
+            return response.json();
+        }
+        const organizer = await browserAccount();
+        assert.equal(organizer.email, organizerEmail);
         await page.goto(pickupUrl + '/sign-in');
         const available = page.getByRole('region', {name: 'Available players'});
         const availableSearch = available.getByRole('searchbox');
@@ -64,6 +71,9 @@ withPickupTestHost(async origin => {
         const addExisting = page.getByRole('button', {name: 'Add Existing Players'});
         const create = page.getByRole('button', {name: 'Create New Player'});
         const addGuest = page.getByRole('button', {name: 'Add Walk-In Guest'});
+        const addSelected = dialog.getByRole('button', {name: 'Add Selected Players', exact: true});
+        const createPlayer = dialog.getByRole('button', {name: 'Create and Add Player', exact: true});
+        const profileName = 'Alexandria Montgomery-Wainwright ' + token;
         const selected = number => 'Fixture ' + String(number).padStart(2, '0') + ' ' + token;
         const assertFullScreen = async () => assert(await page.evaluate(() =>
             document.fullscreenElement?.contains(document.querySelector('.cdk-overlay-container'))));
@@ -71,9 +81,9 @@ withPickupTestHost(async origin => {
         await expect(page.locator('.pickup-sign-in-qr')).toBeVisible();
         await expect(available.getByRole('button', {name: selected(1)})).toBeVisible();
         assert.equal((await request('get', session + '/player-options?rosterOnly=true', undefined, outsider)).status(), 404);
-        assert.equal((await request('post', signIn + '/players', {playerIds: [seeded[12]], version: 0, signIn: true}, outsider)).status(), 404);
+        assert.equal((await request('post', signIn + '/players', {playerIds: [seeded[12]], version: 0}, outsider)).status(), 404);
         assert.equal((await request('post', signIn + '/profile', {firstName: 'Blocked', lastName: token, gender: 'Male',
-            version: 0, signIn: true, requestId: randomUUID()}, outsider)).status(), 404);
+            version: 0, requestId: randomUUID()}, outsider)).status(), 404);
         await page.setViewportSize({width: 1920, height: 1080});
         await page.getByRole('button', {name: 'Fullscreen', exact: true}).click();
         await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
@@ -86,13 +96,13 @@ withPickupTestHost(async origin => {
         await dialog.getByRole('textbox', {name: 'Search players'}).fill(selected(13));
         await dialog.getByRole('button', {name: selected(13), exact: true}).click();
         await expect(dialog.getByText(/1 selected/)).toBeVisible();
-        await dialog.getByRole('button', {name: 'Add to Pickup Roster'}).click();
+        await expect(dialog.locator('.browser-actions').getByRole('button')).toHaveText(['Cancel', 'Add Selected Players']);
+        await addSelected.click();
         await expect(dialog).toHaveCount(0);
         await expect(addExisting).toBeFocused();
-        await expect(available.getByRole('button', {name: selected(13)})).toBeVisible();
-        await expect(signedNames.getByText(selected(13))).toHaveCount(0);
-        await available.getByRole('button', {name: selected(13)}).click();
         await expect(signedNames.getByText(selected(13), {exact: true})).toHaveCount(1);
+        await expect(available.getByRole('button', {name: selected(13)})).toHaveCount(0);
+        assert.deepEqual(await browserAccount(), organizer);
 
         await addExisting.click();
         await dialog.getByRole('textbox', {name: 'Search players'}).fill(selected(14));
@@ -110,10 +120,10 @@ withPickupTestHost(async origin => {
         // Bump the attendance version from a second client while the picker is open.
         const stale = await api('get', signIn);
         await api('put', signIn, {version: stale.attendanceVersion, playerId: stale.players.find(row => row.name === selected(2)).id, present: true});
-        await dialog.getByRole('button', {name: 'Add and Sign In'}).click();
+        await addSelected.click();
         await expect(dialog.getByRole('alert')).toContainText('Attendance changed');
         await expect(dialog.getByText(/2 selected/)).toBeVisible();
-        await dialog.getByRole('button', {name: 'Add and Sign In'}).click();
+        await addSelected.click();
         await expect(dialog).toHaveCount(0);
         for (const n of [14, 15]) await expect(signedNames.getByText(selected(n), {exact: true})).toHaveCount(1);
 
@@ -126,17 +136,24 @@ withPickupTestHost(async origin => {
         await page.getByLabel('Gender', {exact: true}).selectOption('male');
         await create.click();
         await assertFullScreen();
+        await expect(dialog.getByRole('button')).toHaveText(['Cancel', 'Create and Add Player']);
         await fillProfile('Alexandria Montgomery-Wainwright');
         await page.screenshot({path: path.join(output, 'fullscreen-new.png'), animations: 'disabled'});
         const saved = page.waitForResponse(response => response.url().endsWith('/sign-in/profile') && response.ok());
-        await dialog.getByRole('button', {name: 'Create and Sign In'}).click();
+        await createPlayer.click();
         const profileId = (await (await saved).json()).id;
         assert(profileId > 0);
         await expect(dialog).toHaveCount(0);
         await expect(create).toBeFocused();
         await expect(availableSearch).toHaveValue('Fixture');
         await expect(page.getByLabel('Gender', {exact: true})).toHaveValue('male');
-        await expect(signedNames.getByText('Alexandria Montgomery-Wainwright ' + token)).toHaveCount(1);
+        await expect(signedNames.getByText(profileName, {exact: true})).toHaveCount(1);
+        await expect(signedIn.getByRole('heading')).toHaveText('Signed-In Players 5');
+        await expect(signedIn.getByText('Male 3 · Female 2', {exact: true})).toBeVisible();
+        await expect(page.getByRole('status').filter({hasText: 'Playing roster updated.'})).toBeVisible();
+        await availableSearch.fill('');
+        await expect(available.getByRole('button', {name: profileName, exact: true})).toHaveCount(0);
+        assert.deepEqual(await browserAccount(), organizer);
         const versionAfterProfile = (await api('get', signIn)).attendanceVersion;
         const retry = JSON.parse((await saved).request().postData());
         assert.equal((await api('post', signIn + '/profile', retry)).id, profileId);
@@ -144,12 +161,12 @@ withPickupTestHost(async origin => {
 
         await create.click();
         await fillProfile('Fixture 16', 'Female');
-        await dialog.getByRole('button', {name: 'Create and Sign In'}).click();
+        await createPlayer.click();
         await expect(dialog.getByRole('group', {name: 'Matching player profiles'})).toBeVisible();
         assert.equal(sql(`SELECT COUNT(*) FROM dbo.Player WHERE FirstName=N'Fixture 16' AND LastName=N'${token}';`), '1');
         await dialog.getByRole('radio', {name: new RegExp('Fixture 16 ' + token)}).check();
         const reused = page.waitForResponse(response => response.url().endsWith('/sign-in/players') && response.request().method() === 'POST');
-        await dialog.getByRole('button', {name: 'Add and Sign In'}).click();
+        await dialog.getByRole('button', {name: 'Add Existing Player', exact: true}).click();
         const reusedResult = await reused;
         assert(reusedResult.ok(), await reusedResult.text());
         assert.deepEqual(reusedResult.request().postDataJSON().playerIds, [seeded[15]]);
@@ -174,6 +191,9 @@ withPickupTestHost(async origin => {
         await dialog.getByLabel('Guest name').press('Enter');
         await expect(dialog).toHaveCount(0);
         await expect(signedNames.getByText(guestName)).toHaveCount(1);
+        await expect(signedIn.getByRole('heading')).toHaveText('Signed-In Players 7');
+        await expect(signedIn.getByText('Male 3 · Female 3', {exact: true})).toBeVisible();
+        assert.deepEqual(await browserAccount(), organizer);
         await assertFullScreen();
 
         const visitor = await browser.newContext({ignoreHTTPSErrors: true, extraHTTPHeaders: {Origin: origin}});
@@ -189,7 +209,7 @@ withPickupTestHost(async origin => {
         await addExisting.click();
         await dialog.getByRole('textbox', {name: 'Search players'}).fill(qrName);
         await dialog.getByRole('button', {name: qrName, exact: true}).click();
-        await dialog.getByRole('button', {name: 'Add and Sign In'}).click();
+        await addSelected.click();
         await expect(dialog.getByRole('alert')).toContainText('has a pending request');
         await dialog.getByRole('button', {name: 'Approve Guest Request'}).click();
         await expect(dialog).toHaveCount(0);
@@ -198,7 +218,7 @@ withPickupTestHost(async origin => {
         await expect(qr.getByText(/signed up/)).toBeVisible();
         await addGuest.click();
         await dialog.getByLabel('Guest name').fill('  ' + qrName.toUpperCase().replaceAll(' ', '  ') + '  ');
-        await dialog.getByRole('button', {name: 'Add and Sign In'}).click();
+        await dialog.getByRole('button', {name: 'Add Guest', exact: true}).click();
         await expect(dialog.getByRole('alert')).toContainText('already has a spot');
         await dialog.getByRole('button', {name: 'Cancel'}).click();
         await assertFullScreen();
@@ -223,10 +243,9 @@ withPickupTestHost(async origin => {
             assert(!laterBoard.players.some(row => row.name === guestName || row.name === qrName));
         }
         await api('put', series + '/managers', {email: outsiderEmail, assigned: true, version: (await api('get', series)).version});
-        const nextSignIn = 'sessions/' + dates[1].id + '/sign-in';
-        const nextAttendance = await api('get', nextSignIn, undefined, outsider);
-        await api('post', nextSignIn + '/players', {playerIds: [profileId], version: nextAttendance.attendanceVersion, signIn: false}, outsider);
-        assert.equal((await api('get', nextSignIn)).players.filter(row => row.present).length, 0);
+        const currentAttendance = await api('get', signIn, undefined, outsider);
+        await api('post', signIn + '/players', {playerIds: [profileId], version: currentAttendance.attendanceVersion}, outsider);
+        assert.equal((await api('get', session + '/workspace')).players.filter(row => row.playerId === profileId && row.playing).length, 1);
         await page.goto(origin + '/pickup/' + series);
         await page.getByRole('button', {name: /Manage Players/}).click();
         await expect(page.getByRole('heading', {name: '17 roster members'})).toBeVisible();
@@ -234,6 +253,7 @@ withPickupTestHost(async origin => {
         await page.goto(pickupUrl + '/sign-in');
         await page.reload();
         await expect(signedNames.getByRole('listitem')).toHaveCount(8);
+        assert.deepEqual(await browserAccount(), organizer);
         await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
         await expect(page).toHaveURL(pickupUrl + '?tab=Players');
         await expect(page.getByRole('heading', {name: '8 Players'})).toBeVisible();
@@ -244,6 +264,7 @@ withPickupTestHost(async origin => {
         const stored = await api('get', session + '/workspace');
         const teams = stored.sets[0].board.teams.flat();
         assert(teams.some(player => player.playerId === profileId));
+        assert(teams.some(player => player.playerId === seeded[12]));
         for (const name of [guestName, qrName]) assert(teams.some(player => player.name === name && player.playerId === null));
         const set = stored.sets[0];
         const matchup = 1 + Math.floor(set.board.teams.findIndex(team => team.some(player => player.playerId === profileId)) / 2);
@@ -254,7 +275,7 @@ withPickupTestHost(async origin => {
         assert.equal(history.scoredGames, 1);
         await page.goto(pickupUrl + '/sign-in');
         await expect(create).toHaveCount(0);
-        assert.equal((await request('post', signIn + '/players', {playerIds: [seeded[17]], version: 0, signIn: false})).status(), 409);
+        assert.equal((await request('post', signIn + '/players', {playerIds: [seeded[17]], version: 0})).status(), 409);
 
         const one = 'sessions/' + (await api('post', 'sessions', {name: 'One Time ' + token, sport: 'Wallyball',
             venue: 'Sign In Fixture Gym ' + token, address: token + ' Fixture Way', city: 'Fixtureville',
@@ -263,22 +284,22 @@ withPickupTestHost(async origin => {
         await addExisting.click();
         await dialog.getByRole('textbox', {name: 'Search players'}).fill(selected(18));
         await dialog.getByRole('button', {name: selected(18), exact: true}).click();
-        await dialog.getByRole('button', {name: 'Add to Session', exact: true}).click();
-        await expect(available.getByRole('button', {name: selected(18)})).toBeVisible();
+        await addSelected.click();
+        await expect(signedNames.getByText(selected(18), {exact: true})).toHaveCount(1);
         await create.click();
         await fillProfile('Single Session Profile', 'Unspecified');
-        await dialog.getByRole('button', {name: 'Create and Sign In'}).click();
+        await createPlayer.click();
         await expect(signedNames.getByText('Single Session Profile ' + token)).toHaveCount(1);
         await create.click();
         await fillProfile('Fixture 18', 'Unspecified');
-        await dialog.getByRole('button', {name: 'Create and Add to Session'}).click();
+        await createPlayer.click();
         await dialog.getByRole('radio', {name: 'Create a different player with this name'}).check();
-        await dialog.getByRole('button', {name: 'Create and Add to Session'}).click();
-        await expect(available.getByRole('button', {name: selected(18), exact: true})).toHaveCount(2);
+        await createPlayer.click();
+        await expect(signedNames.getByText(selected(18), {exact: true})).toHaveCount(2);
         assert.deepEqual((await api('get', series)).roster.map(row => row.id), roster);
         await create.click();
         await fillProfile('Capacity Rollback');
-        await dialog.getByRole('button', {name: 'Create and Sign In'}).click();
+        await createPlayer.click();
         await expect(dialog.getByRole('alert')).toContainText('not enough available spots');
         await expect(dialog.getByLabel('First name')).toHaveValue('Capacity Rollback');
         assert.equal(sql(`SELECT COUNT(*) FROM dbo.Player WHERE FirstName=N'Capacity Rollback' AND LastName=N'${token}';`), '0');
@@ -294,7 +315,7 @@ withPickupTestHost(async origin => {
                 await page.setViewportSize({width, height: width === 1366 ? 768 : width < 768 ? 844 : 1080});
                 await expect(page.locator('.pickup-sign-in-qr')).toBeVisible();
                 assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-                const longTile = available.getByRole('button', {name: 'Alexandria Montgomery-Wainwright ' + token, exact: true});
+                const longTile = available.getByRole('button', {name: profileName, exact: true});
                 await expect.poll(() => longTile.evaluate(button => {
                     const {top, bottom} = button.getBoundingClientRect();
                     const text = button.querySelector('span').getBoundingClientRect();
@@ -315,7 +336,7 @@ withPickupTestHost(async origin => {
         await page.setViewportSize({width: 390, height: 420});
         await create.click();
         await fillProfile('Mobile Keyboard Profile');
-        await expect(dialog.getByRole('button', {name: 'Create and Sign In'})).toBeInViewport();
+        await expect(createPlayer).toBeInViewport();
         await dialog.getByRole('button', {name: 'Cancel'}).click();
         console.log('Pickup player management passed. Screenshots: ' + output);
     } finally {

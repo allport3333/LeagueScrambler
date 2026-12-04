@@ -477,7 +477,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     }, lockSeries: true);
 
     private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false,
-        bool attendanceChangesOnly = false, bool recordAttendance = true)
+        bool attendanceChangesOnly = false)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
@@ -496,7 +496,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
         if (db.Entry(session).State != EntityState.Deleted)
         {
-            if (recordAttendance && session.SeriesId.HasValue && db.ChangeTracker.Entries<PickupRegistration>()
+            if (session.SeriesId.HasValue && db.ChangeTracker.Entries<PickupRegistration>()
                 .Any(entry => entry.Entity.SessionId == id && entry.State is EntityState.Added or EntityState.Modified))
                 RecordOccurrenceAttendance(session);
             if (!attendanceChangesOnly || db.ChangeTracker.HasChanges()) session.AttendanceVersion++;

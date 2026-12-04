@@ -14,26 +14,26 @@ namespace Allport_s_League_Scrambler.Pickup;
 
 public sealed partial class PickupController
 {
-    public sealed record SignInPlayersInput(int[] PlayerIds, bool SignIn, int Version);
+    public sealed record SignInPlayersInput(int[] PlayerIds, int Version);
     public sealed record SignInProfileInput([Required, StringLength(45)] string FirstName,
-        [Required, StringLength(45)] string LastName, string Gender, bool SignIn, int Version, Guid RequestId,
+        [Required, StringLength(45)] string LastName, string Gender, int Version, Guid RequestId,
         int[] ReviewedMatches);
 
     private bool CanManageSignIn(PickupSession session) => IsOwner(session) || User.IsInRole("Admin");
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/sign-in/players")]
-    public Task<IActionResult> AddSignInPlayers(Guid id, SignInPlayersInput input) => ManageSignInPlayers(id, input.SignIn, async (db, session) =>
+    public Task<IActionResult> AddSignInPlayers(Guid id, SignInPlayersInput input) => ManageSignInPlayers(id, async (db, session) =>
     {
         var ids = input.PlayerIds?.Distinct().ToArray() ?? [];
         if (ids.Length is < 1 or > ScrambleLimit) return Invalid("Select between 1 and 80 existing players.");
         if (session.AttendanceVersion != input.Version) return SignInChanged();
         var players = await db.Players.Where(row => ids.Contains(row.Id)).ToListAsync();
         if (players.Count != ids.Length) return Invalid("One or more selected profiles no longer exist.");
-        return await AddToSignInRoster(db, session, players, input.SignIn);
+        return await AddToSignInRoster(db, session, players);
     });
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/sign-in/profile")]
-    public Task<IActionResult> CreateSignInProfile(Guid id, SignInProfileInput input) => ManageSignInPlayers(id, input.SignIn, async (db, session) =>
+    public Task<IActionResult> CreateSignInProfile(Guid id, SignInProfileInput input) => ManageSignInPlayers(id, async (db, session) =>
     {
         var first = NormalizeGuestName(input.FirstName);
         var last = NormalizeGuestName(input.LastName);
@@ -61,7 +61,7 @@ public sealed partial class PickupController
         var player = new Player { FirstName = first, LastName = last, Gender = input.Gender, IsMale = input.Gender == "Male" };
         db.Players.Add(player);
         await db.SaveChangesAsync();
-        var result = await AddToSignInRoster(db, session, [player], input.SignIn, key);
+        var result = await AddToSignInRoster(db, session, [player], key);
         return result is NoContentResult ? Ok(new { player.Id }) : result;
     });
 
@@ -71,16 +71,16 @@ public sealed partial class PickupController
         refreshAttendance = true
     });
 
-    private Task<IActionResult> ManageSignInPlayers(Guid id, bool signIn, Func<DataContext, PickupSession, Task<IActionResult>> action) =>
+    private Task<IActionResult> ManageSignInPlayers(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> action) =>
         WithSession(id, (db, session) => !CanManageSignIn(session) ? Task.FromResult<IActionResult>(NotFound()) :
             session.State is not (SessionState.Published or SessionState.InProgress)
                 ? Task.FromResult(ConflictMessage("Reopen this session before adding players.")) : action(db, session),
-            lockSeries: true, attendanceChangesOnly: true, recordAttendance: signIn);
+            lockSeries: true, attendanceChangesOnly: true);
 
-    private async Task<IActionResult> AddToSignInRoster(DataContext db, PickupSession session, List<Player> players, bool signIn, string profileKey = null)
+    private async Task<IActionResult> AddToSignInRoster(DataContext db, PickupSession session, List<Player> players, string profileKey = null)
     {
         if (session.SeriesId is not Guid seriesId)
-            return await AddDatedPlayers(db, session, players, signIn, profileKey: profileKey);
+            return await AddDatedPlayers(db, session, players, profileKey: profileKey);
 
         var series = await db.PickupSeries.FindAsync(seriesId);
         if (series == null || !CanManageSeries(db, series)) return NotFound();
@@ -88,7 +88,7 @@ public sealed partial class PickupController
         var membership = roster.ToDictionary(row => row.PlayerId);
         var newMembers = players.Where(player => !membership.ContainsKey(player.Id)).ToList();
         if (roster.Count + newMembers.Count > 250) return ConflictMessage("The Pickup roster is full.");
-        var result = await AddDatedPlayers(db, session, players, signIn, profileKey: profileKey, membership: membership);
+        var result = await AddDatedPlayers(db, session, players, profileKey: profileKey, membership: membership);
         if (result is not NoContentResult || newMembers.Count == 0) return result;
 
         db.PickupSeriesPlayers.AddRange(newMembers.Select(player => new PickupSeriesPlayer { SeriesId = seriesId, PlayerId = player.Id }));
@@ -144,7 +144,7 @@ public sealed partial class PickupController
         return added;
     }
 
-    private async Task<IActionResult> AddDatedPlayers(DataContext db, PickupSession session, List<Player> players, bool signIn,
+    private async Task<IActionResult> AddDatedPlayers(DataContext db, PickupSession session, List<Player> players,
         string guestName = "", string profileKey = null, Dictionary<int, PickupSeriesPlayer> membership = null)
     {
         var existing = await DatedRegistrations(db, session.Id);
@@ -160,22 +160,19 @@ public sealed partial class PickupController
                 return ConflictMessage(ProfileName(player) + " already has a registration. Review it before adding the player.");
             var row = matches.SingleOrDefault();
             var name = row?.Name ?? membership?.GetValueOrDefault(player.Id)?.DisplayName ?? ProfileName(player);
-            if (signIn)
-            {
-                var conflict = FindGuestConflict(session, existing, name, row?.Id);
-                if (conflict == null && name != ProfileName(player))
-                    conflict = FindGuestConflict(session, existing, ProfileName(player), row?.Id);
-                if (conflict != null) return conflict;
-            }
+            var conflict = FindGuestConflict(session, existing, name, row?.Id);
+            if (conflict == null && name != ProfileName(player))
+                conflict = FindGuestConflict(session, existing, ProfileName(player), row?.Id);
+            if (conflict != null) return conflict;
             if (row == null)
             {
-                row = DatedProfile(session.Id, player, name, linked, existing, signIn, profileKey);
+                row = DatedProfile(session.Id, player, name, linked, existing, true, profileKey);
                 if (row == null) return ConflictMessage("A selected player's account already has a registration.");
                 db.PickupRegistrations.Add(row);
                 existing.Add(row);
-                if (signIn || !session.SeriesId.HasValue) extra++;
+                extra++;
             }
-            else if (signIn)
+            else
             {
                 if (session.SeriesId.HasValue && !IsPlaying(session, row.Playing, row.SeriesRsvp)) extra++;
                 row.Playing = true;
