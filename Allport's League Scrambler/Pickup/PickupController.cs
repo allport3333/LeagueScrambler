@@ -352,7 +352,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         var candidates = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == session.Id &&
             (row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)) ||
              includeRequests && row.AccountId == null && row.PlayerId == null &&
-                (row.AccessHash != null || row.VerificationHash != null || row.VerifiedUtc.HasValue)))
+                (row.State == RegistrationState.Confirmed || row.AccessHash != null ||
+                 row.VerificationHash != null || row.VerifiedUtc.HasValue)))
             .Select(row => row.Name).ToListAsync();
         return candidates.Any(candidate => string.Equals(NormalizeGuestName(candidate), name, StringComparison.OrdinalIgnoreCase));
     }
@@ -460,7 +461,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/registrations/{registration:guid}")]
     public Task<IActionResult> Decide(Guid id, Guid registration, DecisionInput input) => WithSession(id, async (db, session) =>
     {
-        if (!IsOwner(session)) return NotFound();
+        if (!CanManageSignIn(session)) return NotFound();
         var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.Id == registration);
         var decision = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
         if (row?.State == decision) return NoContent();
@@ -476,7 +477,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     }, lockSeries: true);
 
     private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false,
-        bool attendanceChangesOnly = false)
+        bool attendanceChangesOnly = false, bool recordAttendance = true)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
@@ -495,8 +496,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
         if (db.Entry(session).State != EntityState.Deleted)
         {
-            if (session.SeriesId.HasValue && db.ChangeTracker.Entries<PickupRegistration>()
-                .Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+            if (recordAttendance && session.SeriesId.HasValue && db.ChangeTracker.Entries<PickupRegistration>()
+                .Any(entry => entry.Entity.SessionId == id && entry.State is EntityState.Added or EntityState.Modified))
                 RecordOccurrenceAttendance(session);
             if (!attendanceChangesOnly || db.ChangeTracker.HasChanges()) session.AttendanceVersion++;
         }

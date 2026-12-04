@@ -13,17 +13,24 @@ import { PlayerService } from '../services/player.service';
 import { StatisticsService } from '../services/statistics.service';
 import { LeagueService } from '../services/league.service';
 
-export interface PickupBrowserPlayer { id: number; firstName: string; lastName: string; isMale: boolean | null; alreadyAdded: boolean; }
+export interface PickupBrowserPlayer { id: number; firstName: string; lastName: string; displayName?: string; isMale: boolean | null; alreadyAdded: boolean; }
+export interface PickupPendingRequest { id: string; name: string; }
 
 export interface PickupPlayerBrowser {
     load: () => Observable<{players: PickupBrowserPlayer[]}>;
-    add: (id: number) => Observable<unknown>;
+    add?: (id: number) => Observable<unknown>;
+    selection?: {
+        recurring: boolean;
+        save: (ids: number[], signIn: boolean) => Promise<unknown>;
+        approve: (id: string, keepOpen: boolean) => Promise<unknown>;
+    };
 }
 
 @Component({
     selector: 'app-existing-player-browser',
     templateUrl: './existing-player-browser.component.html',
     styleUrls: ['./existing-player-browser.component.css'],
+    host: {'[class.bulk-picker]': '!!selection'},
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [FormsModule, MatButtonModule, MatDialogModule, MatFormFieldModule, MatInputModule, MatSelectModule, PageLoadingComponent]
 })
@@ -40,6 +47,11 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
     notice = '';
     blocked = false;
     pending = new Set<number>();
+    selected = new Set<number>();
+    saving = false;
+    pendingGuest?: PickupPendingRequest;
+    browserPage = 1;
+    readonly browserPageSize = 48;
     private readonly changeDetector = inject(ChangeDetectorRef);
     private reader: Subscription;
     private contextReader: Subscription;
@@ -90,15 +102,55 @@ export class ExistingPlayerBrowserComponent implements OnInit, OnDestroy {
     filter(): void {
         const words = this.search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
         const matches = this.players.filter(p => {
-            const name = ((p.firstName || '') + ' ' + (p.lastName || '')).toLocaleLowerCase();
+            const name = ((p.firstName || '') + ' ' + (p.lastName || '') + ' ' + (p.displayName || '')).toLocaleLowerCase();
             return (this.gender === 'all' || (this.gender === 'men' ? p.isMale === true : p.isMale === false)) && words.every(word => name.indexOf(word) >= 0);
         });
-        this.filteredPlayers = this.data.pickup ? matches.slice(0, 150) : matches;
+        this.filteredPlayers = this.data.pickup && !this.selection ? matches.slice(0, 150) : matches;
+        this.browserPage = 1;
     }
     get availableCount(): number { return this.players.filter(player => !player.alreadyAdded).length; }
     setGender(gender: string): void { this.gender = gender; this.filter(); }
     trackPlayer(index: number, player: any): number { return player.id; }
+    get selection(): PickupPlayerBrowser['selection'] { return this.data?.pickup?.selection; }
+    get shownPlayers(): PickupBrowserPlayer[] {
+        const offset = (this.browserPage - 1) * this.browserPageSize;
+        return this.selection ? this.filteredPlayers.slice(offset, offset + this.browserPageSize) : this.filteredPlayers;
+    }
+    get browserPages(): number { return Math.ceil(this.filteredPlayers.length / this.browserPageSize); }
+
+    async saveSelection(signIn: boolean, approveGuest = false): Promise<void> {
+        if (this.saving || !this.selection || !this.selected.size) return;
+        this.saving = this.dialogRef.disableClose = true;
+        this.error = '';
+        try {
+            if (approveGuest) {
+                await this.selection.approve(this.pendingGuest.id, this.selected.size > 1);
+                this.pendingGuest = undefined;
+                if (this.selected.size > 1) {
+                    this.error = 'Guest approved. Review the selected players before continuing.';
+                    return;
+                }
+            } else await this.selection.save([...this.selected], signIn);
+            this.dialogRef.close(true);
+        } catch (error) {
+            this.error = error.error?.message || 'Could not save the selected players. Try again.';
+            this.pendingGuest = error.error?.pendingGuest;
+        } finally {
+            this.saving = this.dialogRef.disableClose = false;
+        }
+    }
+
     add(player: any): void {
+        if (this.selection) {
+            if (!this.selected.has(player.id) && this.selected.size >= 80) {
+                this.error = 'Select at most 80 players at a time.';
+                return;
+            }
+            if (!this.selected.delete(player.id)) this.selected.add(player.id);
+            this.error = '';
+            this.pendingGuest = undefined;
+            return;
+        }
         if (player.alreadyAdded || this.closed || this.blocked || this.loading || (this.data.team ? this.pending.size > 0 : this.pending.has(player.id)) || !this.players.some(p => p.id === player.id)) return;
         if (this.divisionId && !this.divisions.some(d => d.id === this.divisionId)) { this.error = 'Select an available division.'; return; }
         const divisionId = this.divisionId, leagueId = this.data.leagueId, leagueName = this.data.leagueName;

@@ -1,5 +1,5 @@
 @if (!embeddedData) {
-<header class="browser-header"><div><h2 mat-dialog-title>{{ data.team ? 'Add League Players' : 'Add Existing Players' }}</h2><p>{{ data.leagueName }}@if (data.team) { &middot; {{ data.team.name }} &middot; {{ data.team.division || 'No Division' }} }</p></div><button mat-stroked-button type="button" mat-dialog-close aria-label="Close player browser">Close</button></header>}
+<header class="browser-header"><div><h2 mat-dialog-title>{{ data.team ? 'Add League Players' : 'Add Existing Players' }}</h2><p>{{ data.leagueName }}@if (data.team) { &middot; {{ data.team.name }} &middot; {{ data.team.division || 'No Division' }} }</p></div>@if (!selection) { <button mat-stroked-button type="button" mat-dialog-close aria-label="Close player browser">Close</button> }</header>}
 <div class="browser-controls">
   <div class="browser-search-row"><mat-form-field appearance="outline" class="browser-search"><mat-label>Search players</mat-label><input matInput [(ngModel)]="search" (ngModelChange)="filter()" placeholder="Search players..." autocomplete="off">@if (search) {
   <button mat-button matSuffix type="button" (click)="search='';filter()" aria-label="Clear search">Clear</button>
@@ -14,14 +14,16 @@
 </div>
 </div>
 <div class="browser-meta">@if (!loading) {
-  <p class="browser-count" aria-live="polite">{{ availableCount }} available &middot; {{ filteredPlayers.length }} shown</p>
+  <p class="browser-count" aria-live="polite">{{ availableCount }} available@if (!selection || filteredPlayers.length !== availableCount) { &middot; {{ filteredPlayers.length }} {{ selection ? 'matching' : 'shown' }} }@if (selection) { &middot; {{ selected.size }} selected }</p>
   }@if (!embeddedData && !data.pickup) { <p class="browser-notice" role="status" aria-live="polite">{{ notice }}</p> }</div>
   @if (error) {
     <div class="browser-error" role="alert">{{ error }} @if (!players.length && !blocked) {
       <button mat-button type="button" (click)="load()">Retry</button>
+    } @if (pendingGuest) {
+      <button mat-button type="button" [disabled]="saving" (click)="saveSelection(false, true)">Approve Guest Request</button>
     }</div>
   }
-  <div class="browser-scroll" [attr.aria-busy]="loading">
+  <div #playerScroll class="browser-scroll" [attr.aria-busy]="loading">
     @if (loading) {
       <app-page-loading label="Loading available players"></app-page-loading>
     }
@@ -33,12 +35,30 @@
     }
     @if (!loading) {
       <div class="available-player-grid">
-        @for (player of filteredPlayers; track trackPlayer($index, player)) {
-          <button mat-button type="button" class="available-player" [attr.data-player-id]="player.id" [class.male]="player.isMale === true" [class.female]="player.isMale === false" [disabled]="player.alreadyAdded || pending.has(player.id) || blocked || (data.team && pending.size > 0)" [attr.aria-label]="(player.alreadyAdded ? 'Already Added: ' : 'Add ')+player.firstName+' '+player.lastName+' to '+(data.team?.name || data.leagueName)" (click)="add(player)"><span>{{ player.firstName }} {{ player.lastName }}</span>@if (pending.has(player.id)) {
+        @for (player of shownPlayers; track trackPlayer($index, player)) {
+          <button mat-button type="button" class="available-player" [attr.data-player-id]="player.id" [class.male]="player.isMale === true" [class.female]="player.isMale === false"
+            [class.player-selected]="selected.has(player.id)" [attr.aria-pressed]="selection ? selected.has(player.id) : null"
+            [disabled]="saving || player.alreadyAdded || pending.has(player.id) || blocked || (data.team && pending.size > 0)"
+            [attr.aria-label]="selection ? null : (player.alreadyAdded ? 'Already Added: ' : 'Add ')+player.firstName+' '+player.lastName+' to '+(data.team?.name || data.leagueName)" (click)="add(player)"><span>{{ player.firstName }} {{ player.lastName }}</span>@if (pending.has(player.id)) {
           <small>Adding...</small>
         } @else if (player.alreadyAdded) { <small>Already Added</small>
+        } @else if (selected.has(player.id)) { <small>Selected</small>
         }</button>
       }
     </div>
   }
 </div>
+@if (selection) {
+  @if (browserPages > 1) {
+    <nav class="browser-pages" aria-label="Player directory pages">
+      <button mat-button type="button" [disabled]="browserPage === 1" (click)="browserPage = browserPage - 1; playerScroll.scrollTop = 0">Previous</button>
+      <span>Page {{ browserPage }} of {{ browserPages }}</span>
+      <button mat-button type="button" [disabled]="browserPage === browserPages" (click)="browserPage = browserPage + 1; playerScroll.scrollTop = 0">Next</button>
+    </nav>
+  }
+  <div class="browser-actions">
+    <button mat-button type="button" mat-dialog-close [disabled]="saving">Cancel</button>
+    <button mat-stroked-button type="button" [disabled]="!selected.size || saving" (click)="saveSelection(false)">{{ selection.recurring ? 'Add to Pickup Roster' : 'Add to Session' }}</button>
+    <button mat-flat-button color="primary" type="button" [disabled]="!selected.size || saving" (click)="saveSelection(true)">Add and Sign In</button>
+  </div>
+}

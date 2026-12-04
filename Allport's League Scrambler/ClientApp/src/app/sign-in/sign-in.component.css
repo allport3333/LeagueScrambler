@@ -159,6 +159,31 @@
 .pickup-sign-in-actions { align-items: end; }
 .pickup-sign-in-actions label { min-width: 0; max-width: 100%; margin: 0; }
 .pickup-sign-in-actions label select { min-width: 9rem; }
+.pickup-management-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
+.pickup-name-measure {
+    position: fixed;
+    top: 0;
+    visibility: hidden;
+    pointer-events: none;
+    font-weight: 650;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+}
+.pickup-entry-form { display: flex; flex-direction: column; min-height: 0; }
+.pickup-entry-form mat-dialog-actions { row-gap: .35rem; }
+.pickup-entry-form label { display: block; }
+.pickup-profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .5rem; }
+.pickup-matching-profiles { margin-block: .75rem; overflow-wrap: anywhere; }
+.pickup-matching-profiles legend { font-size: 1rem; font-weight: 650; }
+.pickup-matching-profiles label { display: flex; align-items: baseline; gap: .5rem; padding-block: .25rem; }
+.pickup-entry-error { color: var(--hub-loss-text, #812c3b); margin-block: .5rem; }
+.pickup-request { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; padding: .4rem 0; }
+.pickup-request span { overflow-wrap: anywhere; min-width: 0; }
+.pickup-request > div { display: flex; gap: .3rem; }
+@media (max-width: 650px) {
+    .pickup-management-buttons { flex-basis: 100%; }
+    .pickup-entry-form input, .pickup-entry-form select { font-size: 1rem; }
+}
 .pickup-player-mode .player-mode-body {
     grid-template-columns: minmax(0, 3fr) minmax(14.5rem, 1fr);
     grid-template-rows: minmax(0, 1fr);

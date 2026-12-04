@@ -46,20 +46,24 @@
           </select></label>
           <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing" (click)="loadAttendance()">Refresh Attendance</button>
           @if (!isSignInLocked) {
-            <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing || !!attendanceError"
-              (click)="pickupGuestOpen = !pickupGuestOpen" [attr.aria-expanded]="pickupGuestOpen">Add Walk-In Guest</button>
+            <div class="pickup-management-buttons" role="group" aria-label="Pickup player management">
+              <button mat-stroked-button type="button" [disabled]="!canManagePickupPlayers"
+                aria-haspopup="dialog" (click)="openPickupPlayerDialog('existing', $event)">Add Existing Players</button>
+              <button mat-stroked-button type="button" [disabled]="!canManagePickupPlayers"
+                aria-haspopup="dialog" (click)="openPickupPlayerDialog('profile', $event)">Create New Player</button>
+              <button mat-stroked-button type="button" [disabled]="!canManagePickupPlayers"
+                aria-haspopup="dialog" (click)="openPickupPlayerDialog('guest', $event)">Add Walk-In Guest</button>
+              @if (pickupAttendance.requests.length) {
+                <button mat-stroked-button type="button" [disabled]="!canManagePickupPlayers"
+                  aria-haspopup="dialog" (click)="openPickupPlayerDialog('requests', $event)">Requests to Play ({{ pickupAttendance.requests.length }})</button>
+              }
+            </div>
             @if (!pickupAttendance.seriesId && !pickupAttendance.checkedInOnly) {
               <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing || !!attendanceError"
                 (click)="changePickupAttendance({checkedInOnly: true})">Use Checked-In Players Only</button>
             }
           }
         </div>
-        @if (pickupGuestOpen && !isSignInLocked) {
-          <form class="sign-in-toolbar pickup-sign-in-actions" (ngSubmit)="changePickupAttendance({}, pickupGuest.trim())">
-            <label>Guest name<input name="guestName" class="form-control" maxlength="100" [(ngModel)]="pickupGuest" required></label>
-            <button mat-flat-button color="primary" type="submit" [disabled]="signingIn || pickupRefreshing || !pickupGuest.trim()">Add and Sign In</button>
-          </form>
-        }
         @if (pickupFeedback || signingIn) { <p class="text-center" role="status">{{ signingIn ? 'Saving attendance…' : pickupFeedback }}</p> }
       }
       <div class="player-mode-body">
@@ -73,6 +77,7 @@
             </div>
           </div>
           <div class="roster-space" #rosterSpace aria-label="Players">
+            @if (pickupId) { <div #pickupNameMeasure class="pickup-name-measure" aria-hidden="true"></div> }
             <div class="roster-grid" [style.--columns]="rosterColumns" [style.--tile-height.px]="rosterTileHeight" [style.--tile-font.px]="rosterFont">
               @for (player of pageRoster; track player.id) {
                 <button type="button" class="roster-tile" [class.male]="player.gender === 'Male'"
@@ -280,6 +285,101 @@
 <ng-template #attendanceStatus>
   <span class="attendance-sync" role="status">{{ connectionStatus }}</span>
   <button mat-button type="button" (click)="queueRefresh()" [disabled]="signingIn || bulkBusy">{{ wizardNight ? 'Refresh Sign Ins' : 'Refresh Now' }}</button>
+</ng-template>
+
+<ng-template #pickupEntryDialog>
+  <h2 mat-dialog-title>{{ pickupEntryKind === 'guest' ? 'Add Walk-In Guest' : 'Create New Player' }}</h2>
+  <form class="pickup-entry-form" (ngSubmit)="submitPickupEntry(true)">
+    <mat-dialog-content>
+      @if (pickupEntryKind === 'guest') {
+        <label>Guest name
+          <input name="guestName" class="form-control" maxlength="100" [(ngModel)]="pickupGuest" (ngModelChange)="clearPickupProfileMatches()"
+            required [disabled]="pickupEntryBusy">
+        </label>
+      } @else {
+        <div class="pickup-profile-fields">
+          <label>First name
+            <input name="firstName" class="form-control" maxlength="45" [(ngModel)]="pickupProfile.firstName"
+              (ngModelChange)="clearPickupProfileMatches()" required [disabled]="pickupEntryBusy">
+          </label>
+          <label>Last name
+            <input name="lastName" class="form-control" maxlength="45" [(ngModel)]="pickupProfile.lastName"
+              (ngModelChange)="clearPickupProfileMatches()" required [disabled]="pickupEntryBusy">
+          </label>
+          <label>Gender
+            <select name="gender" class="form-control" [(ngModel)]="pickupProfile.gender" required [disabled]="pickupEntryBusy">
+              <option value="">Choose gender</option>
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Unspecified">Unspecified</option>
+            </select>
+          </label>
+        </div>
+        @if (pickupProfileMatches.length) {
+          <fieldset class="pickup-matching-profiles">
+            <legend>Matching player profiles</legend>
+            @for (player of pickupProfileMatches; track player.id) {
+              <label>
+                <input type="radio" name="pickupMatch" [(ngModel)]="pickupProfileChoice" [value]="player.id" [disabled]="pickupEntryBusy">
+                <span>{{ player.firstName }} {{ player.lastName }} &middot; {{ player.gender || 'Unspecified' }} &middot; ID {{ player.id }}</span>
+              </label>
+            }
+            <label>
+              <input type="radio" name="pickupMatch" [(ngModel)]="pickupProfileChoice" value="separate" [disabled]="pickupEntryBusy">
+              Create a different player with this name
+            </label>
+          </fieldset>
+        }
+      }
+      @if (pickupEntryError) {
+        <p class="pickup-entry-error" role="alert">{{ pickupEntryError }}</p>
+      }
+      @if (pickupPendingGuest) {
+        <button mat-stroked-button type="button" [disabled]="pickupEntryBusy"
+          (click)="decidePickupRequest(pickupPendingGuest.id, true)">Approve Guest Request</button>
+      }
+    </mat-dialog-content>
+    <mat-dialog-actions align="center">
+      <button mat-button type="button" mat-dialog-close [disabled]="pickupEntryBusy">Cancel</button>
+      @if (pickupEntryKind === 'profile') {
+        <button mat-stroked-button type="button" [disabled]="!pickupEntryValid || pickupEntryBusy" (click)="submitPickupEntry(false)">
+          {{ pickupProfileChoice && pickupProfileChoice !== 'separate' ? (pickupAttendance.seriesId ? 'Add to Pickup Roster' : 'Add to Session')
+            : (pickupAttendance.seriesId ? 'Create and Add to Pickup' : 'Create and Add to Session') }}
+        </button>
+      }
+      <button mat-flat-button color="primary" type="submit" [disabled]="!pickupEntryValid || pickupEntryBusy">
+        {{ pickupEntryKind === 'guest' || (pickupProfileChoice && pickupProfileChoice !== 'separate') ? 'Add and Sign In' : 'Create and Sign In' }}
+      </button>
+    </mat-dialog-actions>
+  </form>
+</ng-template>
+
+<ng-template #pickupRequestsDialog>
+  <h2 mat-dialog-title>Requests to Play</h2>
+  <mat-dialog-content>
+    @for (request of pickupAttendance.requests; track request.id) {
+      <div class="pickup-request">
+        <span>{{ request.name }}</span>
+        <div>
+          <button mat-button type="button" [disabled]="pickupEntryBusy" (click)="decidePickupRequest(request.id, false, true)"
+            [attr.aria-label]="'Decline ' + request.name">Decline</button>
+          <button mat-stroked-button type="button" [disabled]="pickupEntryBusy" (click)="decidePickupRequest(request.id, true, true)"
+            [attr.aria-label]="'Approve ' + request.name">Approve</button>
+        </div>
+      </div>
+    } @empty {
+      <p>No pending requests.</p>
+    }
+    @if (pickupEntryError || attendanceError) {
+      <p class="pickup-entry-error" role="alert">{{ pickupEntryError || attendanceError }}</p>
+    }
+    @if (attendanceError) {
+      <button mat-button type="button" (click)="loadAttendance()">Retry Attendance</button>
+    }
+  </mat-dialog-content>
+  <mat-dialog-actions align="center">
+    <button mat-button type="button" mat-dialog-close [disabled]="pickupEntryBusy">Close</button>
+  </mat-dialog-actions>
 </ng-template>
 
 <ng-template #signedInList>

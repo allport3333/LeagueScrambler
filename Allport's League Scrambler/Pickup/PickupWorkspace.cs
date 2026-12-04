@@ -71,14 +71,14 @@ public sealed partial class PickupController
     }
 
     [Authorize, HttpGet("sessions/{id:guid}/player-options")]
-    public async Task<IActionResult> PlayerOptions(Guid id)
+    public async Task<IActionResult> PlayerOptions(Guid id, bool rosterOnly = false)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
         var session = await db.PickupSessions.FindAsync(id);
-        if (session == null || !IsOwner(session)) return NotFound();
+        if (session == null || !(rosterOnly ? CanManageSignIn(session) : IsOwner(session))) return NotFound();
         var roster = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == id)
-            .Select(row => new { row.PlayerId, row.AccountId, row.State, row.Playing, row.SeriesRsvp }).ToListAsync();
+            .Select(row => new { row.PlayerId, row.AccountId, row.State, row.Playing, row.SeriesRsvp, row.Name }).ToListAsync();
         var unavailable = roster.Where(row => row.PlayerId.HasValue && (row.State != RegistrationState.Confirmed ||
             (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)))).Select(row => row.PlayerId.Value).ToHashSet();
         var registeredAccounts = roster.Where(row => row.AccountId.HasValue).ToLookup(row => row.AccountId.Value);
@@ -95,8 +95,11 @@ public sealed partial class PickupController
             : new HashSet<int>();
         var players = await db.Players.AsNoTracking().OrderBy(p => p.LastName).ThenBy(p => p.FirstName).ThenBy(p => p.Id)
             .Select(p => new { p.Id, p.FirstName, p.LastName, p.Gender }).ToListAsync();
-        return Ok(new { players = players.OrderByDescending(p => seriesRoster.Contains(p.Id)).Select(p =>
-            new { p.Id, p.FirstName, p.LastName, alreadyAdded = unavailable.Contains(p.Id),
+        var aliases = roster.Where(row => row.PlayerId.HasValue).ToLookup(row => row.PlayerId.Value, row => row.Name);
+        return Ok(new { players = players.Where(p => !rosterOnly || !seriesRoster.Contains(p.Id) &&
+                !unavailable.Contains(p.Id) && (session.SeriesId.HasValue || !aliases.Contains(p.Id)))
+            .OrderByDescending(p => seriesRoster.Contains(p.Id)).Select(p =>
+            new { p.Id, p.FirstName, p.LastName, displayName = aliases[p.Id].FirstOrDefault(), alreadyAdded = unavailable.Contains(p.Id),
                 isMale = string.Equals(p.Gender, "Male", StringComparison.OrdinalIgnoreCase) ? (bool?)true
                     : string.Equals(p.Gender, "Female", StringComparison.OrdinalIgnoreCase) ? false : null }) });
     }
@@ -153,11 +156,12 @@ public sealed partial class PickupController
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
         var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
-        if (!IsOwner(session)) return NotFound();
+        if (session == null || !CanManageSignIn(session)) return NotFound();
         var roster = await Roster(db, id);
         return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.State, session.AttendanceVersion, session.CheckedInOnly,
             invitationOpen = session.Visibility != SessionVisibility.Private && await SessionSignupOpen(db, session),
             Locked = session.State is not (SessionState.Published or SessionState.InProgress),
+            Requests = roster.Where(row => row.State == RegistrationState.PendingApproval).Select(row => new { row.Id, row.Name }),
             Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
                 new { row.Id, row.Name, row.Gender, Present = Eligible(session, row) }) });
     }
@@ -177,55 +181,28 @@ public sealed partial class PickupController
         var player = await db.PickupRegistrations.SingleOrDefaultAsync(row => row.Id == input.PlayerId &&
             row.SessionId == id && row.State == RegistrationState.Confirmed);
         if (player == null) return NotFound();
+        if (input.Present && !IsPlaying(session, player.Playing, player.SeriesRsvp))
+        {
+            if (await FindGuestConflict(db, session, player.Name, player.Id) is { } conflict) return conflict;
+            if (session.SeriesId.HasValue && await IsFull(db, session)) return ConflictMessage("This session is full.");
+        }
         player.Playing = input.Present;
         return NoContent();
-    });
+    }, allowSignInAdmin: true);
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/players")]
     public Task<IActionResult> AddPlayers(Guid id, PlayerInput input) => Operate(id, async (db, session) =>
     {
         if (input.AttendanceVersion.HasValue && input.AttendanceVersion != session.AttendanceVersion)
-            return ConflictMessage("Attendance changed. Review the current list before adding a player.");
+            return SignInChanged();
         var ids = input.PlayerIds ?? [];
-        var guestName = input.GuestName?.Trim();
+        var guestName = NormalizeGuestName(input.GuestName ?? "");
         if (ids.Length > 80 || ids.Distinct().Count() != ids.Length || (ids.Length == 0 && string.IsNullOrEmpty(guestName)))
             return Invalid("Choose players or enter a walk-in guest name.");
         var known = await db.Players.Where(p => ids.Contains(p.Id)).ToListAsync();
         if (known.Count != ids.Length) return Invalid("One or more players no longer exist.");
-        var existing = await db.PickupRegistrations.Where(r => r.SessionId == id).ToListAsync();
-        var accounts = await db.UsersPlayer.Where(u => ids.Contains(u.PlayerId)).Join(db.Users, u => u.UserId, a => a.UserId,
-            (u, a) => new { u.PlayerId, u.UserId, a.Email }).ToListAsync();
-        var additions = new List<PickupRegistration>();
-        foreach (var player in known)
-        {
-            var linked = accounts.Where(a => a.PlayerId == player.Id).ToArray();
-            var matches = existing.Where(r => r.PlayerId == player.Id || linked.Any(a => r.AccountId == a.UserId)).ToArray();
-            if (matches.Length == 1 && matches[0].PlayerId == player.Id && matches[0].State == RegistrationState.Confirmed)
-            {
-                matches[0].Playing = true;
-                continue;
-            }
-            if (matches.Length != 0)
-                return ConflictMessage("A selected player already has a registration. Refresh the player list.");
-            var account = linked.Length == 1 ? linked[0] : null;
-            var key = string.IsNullOrWhiteSpace(account?.Email) ? Hash(Guid.NewGuid().ToString()) : EmailKey(account.Email);
-            if (existing.Any(r => r.EmailKey == key) || additions.Any(r => r.EmailKey == key || account != null && r.AccountId == account.UserId))
-                return ConflictMessage("A selected player's account already has a registration.");
-            var addition = NewPlayer(id, (player.FirstName + " " + player.LastName).Trim(), key, player.Id, account?.UserId);
-            addition.Playing = true;
-            additions.Add(addition);
-        }
-        if (!string.IsNullOrEmpty(guestName))
-        {
-            var guest = NewPlayer(id, guestName, Hash(Guid.NewGuid().ToString()), null, null);
-            guest.Playing = true;
-            additions.Add(guest);
-        }
-        if (session.Capacity is { } limit && existing.Count(r => r.State == RegistrationState.Confirmed) + additions.Count > limit)
-            return ConflictMessage("There are not enough available spots.");
-        db.PickupRegistrations.AddRange(additions);
-        return NoContent();
-    });
+        return await AddDatedPlayers(db, session, known, signIn: true, guestName: guestName);
+    }, allowSignInAdmin: true);
 
     [Authorize, SameOrigin, HttpPut("sessions/{id:guid}/attendance")]
     public Task<IActionResult> Attendance(Guid id, AttendanceInput input) => Operate(id, async (db, session) =>
@@ -382,8 +359,8 @@ public sealed partial class PickupController
         return NoContent();
     });
 
-    private Task<IActionResult> Operate(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> action) =>
-        WithSession(id, (db, session) => !IsOwner(session) ? Task.FromResult<IActionResult>(NotFound())
+    private Task<IActionResult> Operate(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> action, bool allowSignInAdmin = false) =>
+        WithSession(id, (db, session) => !(allowSignInAdmin ? CanManageSignIn(session) : IsOwner(session)) ? Task.FromResult<IActionResult>(NotFound())
             : session.State is not (SessionState.Published or SessionState.InProgress)
                 ? Task.FromResult(ConflictMessage("This session is read only.")) : action(db, session));
 

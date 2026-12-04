@@ -1,8 +1,8 @@
 import { Location } from '@angular/common';
-import { Component, inject, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { afterNextRender, Component, inject, Injector, Input, Output, EventEmitter, DestroyRef, OnInit, ViewChild, ElementRef, NgZone, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { backgroundPageRequest, PageReadiness } from '../page-readiness';
-import { BehaviorSubject, combineLatest, firstValueFrom, forkJoin, fromEvent, interval, of, Subscription, switchMap } from 'rxjs';
+import { BehaviorSubject, combineLatest, firstValueFrom, forkJoin, fromEvent, interval, of, Subscription, switchMap, timeout } from 'rxjs';
 import { AttendanceLive } from './attendance-live.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialogRef, MatDialog } from '@angular/material/dialog';
@@ -20,6 +20,7 @@ import { LoginService } from '../services/login.service';
 import { LeagueService } from '../services/league.service';
 import { AuthService } from '../auth.service';
 import { pickupState } from '../pickup-session-state';
+import { ExistingPlayerBrowserComponent, PickupPlayerBrowser, PickupBrowserPlayer, PickupPendingRequest } from '../league-management/existing-player-browser.component';
 
 interface PickupAttendance {
     name: string;
@@ -30,6 +31,7 @@ interface PickupAttendance {
     checkedInOnly: boolean;
     locked: boolean;
     invitationOpen: boolean;
+    requests: PickupPendingRequest[];
     players: {id: string; name: string; gender: string | null; present: boolean}[];
 }
 
@@ -54,6 +56,9 @@ interface BulkAttendancePreview {
 export class SignInComponent implements OnInit {
     @ViewChild('bulkDialog', { static: true }) bulkDialog!: TemplateRef<unknown>;
     @ViewChild('confirmationDialog', { static: true }) confirmationDialog!: TemplateRef<any>;
+    @ViewChild('pickupEntryDialog', { static: true }) pickupEntryDialog!: TemplateRef<unknown>;
+    @ViewChild('pickupRequestsDialog', { static: true }) pickupRequestsDialog!: TemplateRef<unknown>;
+    @ViewChild('pickupNameMeasure') private pickupNameMeasure?: ElementRef<HTMLDivElement>;
     dialogRef!: MatDialogRef<any>;
     playerId: number | null = null;
     leaguesAvailable: Leagues[] = []; // Available leagues
@@ -77,8 +82,16 @@ export class SignInComponent implements OnInit {
     pickupAttendance?: PickupAttendance;
     readonly pickupState = pickupState;
     pickupGender = '';
-    pickupGuestOpen = false;
+    private pickupDialogRef?: MatDialogRef<unknown>;
+    pickupEntryKind: 'profile' | 'guest' = 'guest';
     pickupGuest = '';
+    pickupProfile = {firstName: '', lastName: '', gender: ''};
+    private pickupProfileRequestId = '';
+    pickupProfileMatches: {id: number; firstName: string; lastName: string; gender: string}[] = [];
+    pickupProfileChoice: number | 'separate' | null = null;
+    pickupEntryError = '';
+    pickupPendingGuest?: PickupPendingRequest;
+    pickupEntryBusy = false;
     pickupFeedback = '';
     pickupRefreshing = false;
     // Only the occurrence's registration UUID is sent to Pickup. Tile numbers are display keys.
@@ -88,6 +101,7 @@ export class SignInComponent implements OnInit {
     calendar?: {today: string; dates: string[]};
     selectedDate = '';
     private readonly pageReadiness = inject(PageReadiness);
+    private readonly injector = inject(Injector);
 
     selectAttendanceDate(date: string): void {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || this.signingIn || this.bulkBusy || this.savingSignInMode) return;
@@ -157,6 +171,7 @@ export class SignInComponent implements OnInit {
             this.signInNotice?.dismiss();
             this.live.stop();
             this.resizeObserver?.disconnect();
+            this.pickupDialogRef?.close();
             clearTimeout(this.refreshTimer);
         });
     }
@@ -164,6 +179,10 @@ export class SignInComponent implements OnInit {
     ngOnInit() {
         if (this.pickupId) {
             void this.loadPickupAttendance();
+            void document.fonts.ready.then(() => {
+                if (!this.destroyRef.destroyed) this.fitRoster();
+            });
+            interval(10000).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => void this.pollPickupAttendance());
             return;
         }
         this.loadLeagues();
@@ -471,21 +490,7 @@ export class SignInComponent implements OnInit {
             const result = await firstValueFrom(this.http.get<PickupAttendance>(this.pickupSignInEndpoint)
                 .pipe(takeUntilDestroyed(this.destroyRef)));
             if (this.destroyRef.destroyed) return false;
-            this.pickupAttendance = result;
-            this.isSignInLocked = result.locked;
-            this.pickupRegistrationIds.clear();
-            const players = result.players.map((player, index) => {
-                const id = index + 1;
-                this.pickupRegistrationIds.set(id, player.id);
-                return {id, firstName: player.name, lastName: '', gender: player.gender, present: player.present};
-            });
-            this.players = players.filter(player => !player.present);
-            this.signedInPlayers = players.filter(player => player.present).map(player => ({
-                ...player, leagueId: 0, playerId: player.id, playerSignInId: player.id, dateTime: result.localDate
-            }));
-            this.maleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'male').length;
-            this.femaleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'female').length;
-            this.searchRoster(this.search);
+            this.applyPickupAttendance(result);
             return true;
         } catch (error) {
             if (!this.destroyRef.destroyed) {
@@ -500,31 +505,171 @@ export class SignInComponent implements OnInit {
         }
     }
 
-    private get pickupSignInEndpoint(): string { return '/api/pickup/sessions/' + this.pickupId + '/sign-in'; }
+    private applyPickupAttendance(result: PickupAttendance): void {
+        this.pickupAttendance = result;
+        this.isSignInLocked = result.locked;
+        this.pickupRegistrationIds.clear();
+        const players = result.players.map((player, index) => {
+            const id = index + 1;
+            this.pickupRegistrationIds.set(id, player.id);
+            return {id, firstName: player.name, lastName: '', gender: player.gender, present: player.present};
+        });
+        this.players = players.filter(player => !player.present);
+        this.signedInPlayers = players.filter(player => player.present).map(player => ({
+            ...player, leagueId: 0, playerId: player.id, playerSignInId: player.id, dateTime: result.localDate
+        }));
+        this.maleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'male').length;
+        this.femaleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'female').length;
+        this.searchRoster(this.search);
+    }
 
-    async changePickupAttendance(change: {playerId?: string; present?: boolean; checkedInOnly?: boolean}, guestName?: string): Promise<void> {
+    private async pollPickupAttendance(): Promise<void> {
+        if (!this.canPollPickup) return;
+        try {
+            const result = await firstValueFrom(this.http.get<PickupAttendance>(this.pickupSignInEndpoint,
+                {context: backgroundPageRequest()}).pipe(timeout(8000), takeUntilDestroyed(this.destroyRef)));
+            if (this.canPollPickup && result.attendanceVersion > this.pickupAttendance.attendanceVersion)
+                this.applyPickupAttendance(result);
+        } catch { /* The next poll or Refresh Attendance can recover. */ }
+    }
+
+    private get canPollPickup(): boolean {
+        return !!this.pickupAttendance && !document.hidden && !this.pickupDialogRef &&
+            !this.signingIn && !this.pickupRefreshing && !this.attendanceError;
+    }
+
+    private get pickupEndpoint(): string { return '/api/pickup/sessions/' + this.pickupId; }
+    private get pickupSignInEndpoint(): string { return this.pickupEndpoint + '/sign-in'; }
+
+    async changePickupAttendance(change: {playerId?: string; present?: boolean; checkedInOnly?: boolean}): Promise<void> {
         const state = this.pickupAttendance;
         if (!state || state.locked || this.signingIn || this.pickupRefreshing || this.attendanceError) return;
         this.signingIn = true;
         this.pickupFeedback = '';
         try {
-            const request = guestName
-                ? this.http.post('/api/pickup/sessions/' + this.pickupId + '/players',
-                    {guestName, attendanceVersion: state.attendanceVersion})
-                : this.http.put(this.pickupSignInEndpoint, {...change, version: state.attendanceVersion});
-            await firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)));
-            if (guestName) {
-                this.pickupGuest = '';
-                this.pickupGuestOpen = false;
-            }
+            await firstValueFrom(this.http.put(this.pickupSignInEndpoint, {...change, version: state.attendanceVersion})
+                .pipe(takeUntilDestroyed(this.destroyRef)));
             if (await this.loadPickupAttendance())
-                this.pickupFeedback = guestName ? 'Walk-in signed in.' : 'Attendance saved.';
+                this.pickupFeedback = 'Attendance saved.';
         } catch (error) {
             if (this.destroyRef.destroyed) return;
             if (error.status === 409 || error.status === 404) await this.loadPickupAttendance();
             this.pickupFeedback = error.error?.message || 'Could not save Pickup attendance. Try again.';
         } finally {
             this.signingIn = false;
+        }
+    }
+
+    get canManagePickupPlayers(): boolean {
+        return !!this.pickupAttendance && !this.isSignInLocked && !this.attendanceError &&
+            !this.signingIn && !this.pickupRefreshing;
+    }
+
+    openPickupPlayerDialog(kind: 'existing' | 'profile' | 'guest' | 'requests', event: Event): void {
+        if (!this.canManagePickupPlayers || this.pickupDialogRef) return;
+        const opener = event.currentTarget as HTMLElement;
+        const config = {maxWidth: 'calc(100vw - 1rem)', maxHeight: 'calc(100dvh - 1rem)', restoreFocus: false};
+        this.pickupEntryError = '';
+        this.pickupPendingGuest = undefined;
+        if (kind === 'existing') {
+            const pickup: PickupPlayerBrowser = {
+                load: () => this.http.get<{players: PickupBrowserPlayer[]}>(this.pickupEndpoint + '/player-options?rosterOnly=true'),
+                selection: {
+                    recurring: !!this.pickupAttendance.seriesId,
+                    save: (playerIds, signIn) => this.savePickupPlayers('/sign-in/players',
+                        {playerIds, signIn, version: this.pickupAttendance.attendanceVersion}),
+                    approve: async (id, keepOpen) => {
+                        await this.savePickupPlayers('/registrations/' + id, {approve: true});
+                        if (keepOpen) await this.loadPickupAttendance();
+                    }
+                }
+            };
+            this.pickupDialogRef = this.dialog.open(ExistingPlayerBrowserComponent, {...config, width: '44rem',
+                height: 'min(38rem, calc(100dvh - 1rem))', autoFocus: 'dialog',
+                data: {leagueName: this.pickupAttendance.name, pickup}});
+        } else if (kind === 'requests') {
+            this.pickupDialogRef = this.dialog.open(this.pickupRequestsDialog, {...config, width: '30rem'});
+        } else {
+            this.pickupEntryKind = kind;
+            this.pickupGuest = '';
+            this.pickupProfile = {firstName: '', lastName: '', gender: ''};
+            this.pickupProfileRequestId = kind === 'profile' ? crypto.randomUUID() : '';
+            this.clearPickupProfileMatches();
+            this.pickupDialogRef = this.dialog.open(this.pickupEntryDialog, {...config,
+                width: kind === 'profile' ? '33rem' : '26rem', autoFocus: 'input'});
+        }
+        this.pickupDialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(async saved => {
+            this.pickupDialogRef = undefined;
+            if (saved === true) await this.loadPickupAttendance();
+            if (this.destroyRef.destroyed) return;
+            afterNextRender(() => {
+                const target = opener.isConnected && !opener.matches(':disabled')
+                    ? opener : document.querySelector<HTMLButtonElement>('.pickup-sign-in-actions button');
+                target?.focus({preventScroll: true});
+            }, {injector: this.injector});
+        });
+    }
+
+    private async savePickupPlayers(path: string, data: object): Promise<unknown> {
+        try {
+            return await firstValueFrom(this.http.post(this.pickupEndpoint + path, data)
+                .pipe(timeout(20000), takeUntilDestroyed(this.destroyRef)));
+        } catch (error) {
+            if (error.error?.refreshAttendance) await this.loadPickupAttendance();
+            throw error;
+        }
+    }
+
+    clearPickupProfileMatches(): void {
+        this.pickupProfileMatches = [];
+        this.pickupProfileChoice = null;
+        this.pickupPendingGuest = undefined;
+        this.pickupEntryError = '';
+    }
+
+    get pickupEntryValid(): boolean {
+        if (this.pickupEntryKind === 'guest') return !!this.pickupGuest.trim();
+        if (typeof this.pickupProfileChoice === 'number') return true;
+        return !!(this.pickupProfile.firstName.trim() && this.pickupProfile.lastName.trim() && this.pickupProfile.gender &&
+            (!this.pickupProfileMatches.length || this.pickupProfileChoice === 'separate'));
+    }
+
+    async submitPickupEntry(signIn: boolean): Promise<void> {
+        if (!this.pickupEntryValid) return;
+        const version = this.pickupAttendance.attendanceVersion;
+        if (this.pickupEntryKind === 'guest') {
+            await this.submitPickupDialog('/players', {guestName: this.pickupGuest.trim(), attendanceVersion: version});
+        } else if (typeof this.pickupProfileChoice === 'number') {
+            await this.submitPickupDialog('/sign-in/players', {playerIds: [this.pickupProfileChoice], signIn, version});
+        } else {
+            await this.submitPickupDialog('/sign-in/profile', {...this.pickupProfile, signIn, version,
+                requestId: this.pickupProfileRequestId, reviewedMatches: this.pickupProfileMatches.map(player => player.id)});
+        }
+    }
+
+    async decidePickupRequest(id: string, approve: boolean, keepOpen = false): Promise<void> {
+        await this.submitPickupDialog('/registrations/' + id, {approve}, keepOpen);
+    }
+
+    private async submitPickupDialog(path: string, data: object, keepOpen = false): Promise<void> {
+        const ref = this.pickupDialogRef;
+        if (!ref || this.pickupEntryBusy) return;
+        this.pickupEntryBusy = ref.disableClose = true;
+        this.pickupEntryError = '';
+        this.pickupPendingGuest = undefined;
+        try {
+            await this.savePickupPlayers(path, data);
+            if (keepOpen) await this.loadPickupAttendance();
+            else ref.close(true);
+        } catch (error) {
+            if (error.error?.matches) {
+                this.pickupProfileMatches = error.error.matches;
+                this.pickupProfileChoice = null;
+            }
+            this.pickupPendingGuest = error.error?.pendingGuest;
+            this.pickupEntryError = error.error?.message || 'Could not save the player. Try again.';
+        } finally {
+            this.pickupEntryBusy = ref.disableClose = false;
         }
     }
 
@@ -758,8 +903,34 @@ export class SignInComponent implements OnInit {
             while (font > 16 && this.nameHeight(name, best.width, font, fontFamily) > best.height) font--;
             if (font !== this.rosterFont) overrides.set(this.visibleRoster[index].id, font);
         });
+        if (this.pickupNameMeasure) this.fitPickupNames(names, overrides, best.width, best.height);
         this.rosterNameFonts = overrides;
         this.rosterPage = Math.min(this.rosterPage, this.rosterPages);
+    }
+
+    private fitPickupNames(names: string[][], overrides: Map<number, number>, width: number, height: number): void {
+        const probe = this.pickupNameMeasure.nativeElement;
+        probe.style.width = Math.max(1, Math.floor(width - 14)) + 'px';
+        // Browser wrapping can use break points inside a name that the canvas estimate cannot see.
+        const samples = names.map((words, index) => {
+            const id = this.visibleRoster[index].id;
+            const font = overrides.get(id) ?? this.rosterFont;
+            const label = document.createElement('div');
+            label.textContent = words.join(' ');
+            label.style.fontSize = font + 'px';
+            return {id, label, font};
+        });
+        probe.replaceChildren(...samples.map(sample => sample.label));
+        let overflowing = samples;
+        while (overflowing.length) {
+            overflowing = overflowing.filter(sample => sample.font > 14 && sample.label.getBoundingClientRect().height > height - 14);
+            for (const sample of overflowing) {
+                sample.font--;
+                sample.label.style.fontSize = sample.font + 'px';
+                overrides.set(sample.id, sample.font);
+            }
+        }
+        probe.replaceChildren();
     }
 
     private nameHeight(words: string[], width: number, font: number, fontFamily: string): number {
