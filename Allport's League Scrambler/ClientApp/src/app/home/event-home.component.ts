@@ -6,6 +6,7 @@ import { catchError, forkJoin, map, Observable, of, startWith, switchMap, throwE
 import { Leagues } from '../data-models/leagues.model';
 import { EventFacilityComponent } from '../facilities/event-facility.component';
 import { calendarDayInZone, easternTimestamp, formatCalendarDate } from '../league-time';
+import { pickupSessionAction, pickupState } from '../pickup-session-state';
 
 interface TournamentHome {
     name: string; date?: string; location?: string; status?: string; participants: number; checkedIn?: number;
@@ -18,6 +19,7 @@ interface PickupSession {
     id: string; name: string; startsUtc: string; endsUtc: string; state: number; visibility: number; owner: boolean;
     confirmed: number; registration?: number; canReopen: boolean;
     hasStartTime?: boolean; localDate?: string;
+    seriesId?: string; registrationOpen?: boolean;
     venue: {name: string; city?: string; timeZone: string};
 }
 interface PickupBoard {
@@ -47,7 +49,6 @@ export class EventHomeComponent implements OnChanges, OnInit {
     @Input() pickupSession?: string;
     private readonly http = inject(HttpClient);
     view$: Observable<View>;
-    readonly sessionStates = ['Draft', 'Published', 'In Progress', 'Completed', 'Cancelled'];
     readonly registrationStates = ['Pending Verification', 'Pending Approval', 'Confirmed', 'Cancelled', 'Declined', 'Waitlisted', 'Offered'];
 
     ngOnChanges(): void { this.load(); }
@@ -68,10 +69,10 @@ export class EventHomeComponent implements OnChanges, OnInit {
 
     private pickupHome(): Observable<View> {
         const explicit = /^[a-f0-9-]{36}$/i.test(this.pickupSession ?? '') ? this.pickupSession : undefined;
-        const select = this.http.get<{id: string; owned: boolean}[]>('/api/pickup/selector').pipe(map(rows => {
+        const select = this.http.get<{id: string; owned: boolean; seriesId?: string}[]>('/api/pickup/selector').pipe(map(rows => {
             let remembered: string | null = null;
             try { remembered = sessionStorage.getItem('pickup-current-session'); } catch { /* Optional resume. */ }
-            return rows.find(row => row.owned && row.id === remembered)?.id
+            return rows.find(row => !row.seriesId && row.owned && row.id === remembered)?.id
                 ?? rows.find(row => row.owned)?.id ?? rows[0]?.id;
         }));
         return (explicit ? of(explicit) : select).pipe(switchMap(id => {
@@ -96,6 +97,9 @@ export class EventHomeComponent implements OnChanges, OnInit {
         return session.hasStartTime === false ? formatCalendarDate(session.localDate || calendarDayInZone(session.startsUtc, session.venue.timeZone)) :
             easternTimestamp(session.startsUtc);
     }
+
+    readonly pickupState = pickupState;
+    readonly pickupSessionAction = pickupSessionAction;
 
     assignment(workspace: PickupWorkspace) {
         const id = workspace.myRegistrationId;

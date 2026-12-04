@@ -33,7 +33,7 @@ function catalogReady() {
     });
 }
 
-async function withPickupTestHost(run, testAssembly = assembly) {
+async function withPickupTestHost(run, testAssembly = assembly, testUtc) {
     if ((await Promise.all(['127.0.0.1', '::1'].map(isListening))).some(Boolean))
         throw new Error('Port 5003 is already in use. The test did not start or stop any host.');
 
@@ -52,6 +52,7 @@ async function withPickupTestHost(run, testAssembly = assembly) {
         Logging__LogLevel__Default: 'Warning',
         'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information'
     });
+    if (testUtc) env.LEAGUE_HUB_PICKUP_TEST_UTC = testUtc;
 
     assert(existsSync(testAssembly), "Build the selected disposable test host first.");
     let owned;
@@ -114,8 +115,9 @@ async function withPickupTestHost(run, testAssembly = assembly) {
         }
 
         await startHost();
-        return await run(origin, async () => {
+        return await run(origin, async utc => {
             await stopAndWait();
+            if (utc) env.LEAGUE_HUB_PICKUP_TEST_UTC = utc;
             await startHost();
         });
     } finally {

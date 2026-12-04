@@ -62,7 +62,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             location?.Length > 120 || skill?.Length > 40 || sport?.Length > 40 ||
             ((latitude.HasValue || longitude.HasValue) && !PickupLocations.ValidPoint(latitude, longitude))) return BadRequest();
         await using var db = new DataContext();
-        var now = DateTimeOffset.UtcNow;
+        var now = PickupEnvironment.UtcNow;
         var through = now.AddDays(days);
         var sessions = db.PickupSessions.AsNoTracking()
             .Where(s => s.Visibility == SessionVisibility.Public &&
@@ -70,16 +70,19 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         var publicSessions = sessions;
         if (!string.IsNullOrWhiteSpace(sport)) sessions = sessions.Where(s => s.Sport == sport);
         if (!string.IsNullOrWhiteSpace(skill)) sessions = sessions.Where(s => s.Skill == skill);
-        if (playing) sessions = sessions.Where(s => s.State == SessionState.InProgress || s.StartsUtc <= now);
+        if (playing) sessions = sessions.Where(s => s.State == SessionState.InProgress || s.SeriesId == null && s.StartsUtc <= now);
         if (date is { } day) sessions = sessions.Where(s => s.LocalDate <= day);
         var candidates = await sessions.Select(s => new {
-            s.Id, s.Name, s.Sport, s.Skill, s.StartsUtc, s.EndsUtc, s.DeadlineUtc, s.State, s.Capacity, s.VenueId, s.LocalDate, s.SeriesDefaultsJson,
+            Session = s, s.Id, s.Name, s.Sport, s.Skill, s.StartsUtc, s.EndsUtc, s.Capacity, s.VenueId, s.LocalDate, s.SeriesDefaultsJson, s.SeriesId,
             venue = s.Venue.Name ?? "", City = s.Venue.City ?? "", Region = s.Venue.Region ?? "", PostalCode = s.Venue.PostalCode ?? "",
             Country = s.Venue.Country ?? "", TimeZone = s.Venue.TimeZone ?? "America/Detroit",
             s.Venue.Latitude, s.Venue.Longitude,
             approximateCoordinates = db.FacilityProfiles.Any(p => p.VenueId == s.VenueId && p.ApproximateCoordinates),
-            confirmed = db.PickupRegistrations.Count(r => r.SessionId == s.Id && r.State == RegistrationState.Confirmed)
+            confirmed = db.PickupRegistrations.Count(r => r.SessionId == s.Id && r.State == RegistrationState.Confirmed &&
+                (s.SeriesId == null || (r.Playing ?? (r.SeriesRsvp || !s.CheckedInOnly))))
         }).ToListAsync();
+        var seriesIds = candidates.Where(row => row.SeriesId.HasValue).Select(row => row.SeriesId.Value).Distinct().ToArray();
+        var series = await db.PickupSeries.AsNoTracking().Where(row => seriesIds.Contains(row.Id)).ToDictionaryAsync(row => row.Id);
         var near = PickupLocations.Resolve(location, latitude.HasValue ? new PickupLocations.Point(latitude.Value, longitude.Value) : null);
         if (!near.Known && near.State.Length == 0 && !string.IsNullOrWhiteSpace(location))
         {
@@ -110,12 +113,17 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 return BadRequest(new { field = "location", message = "Location not recognized. Try a city and state, ZIP code, or facility name." });
         }
         var result = matches.Where(entry => !date.HasValue || IncludesLocalDate(entry.row.StartsUtc, entry.row.EndsUtc, entry.row.TimeZone, date.Value))
-            .Select(entry => new {
-                s = entry.row, entry.match,
-                rank = entry.row.State == SessionState.InProgress || entry.row.StartsUtc <= now ? 0
-                    : entry.row.StartsUtc <= now.AddHours(2) ? 1 : 2,
-                open = (entry.row.DeadlineUtc ?? entry.row.StartsUtc) > now
+            .Select(entry => {
+                var row = entry.row;
+                var state = row.Session.State;
+                return new { s = row, entry.match, state,
+                    rank = state == SessionState.InProgress && (row.SeriesId == null || row.StartsUtc <= now) ||
+                        row.SeriesId == null && row.StartsUtc <= now ? 0
+                        : row.StartsUtc <= now.AddHours(2) ? 1 : 2,
+                    open = row.SeriesId is Guid id ? SeriesSignupOpen(series.GetValueOrDefault(id), row.Session) : RegistrationOpen(row.Session)
+                };
             })
+            .Where(entry => !playing || entry.rank == 0)
             .Where(entry => !available || (entry.open && (entry.s.Capacity == null || entry.s.confirmed < entry.s.Capacity)))
             .OrderBy(entry => entry.rank).ThenBy(entry => entry.match.MissingState)
             .ThenBy(entry => entry.rank == 0 ? entry.match.Miles ?? double.MaxValue : 0)
@@ -127,8 +135,9 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 var label = PickupLocations.Display(entry.s.City, entry.s.Region, entry.s.PostalCode, entry.s.Country);
                 return new {
                     entry.s.Id, entry.s.Name, entry.s.Sport, entry.s.Skill, entry.s.venue, entry.s.VenueId, entry.s.City, entry.s.Region,
-                    entry.s.PostalCode, entry.s.TimeZone, entry.s.StartsUtc, entry.s.EndsUtc, entry.s.State, entry.s.Capacity,
+                    entry.s.PostalCode, entry.s.TimeZone, entry.s.StartsUtc, entry.s.EndsUtc, entry.state, entry.s.Capacity, entry.s.SeriesId,
                     entry.s.LocalDate, hasStartTime = HasScheduledStart(entry.s.SeriesDefaultsJson),
+                    seriesName = entry.s.SeriesId is Guid id ? series.GetValueOrDefault(id)?.Name : null,
                     entry.s.confirmed, registrationOpen = entry.open, timing = entry.rank, distanceMiles = entry.match.Miles,
                     approximateLocation = entry.match.Approximate || entry.s.approximateCoordinates, locationUnconfirmed = entry.match.MissingState,
                     displayCity = label.City, displayRegion = label.Region
@@ -153,14 +162,17 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end.AddTicks(-1), zone).DateTime) >= date;
     }
 
-    [Authorize, HttpGet("mine")]
+    [Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("mine")]
     public async Task<IActionResult> Mine()
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
         await using var db = new DataContext();
         return Ok(await Cards(db, db.PickupSessions.AsNoTracking().Include(s => s.Venue)
-            .Where(s => s.OrganizerId == account || db.PickupRegistrations.Any(r => r.SessionId == s.Id && r.AccountId == account))
+            .Where(s => s.OrganizerId == account || s.SeriesId.HasValue &&
+                db.PickupSeriesManagers.Any(r => r.SeriesId == s.SeriesId && r.AccountId == account) ||
+                db.PickupRegistrations.Any(r => r.SessionId == s.Id && r.AccountId == account &&
+                    (s.SeriesId == null || r.Playing == true || r.SeriesRsvp || r.State != RegistrationState.Confirmed)))
             .OrderByDescending(s => s.StartsUtc).Take(100)));
     }
 
@@ -188,6 +200,10 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         var organizer = await db.Users.Where(u => u.UserId == session.OrganizerId)
             .Select(u => u.FirstName + " " + u.LastName).SingleAsync();
         var snapshot = Snapshot(session);
+        var futureOccurrence = owner && session.SeriesId.HasValue && IsFutureOccurrence(session);
+        var removalReason = futureOccurrence ? await RemovalBlock(db, session) : null;
+        var earlyStart = owner && session.SeriesId.HasValue && session.State == SessionState.InProgress;
+        var hasScores = earlyStart && await HasRecordedPlay(db, id);
         return Ok(new {
             session.Id, session.Name, session.Sport, session.SeriesId, hasStartTime = snapshot?.HasStartTime ?? true,
             Venue = session.Venue != null ? PresentVenue(session.Venue) : new { Name = "", TimeZone = snapshot?.TimeZone ?? "America/Detroit" },
@@ -195,8 +211,12 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             directoryVisible = session.VenueId.HasValue && (await db.FacilityProfiles.AnyAsync(p => p.VenueId == session.VenueId) ||
                 await db.PickupSessions.AnyAsync(s => s.VenueId == session.VenueId && s.Visibility == SessionVisibility.Public &&
                     (s.State == SessionState.Published || s.State == SessionState.InProgress) && s.EndsUtc > DateTimeOffset.UtcNow)),
-            session.LocalDate, session.Description, session.Skill, session.Capacity, session.Visibility, session.State,
+            session.LocalDate, session.Description, session.Skill, session.Capacity, session.Visibility,
+            session.State,
             session.ApprovalRequired, organizer, owner, canReopen = CanReopen(session), canDelete = CanDelete(session),
+            canRemoveOccurrence = futureOccurrence && removalReason == null, occurrenceRemovalReason = removalReason,
+            canReturnToOpen = earlyStart && !hasScores,
+            returnToOpenReason = hasScores ? "This occurrence has recorded scores. Continue the session to work with its results." : null,
             organizerNotes = owner ? session.OrganizerNotes : null,
             confirmed = await Confirmed(db, session),
             registrationOpen,
@@ -242,13 +262,16 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     });
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/cancel")]
-    public Task<IActionResult> CancelSession(Guid id) => WithSession(id, (db, session) =>
+    public Task<IActionResult> CancelSession(Guid id, int? attendanceVersion) => WithSession(id, (db, session) =>
     {
         if (!IsOwner(session)) return Task.FromResult<IActionResult>(NotFound());
         if (session.State == SessionState.Completed) return Task.FromResult<IActionResult>(ConflictMessage("Completed sessions are retained."));
+        if (session.SeriesId.HasValue && session.State == SessionState.Cancelled) return Task.FromResult<IActionResult>(NoContent());
+        if (IsStaleOccurrence(session, attendanceVersion)) return Task.FromResult(OccurrenceChanged());
+        RecordOccurrenceLifecycle(session);
         session.State = SessionState.Cancelled;
         return Task.FromResult<IActionResult>(NoContent());
-    });
+    }, lockSeries: true, attendanceChangesOnly: true);
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/join")]
     public Task<IActionResult> Join(Guid id, bool waitlist = false) => WithSession(id, async (db, session) =>
@@ -425,7 +448,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session.SeriesId.HasValue && row?.SeriesRsvp == true) return await ChangeSeriesRsvp(db, session, false);
         if (!CanRead(session, row)) return NotFound();
         if (row == null) return NotFound();
-        if (session.EndsUtc <= DateTimeOffset.UtcNow || session.State is SessionState.Completed or SessionState.Cancelled)
+        if (session.EndsUtc <= PickupEnvironment.UtcNow || session.State is SessionState.Completed or SessionState.Cancelled)
             return ConflictMessage("Past registrations are preserved.");
         var confirmed = row.State == RegistrationState.Confirmed && (!session.SeriesId.HasValue || IsPlaying(session, row.Playing, row.SeriesRsvp));
         if (row.State is RegistrationState.Confirmed or RegistrationState.PendingApproval or RegistrationState.Waitlisted or RegistrationState.Offered)
@@ -470,8 +493,13 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session == null) return NotFound();
         var result = await work(db, session);
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
-        if (db.Entry(session).State != EntityState.Deleted && (!attendanceChangesOnly || db.ChangeTracker.HasChanges()))
-            session.AttendanceVersion++;
+        if (db.Entry(session).State != EntityState.Deleted)
+        {
+            if (session.SeriesId.HasValue && db.ChangeTracker.Entries<PickupRegistration>()
+                .Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+                RecordOccurrenceAttendance(session);
+            if (!attendanceChangesOnly || db.ChangeTracker.HasChanges()) session.AttendanceVersion++;
+        }
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return result;
@@ -551,14 +579,26 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     private bool CanRead(PickupSession s) => s != null && (IsOwner(s) || CanReopen(s) ||
         (s.Visibility != SessionVisibility.Private && s.State != SessionState.Draft));
 
-    private static async Task<List<object>> Cards(DataContext db, IQueryable<PickupSession> sessions) =>
-        (await sessions.Select(s => new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill, s.LocalDate, s.SeriesDefaultsJson,
-            venue = s.Venue.Name, s.Venue.City, s.Venue.Region, s.Venue.TimeZone, s.Capacity, s.State,
-            confirmed = db.PickupRegistrations.Count(r => r.SessionId == s.Id && r.State == RegistrationState.Confirmed)
-        }).ToListAsync()).Select(s => (object)new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill, s.LocalDate,
-            s.venue, s.City, s.Region, s.TimeZone, s.Capacity, s.State, s.confirmed,
-            hasStartTime = HasScheduledStart(s.SeriesDefaultsJson)
+    private static async Task<List<object>> Cards(DataContext db, IQueryable<PickupSession> sessions)
+    {
+        var rows = await OccurrenceRows(db, sessions).Select(row => new { row.Session, row.Playing, row.GameSets,
+            Confirmed = row.Session.SeriesId.HasValue ? row.Playing : db.PickupRegistrations.Count(r =>
+                r.SessionId == row.Session.Id && r.State == RegistrationState.Confirmed) }).ToListAsync();
+        var ids = rows.Where(row => row.Session.SeriesId.HasValue).Select(row => row.Session.SeriesId.Value).Distinct().ToArray();
+        var series = await db.PickupSeries.AsNoTracking().Where(row => ids.Contains(row.Id)).ToDictionaryAsync(row => row.Id);
+        return rows.Select(row =>
+        {
+            var s = row.Session;
+            var recurring = s.SeriesId.HasValue ? series.GetValueOrDefault(s.SeriesId.Value) : null;
+            return (object)new { s.Id, s.Name, s.Sport, s.StartsUtc, s.EndsUtc, s.Skill, s.LocalDate, s.SeriesId,
+                venue = s.Venue?.Name, city = s.Venue?.City, region = s.Venue?.Region, venueId = s.VenueId,
+                timeZone = s.Venue?.TimeZone ?? Snapshot(s)?.TimeZone, s.Capacity,
+                s.State, row.Confirmed, row.Playing, seriesName = recurring?.Name,
+                registrationOpen = s.SeriesId.HasValue ? SeriesSignupOpen(recurring, s) : RegistrationOpen(s),
+                hasStartTime = HasScheduledStart(s.SeriesDefaultsJson)
+            };
         }).ToList();
+    }
 
     private async Task<PickupRegistration> FindRegistration(DataContext db, Guid id)
     {
@@ -584,10 +624,9 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         r.SessionId == id && r.State == RegistrationState.Confirmed);
     private static Task<int> Confirmed(DataContext db, PickupSession session) => !session.SeriesId.HasValue
         ? Confirmed(db, session.Id)
-        : db.PickupRegistrations.CountAsync(row => row.SessionId == session.Id && row.State == RegistrationState.Confirmed &&
-            (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)));
+        : PlayingRegistrations(db, session.Id, session.CheckedInOnly).CountAsync();
     private static bool RegistrationOpen(PickupSession s) => (s.State is SessionState.Published or SessionState.InProgress) &&
-        s.EndsUtc > DateTimeOffset.UtcNow && (s.DeadlineUtc ?? s.StartsUtc) > DateTimeOffset.UtcNow;
+        s.EndsUtc > PickupEnvironment.UtcNow && (s.DeadlineUtc ?? s.StartsUtc) > PickupEnvironment.UtcNow;
     private static async Task<bool> SessionSignupOpen(DataContext db, PickupSession session) =>
         session.SeriesId is Guid seriesId ? SeriesSignupOpen(await db.PickupSeries.FindAsync(seriesId), session) : RegistrationOpen(session);
     private async Task<IActionResult> CannotJoin(DataContext db, PickupSession s, bool allowWaitlist = false) =>

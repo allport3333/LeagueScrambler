@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Net.Mail;
 using Allport_s_League_Scrambler.Services;
@@ -16,6 +17,8 @@ public static class PickupEnvironment
     public static string Database => DisposableTest ? "LeagueScramblerPickupTest" : "LeagueScramblerDev";
     private static string productionOrigin;
     private static bool development;
+    private static DateTimeOffset? testUtcNow;
+    internal static DateTimeOffset UtcNow => testUtcNow ?? DateTimeOffset.UtcNow;
     public static bool Enabled => development || productionOrigin != null;
     public static string Origin => development
         ? (DisposableTest ? "https://localhost:5003" : "https://localhost:5001")
@@ -26,11 +29,14 @@ public static class PickupEnvironment
     public static void Configure(IWebHostEnvironment environment)
     {
         development = environment.IsDevelopment();
+        testUtcNow = null;
         if (!development)
         {
             if (DisposableTest) throw new InvalidOperationException("Disposable Pickup tests require Development.");
             return;
         }
+        if (DisposableTest && Environment.GetEnvironmentVariable("LEAGUE_HUB_PICKUP_TEST_UTC") is { } clock)
+            testUtcNow = DateTimeOffset.Parse(clock, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUniversalTime();
         Environment.SetEnvironmentVariable("LEAGUESCRAMBLER_DB_CONNECTION",
             "Server=lpc:localhost;Database=" + Database + ";Integrated Security=True;TrustServerCertificate=True");
         var mail = Directory.CreateDirectory(Path.Combine(LocalDirectory, "mail"));

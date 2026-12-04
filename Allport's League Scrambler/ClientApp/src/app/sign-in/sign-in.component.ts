@@ -19,11 +19,13 @@ import { Player } from '../data-models/player.model';
 import { LoginService } from '../services/login.service';
 import { LeagueService } from '../services/league.service';
 import { AuthService } from '../auth.service';
+import { pickupState } from '../pickup-session-state';
 
 interface PickupAttendance {
     name: string;
     localDate: string;
     seriesId?: string;
+    state: number;
     attendanceVersion: number;
     checkedInOnly: boolean;
     locked: boolean;
@@ -73,6 +75,7 @@ export class SignInComponent implements OnInit {
     readonly playerMode = this.route.snapshot.data['playerMode'] === true;
     readonly pickupId = this.route.snapshot.data['pickupSignIn'] ? this.route.snapshot.paramMap.get('sessionId') : null;
     pickupAttendance?: PickupAttendance;
+    readonly pickupState = pickupState;
     pickupGender = '';
     pickupGuestOpen = false;
     pickupGuest = '';

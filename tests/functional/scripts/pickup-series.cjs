@@ -323,7 +323,8 @@ withPickupTestHost(async origin => {
             await page.screenshot({path: path.join(output, 'series-load-error.png')});
             throw error;
         }
-        await expect(page.getByRole('link', {name: 'Resume Current Session'})).toBeVisible();
+        const manageDate = page.getByRole('link', {name: 'Manage Session'}).and(page.locator('a[href="/pickup/' + opened[0].id + '"]'));
+        await expect(manageDate).toBeVisible();
         await page.getByRole('button', {name: 'View Session History'}).click();
         await page.getByRole('button', {name: /Archived.*1 draws/}).click();
         await expect(page.getByText('Attendance · Legacy ' + token, {exact: true})).toBeVisible();
@@ -333,7 +334,7 @@ withPickupTestHost(async origin => {
             await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
             await page.screenshot({path: path.join(output, 'series-' + width + '.png')});
         }
-        await page.getByRole('link', {name: 'Resume Current Session'}).click();
+        await manageDate.click();
         await expect(page.getByRole('heading', {name: '0 Players'})).toBeVisible();
         assert.equal((await ok('get', session + '/player-options')).players[0].alreadyAdded, false);
         await ok('post', session + '/players', {playerIds});
@@ -465,7 +466,7 @@ withPickupTestHost(async origin => {
             await expect(page.getByRole('heading', {name: 'Signed-In Players'})).toBeHidden();
         } finally { releaseMode(); }
         await expect(page).toHaveURL(modeUrl);
-        await expect(page.getByText('98 players · 0 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 0 playing', {exact: true})).toBeVisible();
         await expect(page.locator('.roster-tile').first()).toBeVisible();
         const available = page.getByRole('searchbox', {name: 'Search available players'});
         const findPlayer = async name => {
@@ -484,22 +485,22 @@ withPickupTestHost(async origin => {
         }
         await page.setViewportSize({width: 390, height: 940});
         await (await findPlayer('Alex ' + token)).click();
-        await expect(page.getByText('98 players · 1 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 1 playing', {exact: true})).toBeVisible();
         await (await findPlayer('Jordan ' + token)).click();
-        await expect(page.getByText('98 players · 2 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 2 playing', {exact: true})).toBeVisible();
 
         const concurrent = await ok('get', modeApi, undefined, manager);
         await ok('put', modeApi, {version: concurrent.attendanceVersion, present: true,
             playerId: concurrent.players.find(person => person.name === 'Sam ' + token).id}, manager);
         await (await findPlayer('Terry ' + token)).click();
         await expect(page.getByText('Attendance changed. Review the current list and try again.')).toBeVisible();
-        await expect(page.getByText('98 players · 3 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 3 playing', {exact: true})).toBeVisible();
         await page.getByRole('button', {name: 'Add Walk-In Guest'}).click();
         await page.getByLabel('Guest name').fill('Saturday Walk-In');
         await page.getByRole('button', {name: 'Add and Sign In'}).click();
-        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();
         await page.reload();
-        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();
         const leaveMode = async () => {
             await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
             await expect(page).toHaveURL(pickupUrl + '?tab=Players');
@@ -510,7 +511,7 @@ withPickupTestHost(async origin => {
         await page.getByRole('link', {name: 'Open Sign In Mode'}).click();
         await page.getByRole('button', {name: 'Remove Jordan ' + token + ' from sign-in'}).click();
         await page.getByRole('button', {name: 'Confirm', exact: true}).click();
-        await expect(page.getByText('99 players · 3 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 3 playing', {exact: true})).toBeVisible();
         await leaveMode();
         await expect(page.getByRole('button', {name: 'Remove Jordan ' + token})).toHaveCount(0);
         await page.getByRole('button', {name: 'Add Players'}).click();
@@ -527,7 +528,7 @@ withPickupTestHost(async origin => {
         await picker.getByRole('button', {name: 'Close player browser'}).click();
         await expect(page.getByRole('heading', {name: '4 Players'})).toBeVisible();
         await page.getByRole('link', {name: 'Open Sign In Mode'}).click();
-        await expect(page.getByText('99 players · 4 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();
         await leaveMode();
         await page.getByRole('tab', {name: 'Scramble Teams'}).click();
         await page.getByRole('button', {name: 'Generate Teams', exact: true}).click();
@@ -576,10 +577,10 @@ withPickupTestHost(async origin => {
             venue: 'Sign In Fixture ' + token, city: 'Fixtureville', timeZone: 'America/Detroit', startNow: true, visibility: 0})).id;
         await ok('post', 'sessions/' + single + '/players', {playerIds: playerIds.slice(0, 2)});
         await page.goto(origin + '/pickup/' + single + '/sign-in');
-        await expect(page.getByText('2 players · 2 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Published · 2 playing', {exact: true})).toBeVisible();
         await page.getByRole('button', {name: 'Remove Alex ' + token + ' from sign-in'}).click();
         await page.getByRole('button', {name: 'Confirm', exact: true}).click();
-        await expect(page.getByText('2 players · 1 signed in', {exact: true})).toBeVisible();
+        await expect(page.getByText('Published · 1 playing', {exact: true})).toBeVisible();
         await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
         await expect(page).toHaveURL(origin + '/pickup/' + single + '?tab=Players');
         console.log('Recurring and one-time Pickup Sign In Mode, authorization, concurrency, attendance and history verified.');

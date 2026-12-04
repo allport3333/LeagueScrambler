@@ -1,7 +1,7 @@
 <main class="pickup">
   @if (!id) {
     <header><h1>Pickup Games</h1></header>
-    @if (view !== 'create') {
+    @if (view !== 'create' && view !== 'mine') {
       @if (seriesUnavailable) { <p class="text-center" role="status">Recurring Pickup is unavailable.</p> }
       @if (signedIn | async) { <p class="text-center"><a class="btn btn-outline-secondary" routerLink="/pickup/series/create">Create Recurring Pickup</a></p> }
       @if (series.length) {
@@ -12,17 +12,30 @@
               <article>
                 <h3><a [routerLink]="['/pickup/series',item.id]">{{ item.name }}</a></h3>
                 <p>Every {{ weekdays[item.weekday] }} · {{ item.status }}</p>
-                @if (item.current) { <p>In progress · {{ item.current.localDate }}</p> }
-                @else if (item.nextDate) { <p>Next session {{ item.nextDate }}</p> }
+                @if (item.current; as date) {
+                  <p>{{ dateLabel(date.localDate) }} &middot; {{ stateLabel(date.state, true) }} &middot; {{ date.playing }} playing</p>
+                  @if (date.registrationOpen) { <p>Open Registration</p> }
+                  <a [routerLink]="['/pickup', date.id]">{{ sessionAction(date.state) }}</a>
+                } @else if (item.nextDate) { <p>Next session {{ dateLabel(item.nextDate) }}</p> }
+                @for (date of item.upcoming; track date.id) {
+                  @if (date.id !== item.current?.id) {
+                    <p><a [routerLink]="['/pickup', date.id]">{{ dateLabel(date.localDate) }}</a>
+                      &middot; {{ stateLabel(date.state, true) }} &middot; {{ date.playing }} playing
+                      @if (date.registrationOpen) { &middot; Open Registration }
+                    </p>
+                  }
+                }
               </article>
             }
           </div>
         </section>
-        <h2 class="text-center">One Time Pickup</h2>
       }
     }
   }
-  @if (error) { <p class="feedback" role="alert">{{ error }}</p> }
+  @if (error) {
+    <p class="feedback" role="alert">{{ error }}</p>
+    @if (id) { <button type="button" (click)="load()">Retry</button> }
+  }
   @if (loading) { <p role="status">Loading pickup games…</p> }
   @if (view === 'create' && blockedSessionId) {
     <section class="panel">
@@ -219,7 +232,7 @@
           @if (game.venue.displayCity || game.venue.city) { &middot; {{ game.venue.displayCity || game.venue.city }} }
         </p> }
         <div class="session-meta">
-          <span class="session-state">{{ ['Draft', 'Published', 'In Progress', 'Completed', 'Cancelled'][game.state] }}</span>
+          <span class="session-state">{{ stateLabel(game.state, !!game.seriesId) }}</span>
           <span>Organizer: {{ game.organizer }}</span>
         </div>
       </div>
@@ -234,6 +247,9 @@
         @if (game.description) { <p>{{ game.description }}</p> }
       </details>
       @if (game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }
+      @if (game.owner && game.seriesId && (game.state === 1 || game.state === 2) && !game.registrationOpen) {
+        <p class="registration-note">Registration Closed</p>
+      }
       @if (game.state === 4) { <p class="registration-note">Session cancelled. Previous registrations are preserved.</p> }
       @if (game.owner && game.state !== 4) {
         <details class="session-details"><summary>My Registration</summary>
@@ -254,7 +270,9 @@
       <section class="pickup-landing">
         <p>Find a game, organize a session, or get ready to play.</p>
         @if (resume; as recent) {
-          <a class="landing-resume" [routerLink]="['/pickup', recent.id]">Continue Pickup Session <small>{{ recent.name }}</small></a>
+          <a class="landing-resume" [routerLink]="['/pickup', recent.id]">{{ recent.seriesId ? sessionAction(recent.state) : 'Continue Pickup Session' }}
+            <small>{{ recent.name }} @if (recent.seriesId) { &middot; {{ dateLabel(recent.localDate) }} &middot; {{ stateLabel(recent.state, true) }} }</small>
+          </a>
         }
         <div class="landing-links">
           <a class="panel" routerLink="/pickup/find">Find Pickup Games</a>
@@ -306,15 +324,16 @@
       @if (error) { <button type="button" (click)="load()">Retry</button> }
     } @else { <h2>My Sessions</h2> }
     @if (!loading && !error && !locationError) {
-      <div class="cards">
-        @for (card of sessions; track card.id) {
+      <ng-template #sessionCards let-cards>
+        <div class="cards">
+        @for (card of cards; track card.id) {
           <article class="panel">
-            <h3><a [routerLink]="['/pickup', card.id]">{{ card.name }}</a></h3>
+            <h3><a [routerLink]="['/pickup', card.id]">{{ card.seriesId ? discoveryTime(card) : card.name }}</a></h3>
             <p>{{ card.sport }} · {{ card.skill || 'Any level' }}</p>
             <p>@if (card.venueId) { <a [routerLink]="['/facilities', card.venueId]">{{ card.venue }}</a> } @else { {{ card.venue }} } @if (discoveryLocation(card)) {
               &middot; {{ discoveryLocation(card) }}
             }</p>
-            <p>{{ discoveryTime(card) }}</p>
+            @if (!card.seriesId) { <p>{{ discoveryTime(card) }}</p> }
             @if (card.timing != null) {
               <p><strong>{{ ['Playing Now', 'Starting Soon', 'Upcoming'][card.timing] }}</strong>
                 @if (card.distanceMiles != null) { &middot; {{ distanceLabel(card.distanceMiles, card.approximateLocation) }} }
@@ -323,11 +342,11 @@
               @else if (card.approximateLocation && card.distanceMiles == null) { <p class="location-note">Locality match. Distance unavailable.</p> }
             }
             <p>
-              @if (card.state === 4) { Cancelled }
-              @else {
-                {{ card.confirmed }} confirmed
+              @if (card.seriesId) { <strong>{{ stateLabel(card.state, true) }}</strong> &middot; {{ card.playing ?? card.confirmed }} playing }
+              @else { {{ card.confirmed }} confirmed @if (view === 'mine') { &middot; {{ stateLabel(card.state) }} } }
+              @if (card.state !== 3 && card.state !== 4) {
                 @if (card.registrationOpen === false) { <span> &middot; <strong>Registration Closed</strong></span> }
-                @else if (view === 'find' && card.registrationOpen == null) { <span> &middot; View details for registration</span> }
+                @else if (card.registrationOpen == null) { <span> &middot; View details for registration</span> }
                 @else if (card.capacity != null && card.confirmed >= card.capacity) { <span> &middot; <strong>Full</strong> &middot; Waitlist Available</span> }
                 @else if (card.capacity == null) { <span> &middot; <strong>Open Registration</strong></span> }
                 @else { <span> &middot; {{ card.capacity - card.confirmed }} spots open</span> }
@@ -335,7 +354,23 @@
             </p>
             <a [routerLink]="['/pickup', card.id]">View Details<span class="visually-hidden"> for {{ card.name }}</span></a>
           </article>
-        } @empty {
+        }
+        </div>
+      </ng-template>
+      @if (recurringSessions.length) {
+        <h2 class="text-center">Recurring Pickup Sessions</h2>
+        @for (group of recurringSessions; track group.id) {
+          <section class="pickup-card-group">
+            <h3><a [routerLink]="['/pickup/series', group.id]">{{ group.name }}</a></h3>
+            <ng-container [ngTemplateOutlet]="sessionCards" [ngTemplateOutletContext]="{$implicit: group.sessions}"></ng-container>
+          </section>
+        }
+      }
+      @if (oneTimeSessions.length) {
+        <h2 class="text-center">One Time Pickup</h2>
+        <ng-container [ngTemplateOutlet]="sessionCards" [ngTemplateOutletContext]="{$implicit: oneTimeSessions}"></ng-container>
+      }
+      @if (!sessions.length) {
           @if (view === 'find') {
             <section class="panel discovery-empty">
               <h3>{{ filters.location || deviceLocation ? 'No Pickup Games Found Nearby' : 'No Pickup Games Found' }}</h3>
@@ -352,8 +387,7 @@
               </div>
             </section>
           } @else { <p>No sessions found.</p> }
-        }
-      </div>
+      }
       @if (view === 'find') { <p class="location-note">US postal locality data from <a href="https://www.geonames.org/">GeoNames</a>.</p> }
       @if (view === 'find' && (page || hasMore)) {
         <div class="actions"><button type="button" (click)="load(page - 1)" [disabled]="page === 0">Previous</button>

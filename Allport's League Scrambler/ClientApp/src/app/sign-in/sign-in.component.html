@@ -11,7 +11,7 @@
             </strong>
           </p>
           @if (pickupId) {
-            <p>{{ pickupAttendance.players.length }} players · {{ signedInPlayers.length }} signed in</p>
+            <p>{{ pickupState(pickupAttendance.state, !!pickupAttendance.seriesId) }} &middot; {{ signedInPlayers.length }} playing</p>
             @if (!pickupAttendance.checkedInOnly) { <p>Confirmed registrations are included automatically.</p> }
           } @else { <ng-container [ngTemplateOutlet]="attendanceStatus"></ng-container> }
         }

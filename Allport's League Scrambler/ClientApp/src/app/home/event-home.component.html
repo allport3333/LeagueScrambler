@@ -77,11 +77,13 @@
       <header>
         <h1>{{ game.name }}</h1>
         <p>{{ game.venue.name }}{{ game.venue.city ? ' \u00b7 ' + game.venue.city : '' }} &middot; {{ pickupDate(game) }}</p>
-        <p>{{ sessionStates[game.state] }}</p>
+        <p>{{ pickupState(game.state, !!game.seriesId) }}
+          @if (game.registrationOpen) { &middot; Open Registration }
+        </p>
       </header>
       <dl class="summary">
-        <div><dt>Registered Players</dt><dd>{{ game.confirmed }}</dd></div>
-        @if (game.owner) { <div><dt>Playing Today</dt><dd>{{ workspace.playing }}</dd></div> }
+        @if (!game.seriesId) { <div><dt>Registered Players</dt><dd>{{ game.confirmed }}</dd></div> }
+        @if (game.seriesId || game.owner) { <div><dt>{{ game.seriesId ? 'Playing' : 'Playing Today' }}</dt><dd>{{ workspace.playing }}</dd></div> }
         @if (game.owner || workspace.sets) {
           <div><dt>Saved Game Sets</dt><dd>{{ workspace.gameSets }}</dd></div>
           @if (workspace.gamesPlayed) { <div><dt>Recorded Games</dt><dd>{{ workspace.gamesPlayed }}</dd></div> }
@@ -109,7 +111,7 @@
       }
       <div class="actions">
         @if (game.owner && active) {
-          <a class="primary" [routerLink]="['/pickup', game.id]">Continue Pickup Session</a>
+          <a class="primary" [routerLink]="['/pickup', game.id]">{{ game.seriesId ? pickupSessionAction(game.state) : 'Continue Pickup Session' }}</a>
           <a [routerLink]="['/pickup', game.id]" [queryParams]="{tab: 'Players'}">{{ game.state === 1 ? 'Add Players' : 'Manage Players' }}</a>
           @if (game.state === 1) {
             @if (game.visibility !== 2) { <a [routerLink]="['/pickup', game.id]" [queryParams]="{tab: 'Invite Players'}">Invite Players</a> }

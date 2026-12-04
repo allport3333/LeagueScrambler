@@ -92,3 +92,5 @@ button:not(:disabled):hover { border-color: var(--hub-focus, #30577e); }
   border: 1px solid var(--hub-border); border-radius: .4rem; }
 .pickup-series-cards article h3 { font-size: 1.1rem; }
 .pickup-series-cards article p { margin: .2rem 0; }
+.pickup-card-group { margin-block: .75rem 1.5rem; }
+.pickup-card-group > h3 { text-align: center; font-size: 1.15rem; }

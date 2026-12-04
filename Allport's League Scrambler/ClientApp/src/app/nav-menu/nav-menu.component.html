@@ -65,7 +65,7 @@
                           </a>
                           @if (pickupResumeId) {
                             <a class="event-choice create-tournament" [routerLink]="['/pickup', pickupResumeId]" (click)="closeEventSelector()">
-                              <mat-icon aria-hidden="true">play_arrow</mat-icon><span>Continue Pickup Session</span>
+                              <mat-icon aria-hidden="true">play_arrow</mat-icon><span>{{ pickupResumeLabel }}</span>
                             </a>
                           }
                         }

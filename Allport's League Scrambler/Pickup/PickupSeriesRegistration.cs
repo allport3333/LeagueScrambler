@@ -60,7 +60,10 @@ public sealed partial class PickupController
                 playing = db.PickupRegistrations.Local.Any(row => row.SessionId == occurrence.Id && row.PlayerId == player.Id &&
                     row.State == RegistrationState.Confirmed && IsPlaying(occurrence, row.Playing, row.SeriesRsvp));
                 if (db.ChangeTracker.Entries<PickupRegistration>().Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+                {
+                    RecordOccurrenceAttendance(occurrence);
                     occurrence.AttendanceVersion++;
+                }
             }
         }
         else
@@ -95,8 +98,8 @@ public sealed partial class PickupController
 
     private static bool SeriesRsvpOpen(PickupSession session) =>
         (session.State is SessionState.Published or SessionState.InProgress) &&
-        (session.DeadlineUtc ?? (Snapshot(session)?.HasStartTime == false ? session.EndsUtc : session.StartsUtc)) > DateTimeOffset.UtcNow &&
-        session.EndsUtc > DateTimeOffset.UtcNow;
+        (session.DeadlineUtc ?? (Snapshot(session)?.HasStartTime == false ? session.EndsUtc : session.StartsUtc)) > PickupEnvironment.UtcNow &&
+        session.EndsUtc > PickupEnvironment.UtcNow;
 
     private static bool SeriesSignupOpen(PickupSeries series, PickupSession session) =>
         series?.Status == "Active" && series.RegistrationEnabled &&

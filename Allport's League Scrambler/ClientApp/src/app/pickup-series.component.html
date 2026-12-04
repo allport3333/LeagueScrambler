@@ -1,6 +1,9 @@
 <main class="pickup series">
   <a routerLink="/pickup/find">Back to Pickup Games</a>
-  @if (error && (!details || details.manage)) { <p role="alert" class="feedback">{{ error }}</p> }
+  @if (error && (!details || details.manage)) {
+    <p role="alert" class="feedback">{{ error }}</p>
+    @if (!details && id) { <button type="button" (click)="retry()">Retry</button> }
+  }
   @if (notice && details?.manage) { <p role="status">{{ notice }}</p> }
   @if (details; as item) {
     <header [class.player-series-header]="!item.manage">
@@ -12,33 +15,50 @@
       } @else {
         <p>{{ item.sport }} &middot; Every {{ weekdays[item.weekday] }}</p>
       }
-      @if (item.manage && nextDate; as next) {
-        <p>Next eligible session <strong>{{ next + 'T12:00:00' | date:'fullDate' }}</strong>
-          @if (item.startTime) { · {{ item.startTime | wallTime }} {{ item.timeZone }} }
-        </p>
-      }
-      @if (item.manage && current; as occurrence) {
-        <p>In progress · {{ occurrence.localDate + 'T12:00:00' | date:'fullDate' }}</p>
-      }
-      @if (item.manage) {
-        <div class="series-actions">
-          @if (current; as occurrence) {
-            <a class="series-button primary" [routerLink]="['/pickup', occurrence.id]">Resume Current Session</a>
-          } @else if (nextDate; as next) {
-            <button type="button" class="primary" [disabled]="busy" (click)="start(next)">Start This Week</button>
-          }
-          <button type="button" [disabled]="busy" (click)="changeSection('roster')">Manage Players · {{ item.roster?.length }}</button>
-          <button type="button" [disabled]="busy" (click)="changeSection('history')">View Session History</button>
-          <button type="button" [disabled]="busy" (click)="changeSection('settings')">Edit Series Settings</button>
-        </div>
+    </header>
+    @if (item.manage) {
+      <section class="panel occurrence-panel" aria-labelledby="pickup-dates-heading">
+        <h2 id="pickup-dates-heading">Upcoming Sessions</h2>
+        <ul class="occurrence-list">
+          @for (row of upcoming; track row.date) {
+            <li>
+              <div>
+                @if (row.session && (row.session.state === 3 || row.session.state === 4)) {
+                  <a [routerLink]="['/pickup', row.session.id]"><time [attr.datetime]="row.date">{{ row.date + 'T12:00:00' | date:'fullDate' }}</time></a>
+                } @else {
+                  <time [attr.datetime]="row.date">{{ row.date + 'T12:00:00' | date:'fullDate' }}</time>
+                }
+                @if (row.session; as session) {
+                  <span>{{ stateLabel(session.state, true) }} &middot; {{ session.playing }} playing
+                    @if (session.registrationOpen) { &middot; Open Registration }
+                  </span>
+                } @else { <span>Not opened &middot; 0 playing</span> }
+              </div>
+              @if (row.session; as session) {
+                @if (session.state === 3 || session.state === 4) {
+                  <button type="button" class="primary" [disabled]="busy" (click)="reopen(session)">Reopen Session</button>
+                } @else {
+                  <a class="series-button primary" [routerLink]="['/pickup', session.id]">{{ sessionAction(session.state) }}</a>
+                }
+              } @else if (item.status === 'Active') {
+                <button type="button" class="primary" [disabled]="busy" (click)="start(row.date)">Open Session</button>
+              }
+            </li>
+          } @empty { <li>No upcoming dates.</li> }
+        </ul>
         @if (item.status === 'Active') {
           <form class="series-actions alternate" (ngSubmit)="start(selectedDate)">
-            <label>Choose session date <input type="date" name="date" [(ngModel)]="selectedDate"></label>
-            <button type="submit" [disabled]="busy || !selectedDate">Open Date</button>
+            <label>Choose another date <input type="date" name="date" [(ngModel)]="selectedDate"></label>
+            <button type="submit" [disabled]="busy || !selectedDate">Go to Date</button>
           </form>
         }
-      }
-    </header>
+      </section>
+      <div class="series-actions">
+        <button type="button" [disabled]="busy" (click)="changeSection('roster')">Manage Players &middot; {{ item.roster?.length }}</button>
+        <button type="button" [disabled]="busy" (click)="changeSection('history')">View Session History</button>
+        <button type="button" [disabled]="busy" (click)="changeSection('settings')">Edit Series Settings</button>
+      </div>
+    }
     @if (!item.manage) {
       <section class="panel player-session-card" aria-label="Pickup registration" [attr.aria-busy]="busy">
         @let weekly = item.weekly;
@@ -79,7 +99,7 @@
           } @else if (!item.registrationOpen) {
             <p>Registration Closed</p>
           } @else {
-            <p>Weekly signup opens when the organizer starts the session.</p>
+            <p>Weekly signup opens when the organizer opens the session.</p>
           }
           @if (item.hasLinkedPlayer && item.joined) {
             <div class="series-membership">
@@ -110,7 +130,7 @@
         <h2>Session History</h2>
         <div class="history-rows">
           @for (session of historySessions; track session.id) {
-            <a [routerLink]="['/pickup',session.id]">{{ session.localDate + 'T12:00:00' | date:'fullDate' }} · {{ states[session.state] }} · {{ session.gameSets }} game sets</a>
+            <a [routerLink]="['/pickup',session.id]">{{ session.localDate + 'T12:00:00' | date:'fullDate' }} · {{ stateLabel(session.state, true) }} · {{ session.playing }} playing · {{ session.gameSets }} game sets</a>
           }
           @for (day of item.legacyDates; track day.date) {
             <button type="button" [disabled]="busy" (click)="openLegacy(day.date)">{{ day.date + 'T12:00:00' | date:'fullDate' }} · Archived · {{ day.draws }} draws</button>

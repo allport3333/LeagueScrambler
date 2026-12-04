@@ -16,19 +16,35 @@ public sealed partial class PickupController
 {
     private const int ScrambleLimit = 80;
 
-    [Authorize, HttpGet("selector")]
+    [Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("selector")]
     public async Task<IActionResult> Selector()
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
         await using var db = new DataContext();
-        var now = DateTimeOffset.UtcNow;
-        return Ok(await db.PickupSessions.Where(s => (s.State == SessionState.Published || s.State == SessionState.InProgress)
-            && (s.OrganizerId == account || s.EndsUtc > now || s.State == SessionState.InProgress)
-            && (s.OrganizerId == account || db.PickupRegistrations.Any(r => r.SessionId == s.Id && r.AccountId == account
-                && (r.State == RegistrationState.Confirmed || r.State == RegistrationState.PendingApproval || r.State == RegistrationState.Waitlisted))))
-            .OrderByDescending(s => s.OrganizerId == account).ThenByDescending(s => s.State == SessionState.InProgress).ThenBy(s => s.StartsUtc).ThenBy(s => s.Id)
-            .Take(100).Select(s => new { s.Id, s.Name, s.State, owned = s.OrganizerId == account }).ToListAsync());
+        var now = PickupEnvironment.UtcNow;
+        var assigned = db.PickupSeriesManagers.Where(row => row.AccountId == account).Select(row => row.SeriesId);
+        var rows = await OccurrenceRows(db, db.PickupSessions.AsNoTracking().Where(s =>
+            (s.State == SessionState.Published || s.State == SessionState.InProgress) &&
+            (s.EndsUtc > now || s.SeriesId == null && (s.OrganizerId == account || s.State == SessionState.InProgress))))
+            .Select(row => new { row.Session, row.Playing, row.GameSets,
+                Owned = row.Session.OrganizerId == account || row.Session.SeriesId.HasValue && assigned.Contains(row.Session.SeriesId.Value),
+                Registered = db.PickupRegistrations.Any(r => r.SessionId == row.Session.Id && r.AccountId == account &&
+                    (r.State == RegistrationState.PendingApproval || r.State == RegistrationState.Waitlisted ||
+                     r.State == RegistrationState.Confirmed && (row.Session.SeriesId == null ||
+                        (r.Playing ?? (r.SeriesRsvp || !row.Session.CheckedInOnly))))) })
+            .Where(row => row.Owned || row.Registered).ToListAsync();
+        return Ok(rows.Select(row =>
+            {
+                var session = row.Session;
+                var state = session.State;
+                var today = session.SeriesId == null ||
+                    TryZone(Snapshot(session)?.TimeZone ?? "America/Detroit", out var zone, out _) &&
+                    session.LocalDate == DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+                return new { session.Id, session.Name, session.SeriesId, session.LocalDate, session.StartsUtc, state, row.Owned, row.Playing,
+                    Underway = today && state == SessionState.InProgress };
+            }).OrderByDescending(row => row.Owned).ThenByDescending(row => row.Underway)
+            .ThenBy(row => row.StartsUtc).ThenBy(row => row.Id).Take(100));
     }
 
     [HttpGet("sessions/{id:guid}/workspace")]
@@ -89,8 +105,18 @@ public sealed partial class PickupController
     public Task<IActionResult> Reopen(Guid id, ReopenInput input) => WithSession(id, async (db, session) =>
     {
         if (!IsOwner(session) && !User.IsInRole("Admin")) return NotFound();
+        if (session.SeriesId.HasValue)
+        {
+            if (session.State is SessionState.Published or SessionState.InProgress) return NoContent();
+            if (!IsClosed(session.State)) return ConflictMessage("Only cancelled or completed occurrences can be reopened.");
+            if (IsStaleOccurrence(session, input.AttendanceVersion)) return OccurrenceChanged();
+            var resume = await HasRecordedPlay(db, id);
+            RecordOccurrenceLifecycle(session);
+            session.State = resume ? SessionState.InProgress : SessionState.Published;
+            return NoContent();
+        }
         if (session.State != SessionState.Cancelled) return ConflictMessage("Only cancelled sessions can be reopened.");
-        var now = DateTimeOffset.UtcNow;
+        var now = PickupEnvironment.UtcNow;
         if (input.StartNow || !string.IsNullOrWhiteSpace(input.Start))
         {
             var venue = await db.PickupVenues.FindAsync(session.VenueId);
@@ -115,9 +141,10 @@ public sealed partial class PickupController
         if (conflict != null) return conflict;
         session.State = SessionState.Published;
         return NoContent();
-    });
+    }, lockSeries: true, attendanceChangesOnly: true);
 
-    private bool CanReopen(PickupSession session) => session?.SeriesId == null && session?.State == SessionState.Cancelled &&
+    private bool CanReopen(PickupSession session) => session != null &&
+        (session.SeriesId.HasValue ? IsClosed(session.State) : session.State == SessionState.Cancelled) &&
         (IsOwner(session) || User.IsInRole("Admin"));
 
     [Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("sessions/{id:guid}/sign-in")]
@@ -128,7 +155,7 @@ public sealed partial class PickupController
         var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
         if (!IsOwner(session)) return NotFound();
         var roster = await Roster(db, id);
-        return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.AttendanceVersion, session.CheckedInOnly,
+        return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.State, session.AttendanceVersion, session.CheckedInOnly,
             invitationOpen = session.Visibility != SessionVisibility.Private && await SessionSignupOpen(db, session),
             Locked = session.State is not (SessionState.Published or SessionState.InProgress),
             Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
@@ -247,13 +274,24 @@ public sealed partial class PickupController
     }
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/lifecycle")]
-    public Task<IActionResult> Lifecycle(Guid id, LifecycleInput input) => Operate(id, (db, session) =>
+    public Task<IActionResult> Lifecycle(Guid id, LifecycleInput input) => WithSession(id, (db, session) =>
     {
-        if (input.Complete) session.State = SessionState.Completed;
-        else if (session.State == SessionState.Published) session.State = SessionState.InProgress;
-        else return Task.FromResult(ConflictMessage("This session is already in progress."));
-        return Task.FromResult<IActionResult>(NoContent());
-    });
+        IActionResult Transition()
+        {
+            if (!IsOwner(session)) return NotFound();
+            var target = input.Complete ? SessionState.Completed : SessionState.InProgress;
+            if (session.SeriesId.HasValue && session.State == target) return NoContent();
+            if (session.State is not (SessionState.Published or SessionState.InProgress))
+                return ConflictMessage("This session is read only.");
+            if (!input.Complete && session.State != SessionState.Published)
+                return ConflictMessage("This session is already in progress.");
+            if (IsStaleOccurrence(session, input.AttendanceVersion)) return OccurrenceChanged();
+            RecordOccurrenceLifecycle(session);
+            session.State = target;
+            return NoContent();
+        }
+        return Task.FromResult(Transition());
+    }, lockSeries: true, attendanceChangesOnly: true);
 
     [Authorize, SameOrigin, RequestSizeLimit(32768), HttpPost("sessions/{id:guid}/sets")]
     public Task<IActionResult> SaveSet(Guid id, SetInput input) => Operate(id, async (db, session) =>
@@ -380,8 +418,8 @@ public sealed partial class PickupController
 
     public sealed record PlayerInput(int[] PlayerIds, [StringLength(100)] string GuestName, int? AttendanceVersion);
     public sealed record AttendanceInput(Guid? PlayerId, bool All, bool Playing, bool? CheckedInOnly);
-    public sealed record LifecycleInput(bool Complete);
-    public sealed record ReopenInput(bool StartNow, string Start);
+    public sealed record LifecycleInput(bool Complete, int? AttendanceVersion = null);
+    public sealed record ReopenInput(bool StartNow, string Start, int? AttendanceVersion = null);
     public sealed record GameOptions(int? TeamCount, int? MaxTeamSize, bool Balanced, string History, Guid[] Top, Guid[] Low, bool AllowMinimumRepeats, string ConfigurationMode = null);
     public sealed record SetInput(Guid[][] Teams, Guid[] Byes, int GamesPerMatchup, GameOptions Options, Guid? RequestId, int? AttendanceVersion);
     public sealed record TeamInput(int Version, Guid[][] Teams);

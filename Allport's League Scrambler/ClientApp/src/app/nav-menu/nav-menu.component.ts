@@ -15,6 +15,8 @@ import { HistoricalTools, historicalAdministration } from '../historical-adminis
 import { backgroundPageRequest } from '../page-readiness';
 import { forkJoin, interval, of, throwError, Subscription } from 'rxjs';
 import { catchError } from 'rxjs/operators';
+import { pickupSessionAction } from '../pickup-session-state';
+import { formatCalendarDate } from '../league-time';
 
 const eventTypes = [
     { id: 1, title: 'Leagues', label: 'League', icon: 'groups' },
@@ -265,6 +267,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
     private sessionVersion = 0;
     private selectionVersion = 0;
     pickupResumeId?: string;
+    pickupResumeLabel = 'Continue Pickup Session';
     pickupSessionCount = 0;
     private pickupResumeRequest = 0;
     eventPopup: 'categories' | 'search' | null = null;
@@ -334,13 +337,18 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
             const previous = sessionStorage.getItem('pickup-current-session');
             if (previous) recent.push(previous);
         } catch { /* Session counts do not depend on storage. */ }
-        this.subscriptions.add(this.http.get<{id: string; owned: boolean}[]>('/api/pickup/selector', {context: backgroundPageRequest()}).pipe(catchError(() => of([])))
+        this.subscriptions.add(this.http.get<{id: string; owned: boolean; seriesId?: string; state: number; localDate: string}[]>(
+            '/api/pickup/selector', {context: backgroundPageRequest()}).pipe(catchError(() => of([])))
             .subscribe(sessions => {
                 if (version !== this.pickupResumeRequest || !this.loggedIn) return;
                 this.pickupSessionCount = sessions.length;
                 const active = sessions.filter(session => session.owned);
-                this.pickupResumeId = [current, ...recent].find(id => active.some(session => session.id === id))
-                    ?? active[0]?.id;
+                const preferred = [current, ...recent].find(id => active.some(session => session.id === id && (!session.seriesId || id === current)));
+                const target = active.find(session => session.id === preferred) ?? active[0];
+                this.pickupResumeId = target?.id;
+                this.pickupResumeLabel = target?.seriesId
+                    ? pickupSessionAction(target.state) + ' · ' + formatCalendarDate(target.localDate)
+                    : 'Continue Pickup Session';
             }));
     }
 

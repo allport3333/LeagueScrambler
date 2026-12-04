@@ -7,10 +7,12 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
 import { injectConfirmation } from './confirmation-dialog';
 import { protectPendingWork } from './pwa/pending-work.service';
-import { WallTimePipe, easternTimeZone, parseWallTime, wallTime } from './league-time';
+import { easternTimeZone, parseWallTime, wallTime } from './league-time';
+import { pickupSessionAction, pickupState } from './pickup-session-state';
 
 export const pickupWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export interface PickupSeriesCard { id: string; name: string; sport: string; weekday: number; status: string; nextDate?: string; current?: {localDate: string}; }
+interface Occurrence {id: string; localDate: string; state: number; gameSets: number; playing: number; registrationOpen: boolean; attendanceVersion: number;}
+export interface PickupSeriesCard { id: string; name: string; sport: string; weekday: number; status: string; nextDate?: string; current?: Occurrence; upcoming?: Occurrence[]; }
 interface Player {id: number; firstName: string; lastName: string; gender: string; displayName?: string;}
 interface Facility {id: number; name: string; city: string; region: string;}
 interface SeriesSettings {
@@ -23,7 +25,8 @@ interface SeriesDetails extends SeriesSettings {
     id: string; nextDate?: string; manage: boolean; version: number; editManagers: boolean; managerEmails?: string[];
     joined: boolean; hasLinkedPlayer: boolean; registrationOpen: boolean; facility?: string;
     weekly?: {id: string; localDate: string; registered: boolean; playing: boolean; open: boolean};
-    sessions: {id: string; localDate: string; state: number; gameSets: number}[];
+    today: string; upcomingDates: string[];
+    sessions: Occurrence[];
     roster?: Player[]; legacyDates?: {date: string; draws: number}[];
 }
 interface LegacyDay {
@@ -33,7 +36,7 @@ interface LegacyDay {
 
 @Component({
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe, WallTimePipe],
+    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe],
     templateUrl: './pickup-series.component.html',
     styleUrls: ['./pickup.component.css', './pickup-series.component.css']
 })
@@ -43,8 +46,10 @@ export class PickupSeriesComponent {
     private readonly destroy = inject(DestroyRef);
     readonly signedIn = inject(AuthService).authenticationState$;
     readonly weekdays = pickupWeekdays;
-    readonly states = ['Draft', 'Published', 'In Progress', 'Completed', 'Cancelled'];
-    readonly id = inject(ActivatedRoute).snapshot.paramMap.get('seriesId');
+    readonly stateLabel = pickupState;
+    readonly sessionAction = pickupSessionAction;
+    private readonly route = inject(ActivatedRoute);
+    readonly id = this.route.snapshot.paramMap.get('seriesId');
     readonly endpoint = '/api/pickup/series' + (this.id ? '/' + this.id : '');
     details?: SeriesDetails;
     sports: string[] = [];
@@ -91,11 +96,26 @@ export class PickupSeriesComponent {
         const item = this.details;
         if (!item) return [];
         const weekly = item.weekly;
-        return !item.manage && weekly
-            ? item.sessions.filter(session => session.id !== weekly.id) : item.sessions;
+        if (item.manage) return item.sessions.filter(session => session.localDate < item.today);
+        return weekly ? item.sessions.filter(session => session.id !== weekly.id) : item.sessions;
     }
 
-    get current() { return this.details?.sessions.find(session => session.state === 1 || session.state === 2); }
+    get upcoming(): {date: string; session?: Occurrence}[] {
+        const item = this.details;
+        if (!item) return [];
+        const dated = new Map(item.sessions.filter(session => session.localDate >= item.today)
+            .map(session => [session.localDate, session]));
+        const dates = new Set([...item.upcomingDates, ...dated.keys()]);
+        const chosen = this.route.snapshot.queryParamMap.get('date');
+        if (chosen && /^\d{4}-\d{2}-\d{2}$/.test(chosen) && chosen >= item.today &&
+            (!item.endDate || chosen <= item.endDate) && new Date(chosen + 'T12:00:00Z').getUTCDay() === item.weekday) dates.add(chosen);
+        return [...dates].sort().map(date => ({date, session: dated.get(date)}));
+    }
+
+    retry(): void {
+        this.error = '';
+        void this.load(true);
+    }
     async canLeave(): Promise<boolean> {
         if (this.busy) return false;
         if (!this.rosterDirty && !this.settingsDirty) return true;
@@ -123,7 +143,7 @@ export class PickupSeriesComponent {
             if (this.destroy.destroyed) return;
             this.details = details;
             this.resetDrafts();
-            if (initial) this.selectedDate = this.nextDate ?? '';
+            if (initial) this.selectedDate = this.route.snapshot.queryParamMap.get('date') ?? this.nextDate ?? '';
         } catch (error) { this.error = this.message(error); }
     }
 
@@ -195,7 +215,19 @@ export class PickupSeriesComponent {
     async start(date: string): Promise<void> {
         if (!date || !await this.canLeave()) return;
         void this.action(async () => {
-            const session = await firstValueFrom(this.http.post<{id: string}>(this.endpoint + '/occurrences', {date}));
+            const session = this.details.sessions.find(row => row.localDate === date) ??
+                await firstValueFrom(this.http.post<{id: string}>(this.endpoint + '/occurrences', {date}));
+            if (this.destroy.destroyed) return;
+            this.rosterDirty = this.settingsDirty = this.busy = false;
+            await this.router.navigate(['/pickup', session.id]);
+        });
+    }
+
+    async reopen(session: Occurrence): Promise<void> {
+        if (!await this.canLeave()) return;
+        void this.action(async () => {
+            await firstValueFrom(this.http.post('/api/pickup/sessions/' + session.id + '/reopen',
+                {attendanceVersion: session.attendanceVersion}));
             if (this.destroy.destroyed) return;
             this.rosterDirty = this.settingsDirty = this.busy = false;
             await this.router.navigate(['/pickup', session.id]);

@@ -26,7 +26,9 @@ interface Workspace {
     myRegistrationId: string | null; sets: GameSet[] | null; attendanceVersion?: number;
     defaults?: Omit<PickupWorkspaceComponent['options'], 'watch'>;
 }
-interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; localDate?: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string; }
+interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; localDate?: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string;
+    registrationOpen: boolean; canRemoveOccurrence?: boolean; occurrenceRemovalReason?: string; canReturnToOpen?: boolean; returnToOpenReason?: string;
+}
 
 @Component({
     selector: 'app-pickup-workspace',
@@ -58,6 +60,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     tab = 'Players';
     busy = false;
     error = '';
+    workspaceLoadFailed = false;
     guestName = '';
     guestOpen = false;
     reschedule = false;
@@ -266,8 +269,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         return player.state === 2 && (player.playing ?? (player.seriesRsvp || !this.data?.checkedInOnly));
     }
 
-    private async load(): Promise<void> {
+    async load(): Promise<void> {
         const request = ++this.request;
+        if (this.workspaceLoadFailed) this.error = '';
+        this.workspaceLoadFailed = false;
         try {
             const result = await firstValueFrom(this.http.get<Workspace>(this.endpoint + '/workspace'));
             if (request === this.request) {
@@ -285,7 +290,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                 }
             }
         } catch (error) {
-            if (request === this.request) this.error = this.message(error);
+            if (request === this.request) {
+                this.workspaceLoadFailed = true;
+                this.error = this.message(error);
+            }
         }
     }
 
@@ -301,7 +309,11 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             await this.load();
             this.sessionUpdated.emit();
         } catch (error) {
-            if (id === this.currentId) this.notifications.error(this.message(error));
+            if (id === this.currentId) {
+                this.notifications.error(this.message(error));
+                if (error.status === 409 && this.session.seriesId && ['/reopen', '/lifecycle', '/return-to-open'].includes(path))
+                    this.sessionUpdated.emit();
+            }
         } finally {
             if (id === this.currentId) this.busy = false;
         }
@@ -342,6 +354,33 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             session.localDate || calendarDayInZone(session.startsUtc, session.venue.timeZone) : easternDay(session.startsUtc));
     }
 
+    get occurrenceDate(): string {
+        return new Intl.DateTimeFormat('en-US', {dateStyle: 'full', timeZone: 'UTC'})
+            .format(new Date(this.invitationDate + 'T12:00:00Z'));
+    }
+
+    async removeOccurrence(): Promise<void> {
+        const session = this.session;
+        const attendanceVersion = this.data?.attendanceVersion;
+        if (this.busy || !session.canRemoveOccurrence || !this.data) return;
+        if (!await this.ask({title: 'Remove This Session?', message: this.occurrenceDate,
+            action: 'Remove This Session', dismiss: 'Keep Session', tone: 'danger'}) ||
+            this.busy || session.id !== this.currentId) return;
+        this.busy = true;
+        try {
+            const params = attendanceVersion == null ? undefined : {attendanceVersion};
+            await firstValueFrom(this.http.delete(this.endpoint + '/occurrence', {params}));
+            if (session.id === this.currentId) this.deleted.emit(session.id);
+        } catch (error) {
+            if (session.id === this.currentId) {
+                this.notifications.error(this.message(error));
+                this.sessionUpdated.emit();
+            }
+        } finally {
+            if (session.id === this.currentId) this.busy = false;
+        }
+    }
+
     get rescheduleRequired(): boolean {
         return Date.parse(this.session.endsUtc) <= Date.now() ||
             Date.parse(this.session.deadlineUtc ?? this.session.startsUtc) <= Date.now();
@@ -375,6 +414,13 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async reopen(): Promise<void> {
+        if (this.session.seriesId) {
+            await this.mutate('/reopen', {attendanceVersion: this.data?.attendanceVersion}, 'POST', () => {
+                this.selectTab(this.data?.gamesPlayed ? 'Teams & Scores' : 'Players');
+                this.notifications.success('Pickup session reopened.');
+            });
+            return;
+        }
         const scheduleStart = (this.rescheduleRequired || this.reschedule) && !this.reopenNow;
         const time = parseWallTime(this.reopenTime);
         if (scheduleStart && (!this.reopenDate || !time)) {
@@ -395,19 +441,25 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     async cancelSession(): Promise<void> {
         if (!await this.ask({title: 'Cancel Pickup Session?', action: 'Cancel Session', dismiss: 'Keep Session', tone: 'danger',
             message: 'This will cancel the session and prevent new players from joining. You can reopen it later.'})) return;
-        await this.mutate('/cancel', {}, 'POST', () => {
+        const version = this.session.seriesId ? '?attendanceVersion=' + this.data?.attendanceVersion : '';
+        await this.mutate('/cancel' + version, {}, 'POST', () => {
             this.preview = undefined;
             this.scoring = this.editing = undefined;
             this.notifications.success('Pickup session cancelled.');
         });
     }
 
-    startPlaying(): void { void this.mutate('/lifecycle', {complete: false}); }
+    startPlaying(): void { void this.mutate('/lifecycle', {complete: false, attendanceVersion: this.data?.attendanceVersion}); }
+
+    returnToOpen(): void {
+        void this.mutate('/return-to-open', {attendanceVersion: this.data?.attendanceVersion}, 'POST',
+            () => this.notifications.success('Session returned to Open.'));
+    }
 
     async completeSession(): Promise<void> {
         if (!await this.ask({title: 'Complete Pickup Session?', action: 'Complete Session',
             message: 'Finish play and keep this session?s teams, results, and attendance.'})) return;
-        await this.mutate('/lifecycle', {complete: true}, 'POST', () => {
+        await this.mutate('/lifecycle', {complete: true, attendanceVersion: this.data?.attendanceVersion}, 'POST', () => {
             this.preview = undefined;
             this.scoring = this.editing = undefined;
             this.selectTab('Teams & Scores');

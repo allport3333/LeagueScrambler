@@ -8,6 +8,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { PickupSeriesCard, pickupWeekdays } from './pickup-series.component';
+import { pickupSessionAction, pickupState } from './pickup-session-state';
 import { PickupWorkspaceComponent } from './pickup-workspace.component';
 import { AuthService } from './auth.service';
 import { TournamentNotifications } from './tournament-notifications.service';
@@ -19,6 +20,7 @@ interface SessionCard {
     timing?: number; registrationOpen?: boolean; distanceMiles?: number; approximateLocation?: boolean;
     locationUnconfirmed?: boolean; postalCode?: string; displayCity?: string; displayRegion?: string;
     id: string; name: string; sport: string; startsUtc: string; endsUtc: string; skill?: string;
+    seriesId?: string; seriesName?: string; playing?: number;
     hasStartTime?: boolean; localDate?: string;
     venueId?: number; directoryVisible?: boolean;
     venue: string; city: string; region: string; timeZone: string; capacity: number | null; confirmed: number; state: number;
@@ -27,11 +29,12 @@ interface Venue {
     displayCity?: string; displayRegion?: string;
     id: number; name: string; address: string; city: string; region: string; postalCode: string; country: string; timeZone: string;
 }
-interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZone'> {
+interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZone' | 'playing'> {
     seriesId?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
     registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean;
+    canRemoveOccurrence?: boolean; occurrenceRemovalReason?: string; canReturnToOpen?: boolean; returnToOpenReason?: string;
     registrations?: {id: string; name: string; state: number}[];
 }
 const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -55,6 +58,8 @@ export class PickupComponent implements OnInit {
     canLeave(): boolean { return this.workspace?.canLeave() ?? true; }
     private readonly http = inject(HttpClient);
     readonly weekdays = pickupWeekdays;
+    readonly stateLabel = pickupState;
+    readonly sessionAction = pickupSessionAction;
     series: PickupSeriesCard[] = [];
     seriesUnavailable = false;
     private readonly route = inject(ActivatedRoute);
@@ -91,7 +96,7 @@ export class PickupComponent implements OnInit {
     advancedOpen = false;
     scheduleEdited = false;
     fieldErrors: Record<string, string> = {};
-    resume?: {id: string; name: string};
+    resume?: {id: string; name: string; seriesId?: string; localDate?: string; state: number};
     blockedSessionId?: string;
     private venueRequest = 0;
     guestName = '';
@@ -111,7 +116,7 @@ export class PickupComponent implements OnInit {
     private initialWaitlist = false;
 
     ngOnInit(): void {
-        if (!this.route.snapshot.paramMap.has('sessionId') && this.route.snapshot.data['view'] !== 'create')
+        if (!this.route.snapshot.paramMap.has('sessionId') && !['create', 'mine'].includes(this.route.snapshot.data['view']))
             void firstValueFrom(this.http.get<PickupSeriesCard[]>('/api/pickup/series')).then(cards => this.series = cards,
                 () => this.seriesUnavailable = true);
         this.route.fragment.pipe(takeUntilDestroyed(this.destroy)).subscribe(fragment => {
@@ -160,12 +165,12 @@ export class PickupComponent implements OnInit {
         catch { this.error = 'Pickup Games is unavailable here.'; this.loading = false; return false; }
     }
 
-    private async activeOwnedSession(): Promise<{id: string; name: string} | undefined> {
-        const sessions = await firstValueFrom(this.http.get<{id: string; name: string; owned: boolean}[]>('/api/pickup/selector'));
-        const owned = sessions.filter(session => session.owned);
+    private async activeOwnedSession(oneTimeOnly = false): Promise<PickupComponent['resume']> {
+        const sessions = await firstValueFrom(this.http.get<(NonNullable<PickupComponent['resume']> & {owned: boolean})[]>('/api/pickup/selector'));
+        const owned = sessions.filter(session => session.owned && (!oneTimeOnly || !session.seriesId));
         let current: string | null = null;
         try { current = sessionStorage.getItem('pickup-current-session'); } catch { /* Optional resume. */ }
-        return owned.find(session => session.id === current) ?? owned[0];
+        return owned.find(session => !session.seriesId && session.id === current) ?? owned[0];
     }
 
     private async loadResume(request: number): Promise<void> {
@@ -182,6 +187,20 @@ export class PickupComponent implements OnInit {
         const range = easternTimeRange(game.startsUtc, game.endsUtc);
         return date === calendarDayInZone(game.startsUtc, easternTimeZone) ? range : formatCalendarDate(date) + ' · ' + range;
     }
+
+    get oneTimeSessions(): SessionCard[] { return this.sessions.filter(card => !card.seriesId); }
+
+    get recurringSessions(): {id: string; name: string; sessions: SessionCard[]}[] {
+        const groups = new Map<string, {id: string; name: string; sessions: SessionCard[]}>();
+        for (const card of this.sessions) {
+            if (!card.seriesId) continue;
+            if (!groups.has(card.seriesId)) groups.set(card.seriesId, {id: card.seriesId, name: card.seriesName || card.name, sessions: []});
+            groups.get(card.seriesId).sessions.push(card);
+        }
+        return [...groups.values()];
+    }
+
+    dateLabel(value: string): string { return formatCalendarDate(value); }
 
     distanceLabel(miles: number, approximate = false): string {
         if (approximate && miles < 1) return 'Less than 1 mile away (approximate)';
@@ -287,7 +306,7 @@ export class PickupComponent implements OnInit {
                 }
             } else if (this.view === 'create') {
                 const signedIn = await firstValueFrom(this.auth.isLoggedIn$);
-                const active = signedIn ? await this.activeOwnedSession() : undefined;
+                const active = signedIn ? await this.activeOwnedSession(true) : undefined;
                 if (request === this.request) this.blockedSessionId = active?.id;
             } else if (!this.view) {
                 await this.loadResume(request);
@@ -301,8 +320,11 @@ export class PickupComponent implements OnInit {
                     this.error = 'Unable to load games. Try again.';
                     this.notifications.error(this.error);
                 }
-            } else if (request === this.request) this.error = error.status === 404 ? 'This session is unavailable.' :
-                error.status === 401 ? 'Sign in to continue.' : this.describeError(error);
+            } else if (request === this.request) {
+                if (this.id && error.status === 404) this.session = undefined;
+                this.error = error.status === 404 ? 'This session is unavailable.' :
+                    error.status === 401 ? 'Sign in to continue.' : this.describeError(error);
+            }
         } finally { if (request === this.request) this.loading = false; }
     }
 
@@ -327,14 +349,16 @@ export class PickupComponent implements OnInit {
     }
 
     async sessionDeleted(id: string): Promise<void> {
+        const {seriesId, localDate} = this.session ?? {};
         try {
             if (sessionStorage.getItem('pickup-current-session') === id) sessionStorage.removeItem('pickup-current-session');
             sessionStorage.removeItem('pickup-tab-' + id);
             const recent = JSON.parse(sessionStorage.getItem('pickup-recent-sessions') || '[]');
             if (Array.isArray(recent)) sessionStorage.setItem('pickup-recent-sessions', JSON.stringify(recent.filter(entry => entry !== id)));
         } catch { /* Optional resume. */ }
-        await this.router.navigate(['/pickup/mine']);
-        this.notifications.success('Pickup session deleted.');
+        if (seriesId) await this.router.navigate(['/pickup/series', seriesId], {queryParams: {date: localDate}});
+        else await this.router.navigate(['/pickup/mine']);
+        this.notifications.success(seriesId ? 'Pickup occurrence removed.' : 'Pickup session deleted.');
     }
 
     edit(session: Session): void {

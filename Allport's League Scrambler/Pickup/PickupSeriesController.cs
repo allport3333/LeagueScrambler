@@ -21,7 +21,8 @@ public sealed partial class PickupController
         [StringLength(1200)] string Description, int? VenueId, [Required, StringLength(80)] string TimeZone, int Weekday, TimeOnly? StartTime,
         DateOnly? EndDate, int DurationMinutes, string Status, SeriesDefaults Defaults, int? Version, bool? RegistrationEnabled);
     public sealed record SeriesDate(DateOnly Date);
-    private sealed record OccurrenceDefaults(SeriesDefaults Defaults, string TimeZone, bool HasStartTime);
+    private sealed record OccurrenceDefaults(SeriesDefaults Defaults, string TimeZone, bool HasStartTime,
+        bool? AttendanceRecorded = null);
     private static OccurrenceDefaults Snapshot(PickupSession session) => Snapshot(session.SeriesDefaultsJson);
     private static OccurrenceDefaults Snapshot(string defaults) => defaults == null
         ? null : JsonSerializer.Deserialize<OccurrenceDefaults>(defaults);
@@ -43,14 +44,28 @@ public sealed partial class PickupController
         var series = await db.PickupSeries.AsNoTracking().Where(row => row.Status == "Active" ||
             admin || row.OrganizerId == account || managers.Contains(row.Id)).OrderBy(row => row.Name).ToListAsync();
         var ids = series.Select(row => row.Id).ToArray();
-        var cutoff = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
-        var schedules = (await db.PickupSessions.AsNoTracking().Where(row => row.SeriesId.HasValue && ids.Contains(row.SeriesId.Value) &&
-            (row.LocalDate >= cutoff || row.State == SessionState.Published || row.State == SessionState.InProgress))
-            .Select(row => new { row.SeriesId, row.LocalDate, row.State }).ToListAsync()).ToLookup(row => row.SeriesId);
-        return Ok(series.Select(row => new { row.Id, row.Name, row.Sport, row.Status, row.Weekday,
-            NextDate = NextDate(row, schedules[row.Id].Where(session => IsClosed(session.State)).Select(session => session.LocalDate)),
-            Current = schedules[row.Id].Where(session => session.State is SessionState.Published or SessionState.InProgress)
-                .OrderByDescending(session => session.LocalDate).FirstOrDefault() }));
+        var now = PickupEnvironment.UtcNow;
+        var cutoff = DateOnly.FromDateTime(now.UtcDateTime.AddDays(-1));
+        var schedules = (await OccurrenceRows(db, db.PickupSessions.AsNoTracking().Where(row => row.SeriesId.HasValue &&
+            ids.Contains(row.SeriesId.Value) && row.LocalDate >= cutoff &&
+            (row.Visibility == SessionVisibility.Public || admin || row.OrganizerId == account || managers.Contains(row.SeriesId.Value) ||
+             db.PickupRegistrations.Any(r => r.SessionId == row.Id && r.AccountId == account &&
+                (r.SeriesRsvp || r.Playing == true)))))
+            .ToListAsync()).ToLookup(row => row.Session.SeriesId);
+        return Ok(series.Select(row =>
+        {
+            var dates = schedules[row.Id];
+            var today = SeriesToday(row, now);
+            var current = dates.Where(entry => entry.Session.LocalDate >= today && entry.Session.EndsUtc > now &&
+                    entry.Session.State is SessionState.Published or SessionState.InProgress)
+                .OrderByDescending(entry => entry.Session.LocalDate == today && entry.Session.State == SessionState.InProgress)
+                .ThenBy(entry => entry.Session.LocalDate).FirstOrDefault();
+            return new { row.Id, row.Name, row.Sport, row.Status, row.Weekday,
+                NextDate = NextDate(row, dates.Where(entry => IsClosed(entry.Session.State)).Select(entry => entry.Session.LocalDate)),
+                Current = current == null ? null : PresentOccurrence(row, current),
+                Upcoming = dates.Where(entry => entry.Session.LocalDate >= today).OrderBy(entry => entry.Session.LocalDate)
+                    .Take(4).Select(entry => PresentOccurrence(row, entry)) };
+        }));
     }
 
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("series/{id:guid}")]
@@ -67,12 +82,13 @@ public sealed partial class PickupController
         var joined = viewerPlayer != null && await db.PickupSeriesPlayers.AnyAsync(row => row.SeriesId == id && row.PlayerId == viewerPlayer.Id);
         var venue = series.VenueId.HasValue ? await db.PickupVenues.FindAsync(series.VenueId.Value) : null;
         var schedule = db.PickupSessions.AsNoTracking().Where(row => row.SeriesId == id);
-        var sessions = await schedule.Where(row => manage || row.Visibility == SessionVisibility.Public ||
+        var now = PickupEnvironment.UtcNow;
+        var sessions = await OccurrenceRows(db, schedule.Where(row => manage ||
+            row.Visibility == SessionVisibility.Public ||
             db.PickupRegistrations.Any(registration => registration.SessionId == row.Id &&
                 registration.AccountId == viewer && registration.State == RegistrationState.Confirmed))
-            .OrderByDescending(row => row.LocalDate).Select(row => new { row.Id, row.LocalDate, row.State,
-                GameSets = db.PickupGameSets.Count(set => set.SessionId == row.Id) }).ToListAsync();
-        var cutoff = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+            .OrderBy(row => row.LocalDate)).ToListAsync();
+        var cutoff = DateOnly.FromDateTime(now.UtcDateTime.AddDays(-1));
         var closedDates = await schedule.Where(row => row.LocalDate >= cutoff &&
             (row.State == SessionState.Completed || row.State == SessionState.Cancelled)).Select(row => row.LocalDate).ToArrayAsync();
         var roster = manage ? await (from member in db.PickupSeriesPlayers
@@ -96,10 +112,18 @@ public sealed partial class PickupController
             series.StartTime, series.EndDate, series.DurationMinutes, series.Status, NextDate = nextDate, series.RegistrationEnabled, Facility = venue?.Name,
             Joined = joined, HasLinkedPlayer = viewerPlayer != null, RegistrationOpen = nextDate.HasValue && series.RegistrationEnabled,
             Weekly = next == null ? null : new { next.Id, next.LocalDate, Registered = registered, Playing = playing,
-                Open = SeriesRsvpOpen(next) },
+                Open = SeriesSignupOpen(series, next) },
             Version = manage ? (int?)series.Version : null, Defaults = JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson),
-            Manage = manage, EditManagers = owner, ManagerEmails = managerEmails, Sessions = sessions, Roster = roster, LegacyDates = legacyDates });
+            Manage = manage, EditManagers = owner, ManagerEmails = managerEmails,
+            Today = SeriesToday(series, now), UpcomingDates = ScheduledDates(series).Take(4),
+            Sessions = sessions.Select(row => PresentOccurrence(series, row)), Roster = roster, LegacyDates = legacyDates });
     }
+
+    private static object PresentOccurrence(PickupSeries series, OccurrenceRow entry) => new
+    {
+        entry.Session.Id, entry.Session.LocalDate, entry.Session.State, entry.Session.AttendanceVersion,
+        entry.Playing, entry.GameSets, RegistrationOpen = SeriesSignupOpen(series, entry.Session)
+    };
 
     [Authorize, SameOrigin, HttpPost("series")]
     public async Task<IActionResult> CreateSeries(SeriesInput input)
@@ -192,7 +216,7 @@ public sealed partial class PickupController
     {
         var existing = await db.PickupSessions.AsNoTracking().FirstOrDefaultAsync(row => row.SeriesId == id && row.LocalDate == input.Date);
         if (existing != null) return Ok(new { existing.Id });
-        if (series.Status != "Active") return ConflictMessage("Resume the series before starting an occurrence.");
+        if (series.Status != "Active") return ConflictMessage("Resume the series before opening an occurrence.");
         if (input.Date == default || input.Date == DateOnly.MaxValue || input.Date.DayOfWeek != (DayOfWeek)series.Weekday ||
             (series.EndDate is DateOnly end && input.Date > end))
             return Invalid("Choose a date on the series weekday within its schedule.");
@@ -210,8 +234,8 @@ public sealed partial class PickupController
             LocalDate = input.Date, Name = series.Name, Sport = series.Sport, Description = series.Description, VenueId = series.VenueId,
             StartsUtc = start, EndsUtc = series.StartTime.HasValue ? start.AddMinutes(series.DurationMinutes) :
                 new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local.AddDays(1), zone)), CheckedInOnly = true,
-            Visibility = SessionVisibility.Unlisted, State = SessionState.InProgress, SeriesDefaultsJson = JsonSerializer.Serialize(new OccurrenceDefaults(
-                JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson), series.TimeZone, series.StartTime.HasValue)) };
+            Visibility = SessionVisibility.Unlisted, State = SessionState.Published, SeriesDefaultsJson = JsonSerializer.Serialize(new OccurrenceDefaults(
+                JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson), series.TimeZone, series.StartTime.HasValue, AttendanceRecorded: false)) };
         db.PickupSessions.Add(session);
         // Save the principal before inserting registrations under the same transaction.
         await db.SaveChangesAsync();
@@ -322,13 +346,24 @@ public sealed partial class PickupController
 
     private static bool IsClosed(SessionState state) => state is SessionState.Completed or SessionState.Cancelled;
 
+    private static DateOnly SeriesToday(PickupSeries series, DateTimeOffset now) =>
+        DateOnly.FromDateTime((TryZone(series.TimeZone, out var zone, out _) ? TimeZoneInfo.ConvertTime(now, zone) : now).DateTime);
+
+    private static IEnumerable<DateOnly> ScheduledDates(PickupSeries series)
+    {
+        if (series.Status != "Active" || !TryZone(series.TimeZone, out _, out _)) yield break;
+        var today = SeriesToday(series, PickupEnvironment.UtcNow);
+        var next = today.AddDays((series.Weekday - (int)today.DayOfWeek + 7) % 7);
+        while (series.EndDate == null || next <= series.EndDate)
+        {
+            yield return next;
+            next = next.AddDays(7);
+        }
+    }
+
     private static DateOnly? NextDate(PickupSeries series, IEnumerable<DateOnly> closedDates)
     {
-        if (series.Status != "Active" || !TryZone(series.TimeZone, out var zone, out _)) return null;
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
-        var next = today.AddDays((series.Weekday - (int)today.DayOfWeek + 7) % 7);
         var closed = closedDates.ToHashSet();
-        while (closed.Contains(next)) next = next.AddDays(7);
-        return series.EndDate is DateOnly end && next > end ? null : next;
+        return ScheduledDates(series).Where(date => !closed.Contains(date)).Select(date => (DateOnly?)date).FirstOrDefault();
     }
 }

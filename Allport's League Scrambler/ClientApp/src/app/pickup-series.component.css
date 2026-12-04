@@ -14,7 +14,7 @@
 .series .player-list input[type="checkbox"] { flex: 0 0 auto; width: 1.05rem; height: 1.05rem; min-height: 0; }
 .player-list > div button { min-height: 2rem; padding: .2rem .55rem; }
 .series .player-series-header { margin: 1.15rem auto .85rem; }
-.player-series-header h1 { font-size: clamp(1.65rem, 4vw, 2.3rem); margin: 0 0 .3rem; overflow-wrap: anywhere; }
+.series header h1 { font-size: clamp(1.65rem, 4vw, 2.3rem); margin: 0 0 .3rem; overflow-wrap: anywhere; }
 .player-series-header p { color: var(--hub-muted, #475569); margin: 0; }
 .series .player-session-card { max-width: 26rem; margin: .85rem auto; padding: 1rem; }
 .player-session-card h2 { font-size: 1.2rem; margin: 0 0 .35rem; }
@@ -28,4 +28,12 @@
 .player-session-card :is(.registration-error, .registration-notice) { font-size: .9rem; margin: .5rem 0 0; }
 .registration-error { color: var(--hub-loss-text, #a32231); }
 .series .player-session-history { max-width: 26rem; margin-inline: auto; }
+.series .occurrence-panel { max-width: 43rem; }
+.occurrence-list { list-style: none; margin: .75rem 0; padding: 0; }
+.occurrence-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem;
+  text-align: left; padding: .55rem .15rem; border-bottom: 1px solid var(--hub-border, #a4b5c8); }
+.occurrence-list time, .occurrence-list span { display: block; }
+.occurrence-list time { font-weight: 650; }
+.occurrence-list span { font-size: .9rem; }
+.occurrence-list .series-button { min-height: 44px; }
 .player-session-history summary { cursor: pointer; color: var(--hub-link, #30577e); margin-bottom: .4rem; }
