@@ -296,41 +296,58 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     {
         if (User.Identity?.IsAuthenticated == true) return Invalid("Use your account to register while signed in.");
         if (session.Visibility == SessionVisibility.Private || !CanRead(session)) return NotFound();
-        var name = input.Name.Trim();
+        var name = NormalizeGuestName(input.Name);
         if (name.Length == 0 || name.Any(char.IsControl)) return Invalid("Enter your name.");
         var token = GuestCookie(id);
         if (token == null)
             return !await SessionSignupOpen(db, session) ? ConflictMessage("Registration is closed for this session.") :
                 ConflictMessage("Could not remember your request on this device. Reload the game with cookies enabled.");
 
-        // The existing uniqueness constraint scopes this opaque key to one dated game.
-        // A name is display text and never participates in identity matching.
+        // The cookie identifies the caller's own request. A matching name only blocks a new request.
         var key = Hash("pickup-walk-in:" + token);
         var row = await FindRegistration(db, id) ??
             await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key &&
                 r.AccountId == null && r.PlayerId == null);
-        if (row != null && row.State != RegistrationState.Cancelled) return Ok(new { registration = row.State });
+        if (row != null) return Ok(new { registration = row.State });
+        // WithSession holds the same dated-session lock used by roster changes and other requests.
+        if (await GuestNameInUse(db, session, name)) return GuestNameConflict();
         if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
-        if (row == null)
-        {
-            row = NewPlayer(id, name, key, null, null);
-            db.PickupRegistrations.Add(row);
-        }
-        row.Name = name;
+        row = NewPlayer(id, name, key, null, null);
         row.AccessHash = Hash(token);
         row.AccessExpiresUtc = WalkInAccessExpires(session);
         row.State = await JoiningState(db, session, row);
         row.Playing = false;
+        db.PickupRegistrations.Add(row);
         return Ok(new { registration = row.State });
     }, lockSeries: true, attendanceChangesOnly: true);
+
+    private static string NormalizeGuestName(string name) =>
+        string.Join(" ", name.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static async Task<bool> GuestNameInUse(DataContext db, PickupSession session, string name, bool includeRequests = true)
+    {
+        var candidates = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == session.Id &&
+            (row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)) ||
+             includeRequests && row.AccountId == null && row.PlayerId == null &&
+                (row.AccessHash != null || row.VerificationHash != null || row.VerifiedUtc.HasValue)))
+            .Select(row => row.Name).ToListAsync();
+        return candidates.Any(candidate => string.Equals(NormalizeGuestName(candidate), name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private IActionResult GuestNameConflict() => Conflict(new
+    {
+        code = "pickup-name-used",
+        message = "That name has already been used for this game. If you need help, see the organizer."
+    });
 
     [SameOrigin, EnableRateLimiting("pickup-guest"), HttpPost("sessions/{id:guid}/guest")]
     public async Task<IActionResult> Guest(Guid id, GuestInput input, bool waitlist = false)
     {
         if (User.Identity?.IsAuthenticated == true) return Invalid("Use Join Session while signed in.");
         var addressText = input.Email.Trim();
+        var name = NormalizeGuestName(input.Name);
         if (!MailAddress.TryCreate(addressText, out var address) || address.Address != addressText ||
-            string.IsNullOrWhiteSpace(input.Name)) return Invalid("Enter your name and a valid email address.");
+            name.Length == 0 || name.Any(char.IsControl)) return Invalid("Enter your name and a valid email address.");
         string token = null;
         var result = await WithSession(id, async (db, session) =>
         {
@@ -343,6 +360,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 var normalized = address.Address.ToUpperInvariant();
                 if (await db.Users.AnyAsync(user => user.Email != null && user.Email.Trim().ToUpper() == normalized))
                     return Accepted();
+                if (await GuestNameInUse(db, session, name)) return GuestNameConflict();
             }
             if (row?.VerifiedUtc == null && await CannotJoin(db, session, waitlist) is { } blocked) return blocked;
             var now = DateTimeOffset.UtcNow;
@@ -350,7 +368,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             if (row == null)
             {
                 row = new PickupRegistration { Id = Guid.NewGuid(), SessionId = id, EmailKey = key,
-                    Name = input.Name.Trim(), State = RegistrationState.PendingVerification, CreatedUtc = now };
+                    Name = name, State = RegistrationState.PendingVerification, CreatedUtc = now };
                 db.PickupRegistrations.Add(row);
             }
             token = NewToken();
@@ -424,6 +442,9 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         var decision = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
         if (row?.State == decision) return NoContent();
         if (row?.State != RegistrationState.PendingApproval) return NotFound();
+        if (input.Approve && row.AccountId == null && row.PlayerId == null &&
+            await GuestNameInUse(db, session, NormalizeGuestName(row.Name), includeRequests: false))
+            return ConflictMessage("A player with that name is already on the playing roster.");
         if (input.Approve && await CannotJoin(db, session) is { } blocked) return blocked;
         row.State = decision;
         if (input.Approve) row.Playing = true;

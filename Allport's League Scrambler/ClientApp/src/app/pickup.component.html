@@ -182,12 +182,15 @@
           @if (registered && (game.seriesId ? game.registrationOpen : game.state !== 3)) {
             <button type="button" [disabled]="busy" (click)="change('leave')">Cancel Registration</button>
           }
-        } @else if (game.registration !== 4 && game.registrationOpen) {
+        } @else if (game.registration !== 4 && game.registrationOpen && (!guest || game.registration == null)) {
           @if (guest) {
             <form class="pickup-walk-in-form" (ngSubmit)="requestWalkIn()">
-              <label>Your name<input name="guestName" autocomplete="name" required maxlength="100" [(ngModel)]="guestName"></label>
+              <label>Your name<input name="guestName" autocomplete="name" required maxlength="100" [(ngModel)]="guestName"
+                (ngModelChange)="guestNameError = ''" [attr.aria-invalid]="guestNameError ? 'true' : null"
+                [attr.aria-describedby]="guestNameError ? 'pickup-guest-name-error' : null"></label>
               <button class="primary" [disabled]="busy || !guestName.trim()">Request to Play</button>
             </form>
+            @if (guestNameError) { <p id="pickup-guest-name-error" class="field-error" role="alert">{{ guestNameError }}</p> }
             @if (sessionFull) { <p class="registration-note">This game is full. New requests join the waitlist.</p> }
             @if (googleMessage) { <p role="status">{{ googleMessage }}</p> }
             <p class="pickup-account-option">Already have an account?

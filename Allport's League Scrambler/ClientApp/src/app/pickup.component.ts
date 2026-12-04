@@ -95,6 +95,7 @@ export class PickupComponent implements OnInit {
     blockedSessionId?: string;
     private venueRequest = 0;
     guestName = '';
+    guestNameError = '';
     session?: Session;
     sessions: SessionCard[] = [];
     id?: string;
@@ -131,6 +132,7 @@ export class PickupComponent implements OnInit {
             this.session = undefined;
             this.editing = false;
             this.guestName = '';
+            this.guestNameError = '';
             this.blockedSessionId = undefined;
             this.resetCreation();
             if (this.sports == null && !await this.loadCatalog()) return;
@@ -520,11 +522,16 @@ export class PickupComponent implements OnInit {
     async requestWalkIn(): Promise<void> {
         const name = this.guestName.trim();
         const sessionId = this.session?.id;
-        if (!name || !this.session?.registrationOpen || this.registered) return;
+        if (!name || !this.session?.registrationOpen || this.session.registration != null) return;
         await this.act(async () => {
+            this.guestNameError = '';
             try {
                 await firstValueFrom(this.http.post('/api/pickup/sessions/' + sessionId + '/walk-in', {name, waitlist: this.sessionFull}));
                 if (this.session?.id === sessionId) this.guestName = '';
+            } catch (error) {
+                if (error.status !== 409 || error.error?.code !== 'pickup-name-used') throw error;
+                if (this.session?.id === sessionId) this.guestNameError = this.describeError(error);
+                return;
             } finally {
                 if (!this.destroy.destroyed && this.session?.id === sessionId) await this.load();
             }
