@@ -11,7 +11,6 @@ const {withPickupTestHost} = require('../helpers/pickup-test-host.cjs');
 const token = randomBytes(6).toString('hex');
 const seriesName = 'QR Saturday ' + token;
 const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
-const inbox = path.join(process.env.LOCALAPPDATA, 'LeagueHub', 'PickupTest', 'mail');
 
 const sql = statement => execFileSync('sqlcmd.exe', ['-S', 'lpc:localhost', '-d', 'LeagueScramblerPickupTest',
     '-E', '-C', '-b', '-I', '-h', '-1', '-W', '-Q', "SET NOCOUNT ON; IF DB_NAME()<>'LeagueScramblerPickupTest' THROW 51000,'Wrong database',1; " + statement],
@@ -23,8 +22,7 @@ function cleanup() {
         BEGIN TRANSACTION;
         DECLARE @accounts TABLE (Id int PRIMARY KEY);
         INSERT @accounts SELECT UserId FROM dbo.[User]
-            WHERE LastName=N'${token}' AND Email IN (N'qr-manager-${token}@example.invalid',
-                N'qr-visitor-${token}@example.invalid', N'qr-new-${token}@example.invalid', N'qr-member-${token}@example.invalid');
+            WHERE LastName=N'${token}' AND Email IN (N'qr-manager-${token}@example.invalid', N'qr-member-${token}@example.invalid');
         DECLARE @series TABLE (Id uniqueidentifier PRIMARY KEY);
         INSERT @series SELECT Id FROM dbo.PickupSeries WHERE Name=N'${seriesName}' AND OrganizerId IN (SELECT Id FROM @accounts);
         DECLARE @sessions TABLE (Id uniqueidentifier PRIMARY KEY);
@@ -69,11 +67,10 @@ withPickupTestHost(async origin => {
     const dateLabel = date => new Intl.DateTimeFormat('en-US', {weekday: 'short', month: 'short', day: 'numeric',
         year: 'numeric', timeZone: 'UTC'}).format(new Date(date));
     const state = id => 'sessions/' + id;
-    const guestFiles = [];
     try {
-        async function context() {
+        async function context(mobile = false) {
             return browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'],
-                viewport: {width: 390, height: 844}, extraHTTPHeaders: {Origin: origin}});
+                viewport: {width: 390, height: 844}, isMobile: mobile, hasTouch: mobile, extraHTTPHeaders: {Origin: origin}});
         }
         async function account(actor, role) {
             const result = await actor.request.post(origin + '/api/login/register',
@@ -90,13 +87,14 @@ withPickupTestHost(async origin => {
             return result.status() === 204 ? undefined : result.json();
         }
         const seriesId = (await ok('post', 'series', {name: seriesName, sport: 'Wallyball', timeZone: 'America/Detroit', weekday: 6,
-            durationMinutes: 120, status: 'Active', defaults: {configurationMode: 'size', maxTeamSize: 2, teamCount: 2,
+            startTime: '18:00:00', durationMinutes: 120, status: 'Active', defaults: {configurationMode: 'size', maxTeamSize: 2, teamCount: 2,
                 balanced: false, history: 'none', games: 1}})).id;
         const series = 'series/' + seriesId;
         const firstDate = (await ok('get', series)).nextDate;
         const later = new Date(firstDate + 'T12:00:00Z');
         later.setUTCDate(later.getUTCDate() + 7);
         const secondDate = later.toISOString().slice(0, 10);
+        const secondSchedule = new RegExp(dateLabel(secondDate) + ', 6:00 PM to 8:00 PM E[DS]T');
         const first = (await ok('post', series + '/occurrences', {date: firstDate})).id;
         const second = (await ok('post', series + '/occurrences', {date: secondDate})).id;
         const managerPage = await manager.newPage();
@@ -125,25 +123,55 @@ withPickupTestHost(async origin => {
         await managerPage.getByRole('button', {name: 'Hide QR Code'}).click();
         await expect(image).toHaveCount(0);
 
-        const visitor = await context();
-        const visitorId = await account(visitor, 'Visitor');
-        await visitor.request.post(origin + '/api/login/logout', {data: {}});
+        const member = await context();
+        const memberId = await account(member, 'Member');
+        const profile = await member.request.post(origin + '/api/scrambledata/CreateAndClaimPlayer',
+            {data: {firstName: 'Member', lastName: token, gender: 'Male'}});
+        assert(profile.ok(), await profile.text());
+        const {playerId} = await (await member.request.get(origin + '/api/login/getusersplayer')).json();
+        const displayName = 'Member ' + token;
+        const identitySnapshot = () => sql(`SELECT
+            (SELECT COUNT(*) FROM dbo.[User] WHERE LastName=N'${token}'),
+            (SELECT COUNT(*) FROM dbo.Player WHERE LastName=N'${token}'),
+            (SELECT COUNT(*) FROM dbo.UsersPlayer WHERE UserId=${memberId}),
+            (SELECT COUNT(*) FROM dbo.UserLeague WHERE UserId=${memberId}),
+            (SELECT COUNT(*) FROM dbo.PlayersLeague WHERE PlayerId=${playerId}),
+            (SELECT COUNT(*) FROM dbo.PickupSeriesPlayer WHERE SeriesId='${seriesId}');
+        `);
+        const identities = identitySnapshot();
+        const visitor = await context(true);
         const player = await visitor.newPage();
         await player.goto(decoded);
         await expect(player.getByRole('heading', {name: seriesName})).toBeVisible();
-        await expect(player.getByText(dateLabel(secondDate), {exact: true})).toBeVisible();
-        await expect(player.getByRole('link', {name: 'Create an Account'})).toBeVisible();
-        assert.equal((await ok('get', state(second) + '/workspace')).players.length, 0);
-        await player.getByRole('link', {name: 'Request to Play'}).click();
-        await player.locator('#loginEmail').fill(email('Visitor'));
-        await player.locator('#loginPassword').fill(password);
-        await player.getByRole('button', {name: 'Sign In', exact: true}).click();
-        await expect(player).toHaveURL(decoded);
-        const waiting = player.getByText('Waiting for manager approval');
+        await expect(player.getByText(secondSchedule)).toBeVisible();
+        await expect(player.getByRole('link', {name: 'Sign in', exact: true})).toBeVisible();
+        await expect(player.locator('.pickup-walk-in input')).toHaveCount(1);
+        await expect(player.getByRole('button', {name: 'Join as Guest'})).toHaveCount(0);
+        const beforeScan = await ok('get', state(second) + '/workspace');
+        assert.equal(beforeScan.players.length, 0);
+        const nameInput = player.getByLabel('Your name');
+        const requestToPlay = player.getByRole('button', {name: 'Request to Play'});
+        await expect(requestToPlay).toBeDisabled();
+        for (const width of widths) {
+            await player.setViewportSize({width, height: width <= 430 ? 844 : 1080});
+            assert(await player.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await player.screenshot({path: path.join(screenshots, 'walk-in-' + width + '.png')});
+        }
+        await player.setViewportSize({width: 390, height: 844});
+        await nameInput.fill(displayName);
+        const target = await requestToPlay.boundingBox();
+        const tap = () => player.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2);
+        await tap();
+        await tap();
+        const waiting = player.getByText('Request sent. The organizer will confirm your spot.', {exact: true});
         await expect(waiting).toBeVisible();
         await player.reload();
         await expect(waiting).toBeVisible();
-        await Promise.all([ok('post', state(second) + '/join', {}, visitor), ok('post', state(second) + '/join', {}, visitor)]);
+        const rescan = await visitor.newPage();
+        await rescan.goto(decoded);
+        await expect(rescan.getByText('Request sent. The organizer will confirm your spot.')).toBeVisible();
+        await Promise.all([ok('post', state(second) + '/walk-in', {name: displayName}, visitor),
+            ok('post', state(second) + '/walk-in', {name: displayName}, visitor)]);
 
         await managerPage.goto(decoded + '?tab=Players');
         const requests = managerPage.getByRole('region', {name: 'Requests to Play'});
@@ -151,16 +179,17 @@ withPickupTestHost(async origin => {
         let board = await ok('get', state(second) + '/workspace');
         assert.equal(board.players.length, 1);
         assert.equal(board.playing, 0);
-        assert.equal((await request(visitor, 'post', state(second) + '/registrations/' + board.players[0].id, {approve: true})).status(), 404);
+        assert.equal(board.attendanceVersion, beforeScan.attendanceVersion + 1);
+        assert.equal((await request(visitor, 'post', state(second) + '/registrations/' + board.players[0].id, {approve: true})).status(), 401);
         await requests.getByRole('button', {name: 'Approve'}).click();
         await expect(requests).toHaveCount(0);
-        await expect(managerPage.locator('.pickup-roster').getByText('Visitor ' + token)).toHaveCount(1);
+        await expect(managerPage.locator('.pickup-roster').getByText(displayName)).toHaveCount(1);
         await ok('post', state(second) + '/registrations/' + board.players[0].id, {approve: true});
         await managerPage.reload();
         await managerPage.getByRole('tab', {name: 'Scramble Teams'}).click();
         await expect(managerPage.getByText('1 playing participants.', {exact: false})).toBeVisible();
         await managerPage.getByText('Choose players for this game set').click();
-        await expect(managerPage.getByRole('checkbox', {name: 'Visitor ' + token})).toBeChecked();
+        await expect(managerPage.getByRole('checkbox', {name: displayName})).toBeChecked();
         await player.reload();
         await expect(player.getByText('You’re signed up')).toBeVisible();
         board = await ok('get', state(second) + '/workspace');
@@ -169,65 +198,36 @@ withPickupTestHost(async origin => {
         assert.equal(board.players[0].playerId, null);
         assert.equal((await ok('get', state(first) + '/workspace')).players.length, 0);
         assert.equal((await ok('get', series)).roster.length, 0);
-        assert.equal(sql('SELECT COUNT(*) FROM dbo.UsersPlayer WHERE UserId=' + visitorId), '0');
-        assert.equal(sql('SELECT COUNT(*) FROM dbo.UserLeague WHERE UserId=' + visitorId), '0');
+        assert.equal(sql(`SELECT COUNT(*) FROM dbo.PickupRegistration WHERE SessionId='${second}' AND AccountId IS NULL
+            AND PlayerId IS NULL AND VerifiedUtc IS NULL AND State=2;`), '1');
+        assert.equal(identitySnapshot(), identities);
 
-        const newcomer = await context();
-        const newPage = await newcomer.newPage();
-        await newPage.goto(decoded);
-        await newPage.getByRole('link', {name: 'Create an Account'}).click();
-        for (const [field, value] of [['Email:', email('New')], ['Password:', password], ['Confirm Password:', password],
-            ['First Name:', 'New'], ['Last Name:', token]]) await newPage.getByLabel(field, {exact: true}).fill(value);
-        await newPage.getByRole('button', {name: 'Submit'}).click();
-        await expect(newPage).toHaveURL(decoded);
-        const requestToPlay = newPage.getByRole('button', {name: 'Request to Play'});
-        await expect(requestToPlay).toBeVisible();
-        assert.equal((await ok('get', state(second) + '/workspace')).players.length, 1);
-        await requestToPlay.click();
-        await expect(newPage.getByText('Waiting for manager approval')).toBeVisible();
+        const sameNameGuest = await (await context(true)).newPage();
+        await sameNameGuest.goto(decoded);
+        await sameNameGuest.getByLabel('Your name').fill(displayName);
+        await sameNameGuest.getByRole('button', {name: 'Request to Play'}).click();
+        await expect(sameNameGuest.getByText('Request sent. The organizer will confirm your spot.')).toBeVisible();
         await managerPage.goto(decoded + '?tab=Players');
+        await expect(requests.getByText(displayName)).toBeVisible();
+        const twoGuests = (await ok('get', state(second) + '/workspace')).players;
+        assert.equal(twoGuests.filter(row => row.name === displayName).length, 2);
+        assert.equal(new Set(twoGuests.map(row => row.id)).size, 2);
         await requests.getByRole('button', {name: 'Decline'}).click();
         await expect(requests).toHaveCount(0);
-        await newPage.reload();
-        await expect(newPage.getByText('Your registration: Declined')).toBeVisible();
-        await expect(requestToPlay).toHaveCount(0);
+        await sameNameGuest.reload();
+        await expect(sameNameGuest.getByText('Your registration: Declined')).toBeVisible();
+        await expect(sameNameGuest.getByRole('button', {name: 'Request to Play'})).toHaveCount(0);
         assert.equal((await ok('get', state(second) + '/workspace')).playing, 1);
-
-        const guest = await (await context()).newPage();
-        await guest.goto(decoded);
-        const before = new Set(await fs.readdir(inbox));
-        await guest.getByRole('button', {name: 'Join as Guest'}).click();
-        await guest.getByLabel('Name', {exact: true}).fill('Guest ' + token);
-        await guest.getByLabel('Email address', {exact: true}).fill(email('Guest'));
-        await guest.getByRole('button', {name: 'Request to Play'}).click();
-        await expect(guest.getByText('Check your email for a verification link.', {exact: false})).toBeVisible();
-        let verification;
-        for (const file of (await fs.readdir(inbox)).filter(file => !before.has(file))) {
-            const fullPath = path.join(inbox, file);
-            const mail = (await fs.readFile(fullPath, 'utf8')).replace(/=\r?\n/g, '').replace(/=3D/g, '=');
-            if (!mail.includes(email('Guest'))) continue;
-            guestFiles.push(fullPath);
-            verification = mail.match(/https:\/\/localhost:5003\/pickup\/[\w-]+#verify=[A-F\d]{64}/)?.[0];
-        }
-        assert(verification?.startsWith(decoded + '#verify='));
-        await guest.goto(verification);
-        await expect(guest.getByText('Waiting for manager approval')).toBeVisible();
-        await expect(guest).toHaveURL(decoded);
-        assert.equal((await ok('get', state(second) + '/workspace')).playing, 1);
-        await managerPage.reload();
-        await requests.getByRole('button', {name: 'Approve'}).click();
-        await guest.reload();
-        await expect(guest.getByText('You’re signed up')).toBeVisible();
-
-        const member = await context();
-        await account(member, 'Member');
-        const profile = await member.request.post(origin + '/api/scrambledata/CreateAndClaimPlayer',
-            {data: {firstName: 'Member', lastName: token, gender: 'Male'}});
-        assert(profile.ok(), await profile.text());
-        const {playerId} = await (await member.request.get(origin + '/api/login/getusersplayer')).json();
+        assert.equal(identitySnapshot(), identities);
         await ok('put', series + '/players', {version: (await ok('get', series)).version, playerIds: [playerId]});
+        await member.request.post(origin + '/api/login/logout', {data: {}});
         const memberPage = await member.newPage();
         await memberPage.goto(decoded);
+        await memberPage.getByRole('link', {name: 'Sign in', exact: true}).click();
+        await memberPage.locator('#loginEmail').fill(email('Member'));
+        await memberPage.locator('#loginPassword').fill(password);
+        await memberPage.getByRole('button', {name: 'Sign In', exact: true}).click();
+        await expect(memberPage).toHaveURL(decoded);
         await memberPage.getByRole('button', {name: 'Join Game'}).click();
         await expect(memberPage.getByText('You’re signed up')).toBeVisible();
         await memberPage.getByRole('button', {name: 'Cancel Registration'}).click();
@@ -235,7 +235,7 @@ withPickupTestHost(async origin => {
         await ok('post', state(second) + '/players', {playerIds: [playerId]});
         await memberPage.reload();
         await expect(memberPage.getByText('You’re signed up')).toBeVisible();
-        assert.equal((await ok('get', state(second) + '/workspace')).playing, 3);
+        assert.equal((await ok('get', state(second) + '/workspace')).playing, 2);
         assert.equal((await ok('get', state(first) + '/workspace')).playing, 0);
         assert.deepEqual((await ok('get', series)).roster.map(row => row.id), [playerId]);
 
@@ -246,11 +246,10 @@ withPickupTestHost(async origin => {
         await player.reload();
         await expect(player).toHaveURL(decoded);
         await expect(player.getByText('Session cancelled.', {exact: false})).toBeVisible();
-        await expect(player.getByText(dateLabel(secondDate), {exact: true})).toBeVisible();
+        await expect(player.getByText(secondSchedule)).toBeVisible();
         console.log('Pickup QR and dated approval checks passed. Screenshots: ' + screenshots);
     } finally {
         await browser.close();
         cleanup();
-        await Promise.all(guestFiles.map(file => fs.unlink(file)));
     }
 }).catch(error => { console.error(error); process.exitCode = 1; });

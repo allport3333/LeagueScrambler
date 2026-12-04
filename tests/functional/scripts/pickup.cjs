@@ -1,12 +1,9 @@
 ﻿const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const crypto = require('node:crypto');
 const {chromium, expect, request} = require('@playwright/test');
 const {withPickupTestHost} = require('../helpers/pickup-test-host.cjs');
 
 const token = crypto.randomBytes(5).toString('hex');
-const inbox = path.join(process.env.LOCALAPPDATA, 'LeagueHub', 'PickupTest', 'mail');
 const run = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 const values = {name: 'Pickup fixture ' + token, sport: 'Wallyball', venue: 'Fixture Recreation Center ' + token,
     address: token + ' Fixture Way', city: 'Fixtureville', region: 'MI', postalCode: '48001', country: 'US',
@@ -109,35 +106,22 @@ withPickupTestHost(async origin => {
         await expect(visitor).toHaveURL(origin + '/pickup/' + id);
         await expect(visitor.getByRole('heading', {name: 'Wallyball Pickup', exact: true})).toBeVisible();
         await expect(visitor.getByText('Open Registration', {exact: true})).toBeVisible();
-        const before = new Set(await fs.readdir(inbox));
-        const guestEmail = 'guest-' + token + '@example.invalid';
-        await visitor.getByRole('button', {name: 'Join as Guest'}).click();
-        await visitor.getByLabel('Name', {exact: true}).fill('Guest ' + token);
-        await visitor.getByLabel('Email address', {exact: true}).fill(guestEmail);
+        await visitor.getByLabel('Your name', {exact: true}).fill('Guest ' + token);
         await visitor.getByRole('button', {name: 'Request to Play'}).click();
-        await expect(visitor.getByRole('status')).toContainText('Check your email');
+        await expect(visitor.getByText('Request sent. The organizer will confirm your spot.')).toBeVisible();
+        assert.equal((await api(organizer, endpoint)).data.confirmed, 0);
         await organizer.reload();
         await organizer.getByRole('tab',{name:'Players',exact:true}).click();
-        await organizer.getByText('More Player Actions',{exact:true}).click();
-        await expect(organizer.getByRole('heading', {name: 'Pending Verification'})).toBeVisible();
-        await expect(organizer.locator('.player-tools li')).toHaveText('Guest ' + token);
-        await expect(organizer.locator('.player-line').filter({hasText: 'Guest ' + token})).toHaveCount(0);
-        const raw = (await Promise.all((await fs.readdir(inbox)).filter(file => !before.has(file)).map(file =>
-            fs.readFile(path.join(inbox, file), 'utf8')))).find(message => message.includes(guestEmail));
-        assert(raw, 'Local mail delivery missing');
-        const mail = raw.replace(/=\r?\n/g, '').replace(/=3D/g, '=');
-        const link = mail.match(/https:\/\/localhost:5003\/pickup\/[\w-]+#verify=[A-F\d]{64}/)?.[0];
-        assert(link, 'Expected a local verification URL');
-        await visitor.goto(link);
-        await expect(visitor.getByText('Waiting for manager approval')).toBeVisible();
-        await organizer.reload();
-        await organizer.getByRole('region', {name: 'Requests to Play'}).getByRole('button', {name: 'Approve'}).click();
+        const requestsPanel = organizer.getByRole('region', {name: 'Requests to Play'});
+        await expect(requestsPanel.getByText('Guest ' + token)).toBeVisible();
+        await expect(organizer.locator('.pickup-roster').getByText('Guest ' + token)).toHaveCount(0);
+        await requestsPanel.getByRole('button', {name: 'Approve'}).click();
         await visitor.reload();
         await expect(visitor.getByText('You’re signed up')).toBeVisible();
         assert.equal(visitor.url(), sessionUrl);
         assert(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        const replay = await api(visitor, endpoint + '/verify', 'POST', {token: link.split('=').at(-1)});
-        assert.equal(replay.status, 400);
+        const replay = await api(visitor, endpoint + '/walk-in', 'POST', {name: 'Guest ' + token});
+        assert.equal(replay.data.registration, 2);
         const outsider = await open(375);
         assert.equal((await api(outsider, endpoint + '/leave', 'POST', {})).status, 404);
         const publicDetail = await api(outsider, endpoint);
@@ -180,6 +164,7 @@ withPickupTestHost(async origin => {
         const privateSession = await create(privateHost, {visibility: 2, name: 'Private ' + token});
         const unlisted = await create(unlistedHost, {visibility: 1, name: 'Unlisted ' + token});
         assert.equal((await api(visitor, privateSession)).status, 404);
+        assert.equal((await api(visitor, privateSession + '/walk-in', 'POST', {name: 'Blocked guest'})).status, 404);
         assert.equal((await api(second, privateSession)).status, 404);
         assert.equal((await api(visitor, unlisted)).status, 200);
         const found = await api(visitor, '/api/pickup/sessions?location=' + values.postalCode + '&sport=Wallyball&date=' + date);
@@ -217,8 +202,16 @@ withPickupTestHost(async origin => {
         assert.equal((await approveSpot((await api(capacityHost, finalSpot)).data.registrations.find(row => row.state === 1).id)).status, 204);
         assert.equal((await api(rejected, finalSpot)).data.registration, 2);
         assert.equal((await api(capacityHost, finalSpot)).data.confirmed, 2);
+        const waitlistVisitor = await open(390);
+        await waitlistVisitor.goto(origin + finalSpot.replace('/api/pickup/sessions/', '/pickup/'));
+        await expect(waitlistVisitor.getByText('This game is full. New requests join the waitlist.')).toBeVisible();
+        await waitlistVisitor.getByLabel('Your name').fill('Waitlist ' + token);
+        await waitlistVisitor.getByRole('button', {name: 'Request to Play'}).click();
+        await expect(waitlistVisitor.getByText('Your registration: Waitlisted')).toBeVisible();
+        assert.equal((await api(capacityHost, finalSpot)).data.confirmed, 2);
         assert.equal((await api(capacityHost, finalSpot + '/cancel', 'POST', {})).status, 204);
         assert.equal((await api(capacityHost, finalSpot + '/join', 'POST', {})).status, 409);
+        assert.equal((await api(outsider, finalSpot + '/walk-in', 'POST', {name: 'Late guest'})).status, 409);
 
         // Provision accounts serially so the concurrency test targets Pickup joins.
         for (let batch = 0; batch < 21; batch++) {

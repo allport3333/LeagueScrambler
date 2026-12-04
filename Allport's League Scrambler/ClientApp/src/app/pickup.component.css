@@ -16,7 +16,6 @@ button:disabled { opacity: .6; }
 .primary { color: var(--hub-action-text, white); background: var(--hub-primary-action, #30577e); }
 .choice { display: flex; align-items: center; gap: .5rem; }
 .choice > input[type="checkbox"] { width: auto; min-height: auto; padding: 0; flex: 0 0 auto; }
-.guest-form { max-width: 23rem; }
 .feedback { padding: .65rem; border-left: .25rem solid var(--hub-link, #30577e); }
 .registration { padding-block: .5rem; border-bottom: 1px solid var(--hub-border, #a4b5c8); overflow-wrap: anywhere; }
 .details :is(.session-heading, .session-details) { overflow-wrap: anywhere; }
@@ -80,13 +79,14 @@ button:not(:disabled):hover { border-color: var(--hub-focus, #30577e); }
   .discovery-search > label:first-child { grid-column: 1 / -1; }
 }
 
-.pickup-join-options { width: min(100%, 36rem); margin: .75rem auto; text-align: center; }
-.pickup-join-actions { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.pickup-join-sign-in {
-  display: inline-grid; place-items: center; min-height: 44px; padding: .4rem .7rem; border-radius: .4rem;
-  background: var(--hub-primary-action, #30577e); color: var(--hub-action-text, white); text-decoration: none;
+.pickup-walk-in { max-width: 30rem; margin: .85rem auto 1.25rem; }
+.pickup-walk-in-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .6rem; text-align: start; }
+.pickup-walk-in-form label { margin: 0; }
+.pickup-walk-in-form button { justify-self: stretch; }
+.pickup-walk-in .pickup-account-option { margin: .6rem 0 0; font-size: .875rem; }
+@media (max-width: 480px) {
+  .pickup-walk-in-form { grid-template-columns: minmax(0, 1fr); }
 }
-.pickup-join-options .guest-form { max-width: 24rem; margin: .75rem auto 0; text-align: start; }
 .pickup-series-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; }
 .pickup-series-cards article { flex: 1 1 15rem; max-width: 21rem; text-align: center; padding: .75rem;
   border: 1px solid var(--hub-border); border-radius: .4rem; }

@@ -84,11 +84,13 @@ withPickupTestHost(async origin => {
 
         const page = await existing.newPage();
         await page.goto(origin + route);
+        await expect(page.getByLabel('Your name')).toBeVisible();
+        await page.getByRole('link', {name: 'Sign in', exact: true}).click();
         await expect(page.getByRole('button', {name: 'Continue with Google'})).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Join as Guest'})).toBeVisible();
         await provider(existing, null);
         await page.getByRole('button', {name: 'Continue with Google'}).click();
         await expect(page).toHaveURL(origin + route + '?google=cancelled');
+        await page.getByRole('link', {name: 'Sign in', exact: true}).click();
         await provider(existing, 'existing');
         await page.getByRole('button', {name: 'Continue with Google'}).click();
         await expect(page).toHaveURL(origin + '/?returnTo=' + encodeURIComponent(route) + '&google=existing-account');
@@ -120,6 +122,7 @@ withPickupTestHost(async origin => {
 
         await post(existing, '/api/login/logout', {});
         await page.goto(origin + route);
+        await page.getByRole('link', {name: 'Sign in', exact: true}).click();
         await page.getByRole('button', {name: 'Continue with Google'}).click();
         await expect(page).toHaveURL(origin + route);
         await expect(page.getByText('You’re signed up')).toBeVisible();
@@ -136,6 +139,7 @@ withPickupTestHost(async origin => {
         });
         await newcomerPage.reload();
         await newcomerPage.waitForFunction(() => navigator.serviceWorker.controller !== null);
+        await newcomerPage.getByRole('link', {name: 'Sign in', exact: true}).click();
         const callback = newcomerPage.waitForResponse(response =>
             new URL(response.url()).pathname === '/signin-google' && response.status() === 302);
         await newcomerPage.getByRole('button', {name: 'Continue with Google'}).click();
@@ -149,9 +153,10 @@ withPickupTestHost(async origin => {
         await post(newcomer, '/api/login/logout', {});
         await provider(newcomer, 'new-changed');
         await newcomerPage.goto(origin + route);
-        await newcomerPage.getByRole('link', {name: 'Request to Play', exact: true}).click();
+        await newcomerPage.getByRole('link', {name: 'Sign in', exact: true}).click();
         await newcomerPage.getByRole('button', {name: 'Continue with Google'}).click();
         await expect(newcomerPage).toHaveURL(origin + route);
+        await newcomerPage.getByRole('button', {name: 'Request to Play', exact: true}).click();
         await expect(newcomerPage.getByText('Waiting for manager approval')).toBeVisible();
         assert.equal(sql("SELECT UserId FROM dbo.GoogleAccount WHERE Subject=N'new-" + token + "'"), String(newId));
         assert.equal(sql("SELECT COUNT(*) FROM dbo.[User] WHERE Email=N'changed-" + token + "@example.invalid'"), '0');

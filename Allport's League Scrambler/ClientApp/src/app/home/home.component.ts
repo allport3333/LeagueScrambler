@@ -3,7 +3,6 @@ import { inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { backgroundPageRequest, PageReadiness } from '../page-readiness';
 import { isActiveLandingEvent } from '../event-selection';
-import { setPickupSignupIntent } from '../pickup-signup-intent';
 import { ProfileMatch } from '../data-models/profile-match';
 import { Component, OnInit, DestroyRef, ViewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { LeagueService } from '../services/league.service';
@@ -506,15 +505,10 @@ export class HomeComponent implements OnInit {
     }
 
     cancel() {
-        this.clearPickupSignup();
         this.loginError = '';
         this.loginPassword = '';
         this.showLoginForm = false;
         this.showRegistrationForm = false;
-    }
-
-    clearPickupSignup(): void {
-        if (this.pickupReturn) setPickupSignupIntent(this.pickupReturn, null);
     }
 
 

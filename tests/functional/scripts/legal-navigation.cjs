@@ -69,8 +69,8 @@ const pickupId = 'd3512b60-7316-4af1-8621-55dec8e48103';
                 await expect(page.getByText('Authentication:Google:ClientSecret')).toBeVisible();
                 await expect(page.locator('.registration-form').getByRole('link', {name: 'Terms of Service'})).toBeVisible();
                 await page.goto(origin + '/pickup/' + pickupId);
-                await page.getByRole('button', {name: 'Join as Guest', exact: true}).click();
-                await expect(page.locator('.guest-form').getByRole('link', {name: 'Privacy Policy'})).toBeVisible();
+                await expect(page.getByLabel('Your name', {exact: true})).toBeVisible();
+                await expect(footer.getByRole('link', {name: 'Privacy Policy'})).toBeVisible();
             }
             await context.close();
         }

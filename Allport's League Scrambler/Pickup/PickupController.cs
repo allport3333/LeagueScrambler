@@ -173,6 +173,10 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session == null) return NotFound();
         var mine = await FindRegistration(db, id);
         if (!CanRead(session, mine) && !CanDelete(session)) return NotFound();
+        var registrationOpen = await SessionSignupOpen(db, session);
+        if (registrationOpen && session.Visibility != SessionVisibility.Private &&
+            User.Identity?.IsAuthenticated != true && GuestCookie(id) == null)
+            WriteGuestCookie(id, NewToken(), WalkInAccessExpires(session));
         LeagueAccess.TryGetAccountId(User, out var accountId);
         var player = await RegistrationPlayer(db, accountId);
         var playing = mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
@@ -195,7 +199,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             session.ApprovalRequired, organizer, owner, canReopen = CanReopen(session), canDelete = CanDelete(session),
             organizerNotes = owner ? session.OrganizerNotes : null,
             confirmed = await Confirmed(db, session),
-            registrationOpen = await SessionSignupOpen(db, session),
+            registrationOpen,
             requestRequired = session.ApprovalRequired || (session.SeriesId.HasValue ? !seriesMember : !await HasLeagueMembership(db, player?.Id)),
             registration = mine?.State,
             playing,
@@ -287,6 +291,39 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         return Ok(new { registration = row.State });
     }, lockSeries: true);
 
+    [SameOrigin, EnableRateLimiting("pickup-walk-in"), HttpPost("sessions/{id:guid}/walk-in")]
+    public Task<IActionResult> RequestWalkIn(Guid id, WalkInInput input) => WithSession(id, async (db, session) =>
+    {
+        if (User.Identity?.IsAuthenticated == true) return Invalid("Use your account to register while signed in.");
+        if (session.Visibility == SessionVisibility.Private || !CanRead(session)) return NotFound();
+        var name = input.Name.Trim();
+        if (name.Length == 0 || name.Any(char.IsControl)) return Invalid("Enter your name.");
+        var token = GuestCookie(id);
+        if (token == null)
+            return !await SessionSignupOpen(db, session) ? ConflictMessage("Registration is closed for this session.") :
+                ConflictMessage("Could not remember your request on this device. Reload the game with cookies enabled.");
+
+        // The existing uniqueness constraint scopes this opaque key to one dated game.
+        // A name is display text and never participates in identity matching.
+        var key = Hash("pickup-walk-in:" + token);
+        var row = await FindRegistration(db, id) ??
+            await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key &&
+                r.AccountId == null && r.PlayerId == null);
+        if (row != null && row.State != RegistrationState.Cancelled) return Ok(new { registration = row.State });
+        if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
+        if (row == null)
+        {
+            row = NewPlayer(id, name, key, null, null);
+            db.PickupRegistrations.Add(row);
+        }
+        row.Name = name;
+        row.AccessHash = Hash(token);
+        row.AccessExpiresUtc = WalkInAccessExpires(session);
+        row.State = await JoiningState(db, session, row);
+        row.Playing = false;
+        return Ok(new { registration = row.State });
+    }, lockSeries: true, attendanceChangesOnly: true);
+
     [SameOrigin, EnableRateLimiting("pickup-guest"), HttpPost("sessions/{id:guid}/guest")]
     public async Task<IActionResult> Guest(Guid id, GuestInput input, bool waitlist = false)
     {
@@ -359,11 +396,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             row.AccessExpiresUtc = now.AddDays(30);
             return Ok(new { registration = row.State });
         }, lockSeries: true);
-        if (access != null) Response.Cookies.Append(CookieName(id), access, new CookieOptions
-        {
-            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, MaxAge = TimeSpan.FromDays(30),
-            Path = "/api/pickup/sessions/" + id
-        });
+        if (access != null) WriteGuestCookie(id, access, DateTimeOffset.UtcNow.AddDays(30));
         return result;
     }
 
@@ -398,7 +431,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         return NoContent();
     }, lockSeries: true);
 
-    private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false)
+    private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false,
+        bool attendanceChangesOnly = false)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
@@ -415,7 +449,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session == null) return NotFound();
         var result = await work(db, session);
         if (result is StatusCodeResult { StatusCode: >= 400 } or ObjectResult { StatusCode: >= 400 }) return result;
-        if (db.Entry(session).State != EntityState.Deleted) session.AttendanceVersion++;
+        if (db.Entry(session).State != EntityState.Deleted && (!attendanceChangesOnly || db.ChangeTracker.HasChanges()))
+            session.AttendanceVersion++;
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return result;
@@ -516,7 +551,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
                 .Take(2).ToArrayAsync();
             return matches.Length == 1 ? matches[0] : null;
         }
-        if (!Request.Cookies.TryGetValue(CookieName(id), out var token) || !ValidToken(token)) return null;
+        var token = GuestCookie(id);
+        if (token == null) return null;
         var hash = Hash(token);
         var now = DateTimeOffset.UtcNow;
         return await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == null &&
@@ -564,6 +600,19 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         }
     }
     private static string CookieName(Guid id) => "pickup-guest-" + id.ToString("N");
+    private string GuestCookie(Guid id) =>
+        Request.Cookies.TryGetValue(CookieName(id), out var token) && ValidToken(token) ? token : null;
+    private void WriteGuestCookie(Guid id, string token, DateTimeOffset expires) =>
+        Response.Cookies.Append(CookieName(id), token, new CookieOptions
+        {
+            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Expires = expires,
+            Path = "/api/pickup/sessions/" + id
+        });
+    private static DateTimeOffset WalkInAccessExpires(PickupSession session)
+    {
+        var minimum = DateTimeOffset.UtcNow.AddDays(30);
+        return session.EndsUtc > minimum ? session.EndsUtc : minimum;
+    }
     private static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private static bool ValidToken(string token) => token?.Length == 64 && token.All(Uri.IsHexDigit);
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -689,6 +738,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
 
     public sealed record TokenInput([Required, StringLength(64)] string Token, bool Waitlist = false);
     public sealed record GuestInput([Required, StringLength(100)] string Name, [Required, EmailAddress, StringLength(254)] string Email);
+    public sealed record WalkInInput([Required, StringLength(100)] string Name, bool Waitlist = false);
     public sealed record DecisionInput(bool Approve);
     public sealed record SessionInput(
         [StringLength(100)] string Name, [Required, StringLength(40)] string Sport,

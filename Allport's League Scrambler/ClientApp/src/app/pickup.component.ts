@@ -1,7 +1,5 @@
-import { GoogleSignInComponent } from './google-auth/google-sign-in.component';
 import { FacilityConflict, FacilityMatchDraft, FacilityMatchReviewComponent } from './facilities/facility-match-review.component';
 import { googleStatus } from './google-auth/google-status';
-import { pickupSignupIntent, setPickupSignupIntent } from './pickup-signup-intent';
 ﻿import { AsyncPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, ViewChild } from '@angular/core';
@@ -48,7 +46,7 @@ const emptyForm = () => ({
 @Component({
     selector: 'app-pickup',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, RouterLink, AsyncPipe, NgTemplateOutlet, PickupWorkspaceComponent, GoogleSignInComponent, FacilityMatchReviewComponent],
+    imports: [FormsModule, RouterLink, AsyncPipe, NgTemplateOutlet, PickupWorkspaceComponent, FacilityMatchReviewComponent],
     templateUrl: './pickup.component.html',
     styleUrl: './pickup.component.css'
 })
@@ -96,7 +94,7 @@ export class PickupComponent implements OnInit {
     resume?: {id: string; name: string};
     blockedSessionId?: string;
     private venueRequest = 0;
-    join = { name: '', email: '' };
+    guestName = '';
     session?: Session;
     sessions: SessionCard[] = [];
     id?: string;
@@ -106,9 +104,7 @@ export class PickupComponent implements OnInit {
     loading = true;
     busy = false;
     editing = false;
-    guestForm = false;
     error = '';
-    verificationPending = false;
     private request = 0;
     private initialToken = '';
     private initialWaitlist = false;
@@ -134,15 +130,13 @@ export class PickupComponent implements OnInit {
             }
             this.session = undefined;
             this.editing = false;
-            this.guestForm = false;
-            this.verificationPending = false;
+            this.guestName = '';
             this.blockedSessionId = undefined;
             this.resetCreation();
             if (this.sports == null && !await this.loadCatalog()) return;
             if (this.view === 'create') void this.searchVenues();
             await this.load();
             await this.verifyIfReady();
-            if (!this.destroy.destroyed) await this.resumeSignup();
         });
     }
 
@@ -155,7 +149,6 @@ export class PickupComponent implements OnInit {
         await this.act(async () => {
             await firstValueFrom(this.http.post(this.sessionUrl('/verify'), {token, waitlist}));
             await this.load();
-            this.verificationPending = false;
             this.notifications.success(this.registrationFeedback() ?? 'Email verified.');
         });
     }
@@ -519,43 +512,22 @@ export class PickupComponent implements OnInit {
 
     get pickupDestination(): string { return '/pickup/' + this.session?.id; }
 
-    rememberSignup(waitlist: boolean | null): void {
-        setPickupSignupIntent(this.pickupDestination, waitlist);
-    }
-
     async joinGame(): Promise<void> {
-        const game = this.session;
-        if (!game?.registrationOpen || this.busy) return;
-        const waitlist = this.sessionFull;
-        this.rememberSignup(null);
-        await this.submitSignup(waitlist);
+        if (!this.session?.registrationOpen || this.busy) return;
+        await this.change(this.sessionFull ? 'join?waitlist=true' : 'join');
     }
 
-    private async resumeSignup(): Promise<void> {
-        const game = this.session;
-        if (!game) return;
-        const intent = pickupSignupIntent(this.pickupDestination);
-        if (intent === null) return;
-        const signedIn = await firstValueFrom(this.auth.isLoggedIn$.pipe(takeUntilDestroyed(this.destroy)), {defaultValue: false});
-        if (!signedIn || this.session !== game) return;
-        if (game.playing || !game.registrationOpen || this.registered || game.registration === 4) {
-            this.rememberSignup(null);
-            return;
-        }
-        this.rememberSignup(null);
-        await this.submitSignup(intent);
-    }
-
-    private submitSignup(waitlist: boolean): Promise<void> {
-        return this.change(waitlist ? 'join?waitlist=true' : 'join');
-    }
-
-    async sendGuestLink(): Promise<void> {
+    async requestWalkIn(): Promise<void> {
+        const name = this.guestName.trim();
+        const sessionId = this.session?.id;
+        if (!name || !this.session?.registrationOpen || this.registered) return;
         await this.act(async () => {
-            await firstValueFrom(this.http.post(this.sessionUrl('/guest' + (this.sessionFull ? '?waitlist=true' : '')), this.join));
-            this.guestForm = false;
-            this.join = { name: '', email: '' };
-            this.verificationPending = true;
+            try {
+                await firstValueFrom(this.http.post('/api/pickup/sessions/' + sessionId + '/walk-in', {name, waitlist: this.sessionFull}));
+                if (this.session?.id === sessionId) this.guestName = '';
+            } finally {
+                if (!this.destroy.destroyed && this.session?.id === sessionId) await this.load();
+            }
         });
     }
 
