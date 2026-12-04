@@ -14,3 +14,10 @@ export function googleStatus(status: string | null): string {
 export function pickupDestination(value: string | null): string {
     return value && /^\/pickup\/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value) ? value : '';
 }
+
+export function loginDestination(value: string | null): string {
+    if (!value || /[\\\u0000-\u001f\u007f]/.test(value)) return '';
+    const path = value.split(/[?#]/, 1)[0];
+    return pickupDestination(path) || /^\/(?:league-dashboard|team-scores|schedule|standings|kqmatchups|tournament(?:\/[1-9]\d*(?:\/(?:rounds|check-in))?)?|rotating-pairs\/[1-9]\d*\/(?:schedule|standings|results))?$/.test(path)
+        ? value : '';
+}

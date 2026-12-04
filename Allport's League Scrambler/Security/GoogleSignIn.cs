@@ -3,6 +3,7 @@ using System.Data;
 using System.Linq;
 using System.Net.Mail;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Models;
@@ -76,12 +77,21 @@ internal static class GoogleSignIn
             Guid.TryParseExact(value[prefix.Length..], "D", out var id) ? prefix + id.ToString("D") : null;
     }
 
+    internal static string LoginDestination(string value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Contains('\\') || value.Any(char.IsControl)) return null;
+        var path = value.Split(new[] { '?', '#' }, 2)[0];
+        return PickupDestination(path) != null || Regex.IsMatch(path,
+            @"^/(?:league-dashboard|team-scores|schedule|standings|kqmatchups|tournament(?:/[1-9][0-9]*(?:/(?:rounds|check-in))?)?|rotating-pairs/[1-9][0-9]*/(?:schedule|standings|results))?$")
+            ? value : null;
+    }
+
     private static string Destination(AuthenticationProperties properties)
     {
         var pickup = PickupDestination(properties?.GetString(DestinationKey));
         if (properties?.Items.ContainsKey(LinkAccountKey) == true)
             return pickup == null ? AccountPage : QueryHelpers.AddQueryString(AccountPage, "returnTo", pickup);
-        return pickup ?? "/";
+        return LoginDestination(properties?.GetString(DestinationKey)) ?? "/";
     }
 
     private static async Task Complete(TicketReceivedContext context)
@@ -103,7 +113,7 @@ internal static class GoogleSignIn
         {
             status = "unavailable";
         }
-        if (!linking && status == "existing-account")
+        if (!linking && (status == "existing-account" || status != null && PickupDestination(destination) == null))
             destination = destination == "/" ? "/" : QueryHelpers.AddQueryString("/", "returnTo", destination);
         if (!linking && status == null && destination == "/")
             destination = QueryHelpers.AddQueryString(destination, "signedIn", "google");

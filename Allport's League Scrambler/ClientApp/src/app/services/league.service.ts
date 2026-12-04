@@ -30,6 +30,7 @@ export class LeagueService {
     readonly authorizedLeagues$ = this.authorized.asObservable();
     private navigationRevision = 0;
     private accountRevision = 0;
+    private loginSelectionPending = false;
     private pendingLeagues?: Observable<Leagues[]>;
 
     constructor(private loginService: LoginService, private playerService: PlayerService, private auth: AuthService) {
@@ -39,10 +40,20 @@ export class LeagueService {
             this.authorized.next(null);
             this.leaguesAvailable = [];
             if (state === false) {
-                try { sessionStorage.removeItem(this.selectionKey); } catch { /* Optional storage. */ }
+                this.loginSelectionPending = false;
                 this.selectedLeagueSource.next({ leagueId: null, leagueName: null });
             }
         });
+    }
+
+    beginLoginSelection(): void { this.loginSelectionPending = true; }
+
+    endLoginSelection(): void { this.loginSelectionPending = false; }
+
+    loginSelectionIsCurrent(): () => boolean {
+        const account = this.accountRevision;
+        const navigation = this.navigationRevision;
+        return () => this.loginSelectionPending && account === this.accountRevision && navigation === this.navigationRevision;
     }
 
     // Resolve a read-only navigation context, including an anonymous direct link.
@@ -71,6 +82,7 @@ export class LeagueService {
     // Nonredirecting session restoration; retain a still-accessible current selection.
     restoreLeagues(leagues: Leagues[], preferred?: number): void {
         this.updateAvailable(leagues);
+        if (this.loginSelectionPending && !preferred) return;
         const current = this.selectedLeagueSource.getValue();
         let remembered: number | null = null;
         try { remembered = Number(sessionStorage.getItem(this.selectionKey)) || null; }

@@ -555,6 +555,15 @@ namespace Allport_s_League_Scrambler.Controllers
         }
 
 
+        [Authorize, HttpGet("league-after-sign-in")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> LeagueAfterSignIn(int? preferredLeagueId)
+        {
+            if (!LeagueAccess.TryGetAccountId(User, out var accountId)) return Unauthorized();
+            await using var db = new DataContext();
+            return Ok(new { leagueId = await LoginLeagueSchedule.Choose(db, accountId, preferredLeagueId, DateTime.UtcNow) });
+        }
+
         [HttpGet("getuserleagues")]
         public async Task<IActionResult> GetUserLeagues()
         {
@@ -575,6 +584,7 @@ namespace Allport_s_League_Scrambler.Controllers
             if (userData == null)
                 return Unauthorized();
             var leagues = _context.Leagues.AsNoTracking();
+            var memberships = LoginLeagueSchedule.Memberships(_context, userId);
             switch (userData.UserRoleId)
             {
                 case 1:
@@ -582,18 +592,15 @@ namespace Allport_s_League_Scrambler.Controllers
                 case 2:
                     leagues = leagues.Where(league => (league.EventTypeId == 2 &&
                         _context.TournamentConfigurations.Any(config => config.LeagueId == league.ID && config.OwnerUserId == userId)) ||
-                        _context.UserLeagues.Any(
-                        link => link.UserId == userId && link.LeagueTypeId == league.ID));
+                        _context.UserLeagues.Any(link => link.UserId == userId && link.LeagueTypeId == league.ID) ||
+                        (league.EventTypeId == 1 && memberships.Any(member => member.LeagueID == league.ID)));
                     break;
                 case 3:
                     // Registration and claiming are separate. An unlinked account has
                     // no league memberships until an authorized profile link exists.
                     leagues = leagues.Where(league => (league.EventTypeId == 2 &&
                         _context.TournamentConfigurations.Any(config => config.LeagueId == league.ID && config.OwnerUserId == userId)) ||
-                        _context.UsersPlayer.Any(link =>
-                        link.UserId == userId && _context.Players.Any(player => player.Id == link.PlayerId) &&
-                        _context.PlayersLeagues.Any(membership =>
-                            membership.PlayerID == link.PlayerId && membership.LeagueID == league.ID)));
+                        memberships.Any(member => member.LeagueID == league.ID));
                     break;
                 default:
                     leagues = leagues.Where(league => league.EventTypeId == 2 &&
@@ -608,6 +615,8 @@ namespace Allport_s_League_Scrambler.Controllers
                     .Select(c => (DateOnly?)c.EventDate).FirstOrDefault(),
                 Season = _context.EventFacilities.Where(e => e.LeagueId == league.ID).Select(e => e.Season).FirstOrDefault(),
                 EventTimeZone = _context.EventFacilities.Where(e => e.LeagueId == league.ID).Select(e => e.Venue.TimeZone).FirstOrDefault(),
+                CanManageLeague = userData.UserRoleId == 1 || (userData.UserRoleId == 2 && league.EventTypeId != 2 &&
+                    _context.UserLeagues.Any(link => link.UserId == userId && link.LeagueTypeId == league.ID)),
                 CanViewTournamentRounds = league.EventTypeId == 2 &&
                     _context.UsersPlayer.Any(link => link.UserId == userId && _context.PlayersLeagues.Any(member =>
                         member.LeagueID == league.ID && member.PlayerID == link.PlayerId)),

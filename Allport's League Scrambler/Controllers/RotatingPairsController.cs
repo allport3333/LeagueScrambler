@@ -39,7 +39,7 @@ public sealed class RotatingPairsController : ControllerBase
             foreach (var draft in s.Weeks.Where(w => w.Status == "Draft" && w.Courts.Count > 0))
                 await RotatingPairsStore.ResolveDraftOrigins(db, leagueId, version, draft);
         var linked = LeagueAccess.TryGetAccountId(User, out var viewer) ? await db.UsersPlayer.Where(x => x.UserId == viewer).Select(x => x.PlayerId).ToArrayAsync() : [];
-        var ownPairs = s.Pairs.Where(p => p.Active && (p.First.HasValue && linked.Contains(p.First.Value) || p.Second.HasValue && linked.Contains(p.Second.Value))).Select(p => p.Id).ToArray();
+        var ownPairs = s.PlayerPairs(linked);
         if (!manager)
         {
             foreach (var w in s.Weeks)

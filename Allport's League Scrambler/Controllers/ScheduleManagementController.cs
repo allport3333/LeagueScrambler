@@ -23,6 +23,13 @@ namespace Allport_s_League_Scrambler.Controllers {
    public HashSet<int> Protected;public HashSet<DateTime> ProtectedLadderDates;public bool EventsAvailable;public string Revision;public int DefaultDay;
   }
   public static string Key(string value){return (value??"").Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant();}
+  private static LeagueDivision ResolveDivision(string name, List<LeagueDivision> divisions){
+   var matches=divisions.Where(candidate=>Key(candidate.Name)==Key(name)||Key(candidate.Code)==Key(name)).ToList();
+   return matches.Count==1?matches[0]:null;
+  }
+  internal static string DivisionKey(string name, List<LeagueDivision> divisions)=>DivisionKey(name,ResolveDivision(name,divisions));
+  private static string DivisionKey(string name, LeagueDivision division)=>
+   division!=null?"d:"+division.Id:string.IsNullOrWhiteSpace(name)?"none":"text:"+Key(name);
   public static bool EventsExist(DataContext c){
    bool close=c.Database.GetDbConnection().State!=System.Data.ConnectionState.Open;
    if(close)c.Database.OpenConnection();try{using(var cmd=c.Database.GetDbConnection().CreateCommand()){
@@ -33,8 +40,7 @@ namespace Allport_s_League_Scrambler.Controllers {
   public static State Read(DataContext c,int leagueId){
    var s=new State{Divisions=c.LeagueDivision.AsNoTracking().Where(d=>d.LeagueID==leagueId).OrderBy(d=>d.SortOrder).ThenBy(d=>d.Id).ToList(),Games=c.LeagueSchedule.AsNoTracking().Where(g=>g.LeagueId==leagueId).OrderBy(g=>g.Id).ToList()};
    s.Teams=c.LeagueTeam.AsNoTracking().Where(t=>t.LeagueID==leagueId).OrderBy(t=>t.Id).ToList().Select(t=>{
-    var matches=s.Divisions.Where(candidate=>Key(candidate.Name)==Key(t.Division)||Key(candidate.Code)==Key(t.Division)).ToList();
-    var d=matches.Count==1?matches[0]:null;return new TeamInfo{Id=t.Id,TeamName=t.TeamName,DivisionKey=d!=null?"d:"+d.Id:string.IsNullOrWhiteSpace(t.Division)?"none":"text:"+Key(t.Division),Division=d!=null?(string.IsNullOrWhiteSpace(d.Name)?d.Code:d.Name):t.Division??""};
+    var d=ResolveDivision(t.Division,s.Divisions);return new TeamInfo{Id=t.Id,TeamName=t.TeamName,DivisionKey=DivisionKey(t.Division,d),Division=d!=null?(string.IsNullOrWhiteSpace(d.Name)?d.Code:d.Name):t.Division??""};
    }).ToList();
    s.ProtectedLadderDates=c.Leagues.Any(l=>l.ID==leagueId&&l.Format==LeagueFormat.IndividualLadder)
     ? c.LadderWeeks.Where(w=>w.LeagueId==leagueId).Select(w=>w.GameDate).AsEnumerable().Select(d=>d.ToDateTime(TimeOnly.MinValue)).ToHashSet()

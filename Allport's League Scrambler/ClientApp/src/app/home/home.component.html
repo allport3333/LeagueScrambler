@@ -1,5 +1,10 @@
 @if (authenticationChecked && isLoggedIn) {
-  @if (eventContext | async; as context) {
+  @if (landingError) {
+    <div class="text-center" role="alert">
+      <p>{{ landingError }}</p>
+      <button type="button" mat-stroked-button (click)="retryLandingSelection()">Retry</button>
+    </div>
+  } @else if (!landingPending && (eventContext | async); as context) {
     @switch (context.kind) {
       @case ('tournament') {
         <app-event-home [event]="context.event"></app-event-home>
@@ -60,7 +65,7 @@
             <p>Then choose <strong>Connect Google</strong> in <strong>Account &rarr; Connected Accounts</strong>. Once connected, you can use <strong>Continue with Google</strong> next time.</p>
           </section>
         } @else {
-          <app-google-sign-in [returnTo]="pickupReturn || '/'" [showSeparator]="true"></app-google-sign-in>
+          <app-google-sign-in [returnTo]="googleReturn" [showSeparator]="true"></app-google-sign-in>
         }
         <form (ngSubmit)="login()" novalidate>
         <div>
@@ -105,7 +110,7 @@
     @if (showRegistrationForm) {
       <div class="login-form registration-form">
         <h2>Register</h2>
-        <app-google-sign-in label="Sign Up with Google" [returnTo]="pickupReturn || '/'" [showSeparator]="true"></app-google-sign-in>
+        <app-google-sign-in label="Sign Up with Google" [returnTo]="googleReturn" [showSeparator]="true"></app-google-sign-in>
         <form [formGroup]="registerForm" (ngSubmit)="register()" novalidate>
           <div>
             <label for="registerEmail">Email:</label>

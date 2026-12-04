@@ -1,6 +1,7 @@
-import { googleStatus, pickupDestination } from '../google-auth/google-status';
+import { googleStatus, loginDestination, pickupDestination } from '../google-auth/google-status';
 import { inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { backgroundPageRequest, PageReadiness } from '../page-readiness';
 import { isActiveLandingEvent } from '../event-selection';
 import { ProfileMatch } from '../data-models/profile-match';
 import { Component, OnInit, DestroyRef, ViewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
@@ -13,11 +14,11 @@ import { MatButtonModule } from '@angular/material/button';
 
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBarConfig, MatSnackBar } from '@angular/material/snack-bar';
-import { Router, ActivatedRoute } from '@angular/router';
+import { Router, ActivatedRoute, NavigationStart } from '@angular/router';
 import { AuthService } from '../auth.service';
 import { ForgotPasswordDialogComponent } from '../forgot-password-dialog/forgot-password-dialog.component';
 import { AbstractControl, UntypedFormBuilder, UntypedFormGroup, Validators } from '@angular/forms';
-import { catchError, combineLatest, concatMap, defaultIfEmpty, filter, forkJoin, from, map, of, Subscription, switchMap, take, timeout } from 'rxjs';
+import { catchError, combineLatest, filter, firstValueFrom, forkJoin, map, Observable, of, Subscription, takeUntil, timeout } from 'rxjs';
 import { Player } from '../data-models/player.model';
 import { PlayerService } from '../services/player.service';
 import { LeagueFormat } from '../data-models/league-format';
@@ -38,7 +39,11 @@ export class HomeComponent implements OnInit {
     googleMessage = '';
     googleLinkRequired = false;
     pickupReturn = '';
+    signInReturn = '';
+    googleReturn = '/';
     loginPending = false;
+    landingPending = false;
+    landingError = '';
     registerEmail: string = '';
     registerPassword: string = '';
     confirmPassword: string = '';
@@ -53,7 +58,9 @@ export class HomeComponent implements OnInit {
     dialogRef: MatDialogRef<ForgotPasswordDialogComponent>; 
     readonly claimViewportLimit = signal<string | null>(null);
     private readonly http = inject(HttpClient);
+    private readonly page = inject(PageReadiness);
     private googleLandingHandled = false;
+    private landingAttempt = 0;
     private claimDialogRef: MatDialogRef<unknown>;
     private claimSearch: Subscription;
     private claimSearchTimer: ReturnType<typeof setTimeout>;
@@ -80,7 +87,7 @@ export class HomeComponent implements OnInit {
     ]).pipe(map(([params, events, selected]) => {
         if (params.get('context') === 'pickup')
             return {kind: 'pickup', sessionId: params.get('pickupSession') ?? undefined};
-        if (events === null || (events.length && !selected.leagueId && !params.has('leagueId'))) return {kind: 'loading'};
+        if (events === null) return {kind: 'loading'};
         const requested = Number(params.get('leagueId'));
         const event = events.find(item => item.id === (requested || selected.leagueId));
         if (event?.eventTypeId === 2) return {kind: 'tournament', event};
@@ -91,13 +98,24 @@ export class HomeComponent implements OnInit {
     }));
 
     constructor(private loginService: LoginService, public playerService: PlayerService, private snackBar: MatSnackBar, private dialog: MatDialog, private router: Router, private authService: AuthService, private route: ActivatedRoute,private fb: UntypedFormBuilder, private destroyRef: DestroyRef, private leagues: LeagueService) {
-        destroyRef.onDestroy(() => { this.cancelClaimSearch(); this.claimDialogRef?.close(); });
+        destroyRef.onDestroy(() => {
+            if (this.landingPending || this.landingError) this.leagues.endLoginSelection();
+            this.cancelClaimSearch(); this.claimDialogRef?.close();
+        });
         this.route.queryParams.pipe(takeUntilDestroyed(destroyRef)).subscribe((queryParams) => {
             const leagueId = Number(queryParams.leagueId);
             if (Number.isSafeInteger(leagueId) && leagueId > 0) {
+                this.landingError = '';
                 this.leagues.selectNavigationLeague(leagueId).pipe(takeUntilDestroyed(destroyRef)).subscribe();
             }
+            if (queryParams.context === 'pickup') this.landingError = '';
             this.pickupReturn = pickupDestination(queryParams.returnTo ?? null);
+            this.signInReturn = queryParams.returnTo === '/' ? '' : loginDestination(queryParams.returnTo ?? null);
+            const {toggleLoginForm, returnTo, google, signedIn, ...destinationParams} = queryParams;
+            this.googleReturn = this.signInReturn || (this.hasExplicitHomeContext()
+                ? this.router.serializeUrl(this.router.createUrlTree(['/'], {
+                    queryParams: destinationParams, fragment: this.route.snapshot.fragment ?? undefined
+                })) : '/');
             this.googleLinkRequired = queryParams.google === 'existing-account';
             this.googleMessage = googleStatus(queryParams.google ?? null);
             if (queryParams.toggleLoginForm === 'true' || this.googleMessage || this.googleLinkRequired) {
@@ -126,9 +144,11 @@ export class HomeComponent implements OnInit {
             this.isLoggedIn = state === true;
             if (state === true && !this.googleLandingHandled && this.route.snapshot.queryParamMap.get('signedIn') === 'google') {
                 this.googleLandingHandled = true;
+                const needsSelection = !this.signInReturn && !this.hasExplicitHomeContext();
+                if (needsSelection) this.beginLandingSelection();
                 void this.router.navigate([], {relativeTo: this.route, queryParams: {signedIn: null},
                     queryParamsHandling: 'merge', replaceUrl: true}).then(navigated => {
-                    if (navigated && !this.destroyRef.destroyed) this.routeAfterLogin(false);
+                    if (navigated && needsSelection && !this.destroyRef.destroyed) this.routeAfterLogin();
                 });
             }
         });
@@ -176,10 +196,13 @@ export class HomeComponent implements OnInit {
         this.loginError = '';
         this.loginPending = true;
         const pickupReturn = this.pickupReturn;
+        const destination = this.signInReturn;
         const googleLinkRequired = this.googleLinkRequired;
-        this.loginService.login(this.loginEmail, this.loginPassword).subscribe(
-            (response) => {
+        this.loginService.login(this.loginEmail, this.loginPassword).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
+            () => {
                 this.loginPending = false;
+                const needsSelection = !destination && !googleLinkRequired && !this.hasExplicitHomeContext();
+                if (needsSelection) this.beginLandingSelection();
                 this.authService.setLoggedIn(true);
                 if (googleLinkRequired) {
                     void this.router.navigate(['/connected-accounts'], {
@@ -188,12 +211,12 @@ export class HomeComponent implements OnInit {
                     });
                     return;
                 }
-                if (pickupReturn) {
-                    void this.router.navigateByUrl(pickupReturn, {replaceUrl: true});
+                if (destination) {
+                    void this.router.navigateByUrl(destination, {replaceUrl: true});
                     return;
                 }
 
-                this.routeAfterLogin(true);
+                if (needsSelection) this.routeAfterLogin();
             },
             (error) => {
                 this.loginPending = false;
@@ -209,43 +232,73 @@ export class HomeComponent implements OnInit {
 
 
 
-    private routeAfterLogin(openManagement: boolean): void {
+    private hasExplicitHomeContext(): boolean {
         const params = this.route.snapshot.queryParamMap;
-        if (params.has('context') || params.has('leagueId') || this.route.snapshot.fragment) return;
-        const originUrl = this.router.url;
-        forkJoin({role: this.loginService.getUsersRole(), events: this.leagues.getLeagues()}).pipe(
-            timeout(20000),
-            switchMap(({role, events}) => {
-                if (role.role === 'Admin' || role.role === 'Manager') return of(openManagement ? '/scrambler' : null);
-                if (this.router.url !== originUrl || !this.isLoggedIn) return of(null);
-                const active = events.filter(event => isActiveLandingEvent(event, new Date()));
-                const preferred = this.leagues.preferredLeagueId;
-                active.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
-                return from(active).pipe(
-                    concatMap(event => event.eventTypeId === 2
-                        ? this.http.get<{status?: string}>('/api/tournaments/' + event.id + '/home').pipe(
-                            timeout(15000), map(summary => summary.status === 'Completed' || summary.status === 'Ended' ? null : event))
-                        : of(event)),
-                    filter(event => event !== null),
-                    take(1),
-                    defaultIfEmpty(null),
-                    switchMap(selection => {
-                        if (this.router.url !== originUrl || !this.isLoggedIn) return of(null);
-                        if (selection) { this.leagues.setSelectedLeague(selection.id); return of(null); }
-                        return this.http.get<string[]>('/api/pickup/catalog').pipe(
-                            timeout(10000),
-                            map(catalog => Array.isArray(catalog) && catalog.length ? '/pickup' : null),
-                            catchError(() => of(null))
-                        );
-                    })
-                );
-            }), takeUntilDestroyed(this.destroyRef)
-        ).subscribe({
-            next: destination => {
-                if (destination && this.isLoggedIn && this.router.url === originUrl)
-                    void this.router.navigateByUrl(destination, {replaceUrl: true});
-            },
-            error: () => this.showSnackBar('Unable to load account permissions. Please try again.', true)
+        return params.get('context') === 'pickup' || Number(params.get('leagueId')) > 0 || this.route.snapshot.fragment === 'attendance';
+    }
+
+    private beginLandingSelection(): void {
+        this.landingAttempt++;
+        this.landingError = '';
+        this.landingPending = true;
+        this.leagues.beginLoginSelection();
+    }
+
+    retryLandingSelection(): void {
+        if (!this.isLoggedIn || this.landingPending) return;
+        this.beginLandingSelection();
+        this.routeAfterLogin();
+    }
+
+    private routeAfterLogin(): void {
+        const attempt = this.landingAttempt;
+        const current = this.leagues.loginSelectionIsCurrent();
+        const preferred = this.leagues.preferredLeagueId;
+        const leaving = this.router.events.pipe(filter(event => event instanceof NavigationStart));
+        const request = <T>(source: Observable<T>) => firstValueFrom(source.pipe(
+            timeout(20000), takeUntil(leaving), takeUntilDestroyed(this.destroyRef)), {defaultValue: null});
+        void this.page.rebuild(async () => {
+            try {
+                const result = await request(forkJoin({
+                    selection: this.loginService.getLeagueAfterSignIn(preferred),
+                    role: this.loginService.getUsersRole(), events: this.leagues.getLeagues()
+                }));
+                if (!result || !current()) return;
+                const {selection, role, events} = result;
+                if (selection.leagueId !== null) {
+                    if (!events.some(event => event.id === selection.leagueId && event.eventTypeId === 1 && event.isActive))
+                        throw new Error('The selected league is unavailable.');
+                    this.leagues.setSelectedLeague(selection.leagueId);
+                    return;
+                }
+                if (role.role === 'Admin' || role.role === 'Manager') {
+                    this.leagues.endLoginSelection();
+                    this.leagues.restoreLeagues(events);
+                    void this.router.navigateByUrl('/scrambler', {replaceUrl: true});
+                    return;
+                }
+                const tournaments = events.filter(event => event.eventTypeId === 2 && isActiveLandingEvent(event, new Date()))
+                    .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+                for (const event of tournaments) {
+                    const summary = await request(this.http.get<{status?: string}>('/api/tournaments/' + event.id + '/home',
+                        {context: backgroundPageRequest()}));
+                    if (!summary || !current()) return;
+                    if (summary.status !== 'Completed' && summary.status !== 'Ended') {
+                        this.leagues.setSelectedLeague(event.id);
+                        return;
+                    }
+                }
+                const catalog = await request(this.http.get<string[]>('/api/pickup/catalog', {context: backgroundPageRequest()}));
+                if (current() && Array.isArray(catalog) && catalog.length)
+                    void this.router.navigateByUrl('/pickup', {replaceUrl: true});
+            } catch {
+                if (current()) this.landingError = 'Unable to load your upcoming league schedule. Please try again.';
+            } finally {
+                if (attempt === this.landingAttempt) {
+                    if (!this.landingError) this.leagues.endLoginSelection();
+                    this.landingPending = false;
+                }
+            }
         });
     }
 

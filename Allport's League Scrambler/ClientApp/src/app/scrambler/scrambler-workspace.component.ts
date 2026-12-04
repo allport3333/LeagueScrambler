@@ -1,15 +1,15 @@
 import { Component, Injectable, ChangeDetectionStrategy, inject } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRouteSnapshot, Router, RouterStateSnapshot } from '@angular/router';
 import { of } from 'rxjs';
 import { catchError, filter, map, switchMap, take } from 'rxjs/operators';
 import { AuthService } from '../auth.service';
 import { LeagueFacilityDraft } from '../facilities/event-facility.component';
 import { LoginService } from '../services/login.service';
 
-export function requireSignedInTournament() {
+export function requireSignedInTournament(_route: ActivatedRouteSnapshot, state: RouterStateSnapshot) {
     const router = inject(Router);
     return inject(AuthService).isLoggedIn$.pipe(take(1),
-        map(signedIn => signedIn || router.createUrlTree(['/access-denied'])));
+        map(signedIn => signedIn || router.createUrlTree(['/'], {queryParams: {toggleLoginForm: true, returnTo: state.url}})));
 }
 
 @Injectable({ providedIn: 'root' })

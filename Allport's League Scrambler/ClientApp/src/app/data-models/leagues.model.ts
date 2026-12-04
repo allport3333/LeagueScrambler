@@ -9,6 +9,7 @@ export interface Leagues {
     eventDate?: string;
     eventTimeZone?: string;
     season?: string;
+    canManageLeague?: boolean;
     canManageTournament?: boolean;
     canViewTournamentRounds?: boolean;
 }

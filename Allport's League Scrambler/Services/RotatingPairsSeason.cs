@@ -9,6 +9,9 @@ public sealed partial class RotatingPairsSeason
     public sealed record Rules(int Courts = 4, string[] Slots = null, int SeedingWeeks = 4, int Target = 21,
         bool SignIn = false, bool Substitutes = false, string Starts = null, string Ends = null, string Guidelines = null, bool ReportAvailability = false, int? SessionMinutes = null);
     public sealed record Pair(int Id, string Name, int? First, int? Second, bool Active);
+    internal int[] PlayerPairs(int[] players) => Pairs.Where(pair => pair.Active &&
+        (pair.First.HasValue && players.Contains(pair.First.Value) || pair.Second.HasValue && players.Contains(pair.Second.Value)))
+        .Select(pair => pair.Id).ToArray();
     public sealed record Credit([property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] int Points, bool? Won);
     public sealed record Game(int? Left, int? Right, string Kind = "Ordinary", Dictionary<int, Credit> Awards = null);
     public sealed record Seat(int PairId, int? First, int? Second, string Division, string Name);

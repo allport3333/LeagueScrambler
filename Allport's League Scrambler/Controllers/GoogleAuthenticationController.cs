@@ -35,7 +35,7 @@ public sealed class GoogleAuthenticationController(
     public async Task<IActionResult> Start([FromForm] string returnTo)
     {
         if (!await Enabled()) return NotFound();
-        var destination = GoogleSignIn.PickupDestination(returnTo);
+        var destination = GoogleSignIn.LoginDestination(returnTo);
         if (!string.IsNullOrEmpty(returnTo) && returnTo != "/" && destination == null)
             return BadRequest(new { message = "Invalid sign-in destination." });
         if (User.Identity?.IsAuthenticated == true) return LocalRedirect(destination ?? "/");

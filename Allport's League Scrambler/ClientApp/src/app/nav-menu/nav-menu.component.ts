@@ -501,6 +501,7 @@ export class NavMenuComponent implements OnInit, OnDestroy, AfterViewInit, DoChe
         const event = this.leagues.find(league => league.id === leagueId);
         this.closeEventSelector();
         if (!event || (leagueId === this.selectedLeagueId && !this.inPickup)) return;
+        this.leagueService.endLoginSelection();
         const version = ++this.selectionVersion;
         const destination = eventDestination(this.router, { ...event, canManageTournament: this.userRole === 'Admin' || event.canManageTournament });
         try {

@@ -5,6 +5,7 @@ import { Leagues } from '../data-models/leagues.model';
 import { tap, catchError, map, switchMap } from 'rxjs/operators';
 import { of, throwError } from 'rxjs';
 import { Observable } from 'rxjs';
+import { backgroundPageRequest } from '../page-readiness';
 
 @Injectable({
     providedIn: 'root'
@@ -54,7 +55,8 @@ export class LoginService {
     getManagementAccess(leagueId: number | null): Observable<{ role: string; canManage: boolean }> {
         return this.getUsersRole().pipe(
             switchMap(({ role }) => role === 'Manager' && leagueId
-                ? this.getUserLeagues().pipe(map(leagues => ({ role, canManage: leagues.some(league => league.id === leagueId) })))
+                ? this.getUserLeagues().pipe(map(leagues => ({ role, canManage: leagues.some(league => league.id === leagueId &&
+                    (league.canManageLeague || league.canManageTournament)) })))
                 : of({ role, canManage: role === 'Admin' && !!leagueId })),
             catchError(() => of({ role: '', canManage: false }))
         );
@@ -85,6 +87,12 @@ export class LoginService {
     // Fetch user leagues
     getUserLeagues() {
         return this.httpClient.get<Leagues[]>(this.userLeaguesUrl, { withCredentials: false });
+    }
+
+    getLeagueAfterSignIn(preferred: number | null) {
+        return this.httpClient.get<{leagueId: number | null}>(this.baseUrl + 'api/Login/league-after-sign-in', {
+            params: preferred ? {preferredLeagueId: preferred} : {}, context: backgroundPageRequest()
+        });
     }
 
     updateSetting(settingName: string, settingValue: string, leagueId: number) {
