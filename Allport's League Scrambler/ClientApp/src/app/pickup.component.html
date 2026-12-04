@@ -181,38 +181,22 @@
       </section>
     } @else { <p>Sign in to create a session. <a routerLink="/" [queryParams]="{context: 'pickup', toggleLoginForm: 'true'}">Go to sign in</a></p> }
   } @else if (session; as game) {
-    @let account = signedIn | async;
-    <ng-template #registrationActions let-guest="guest">
+    <ng-template #registrationActions>
       @if (game.state !== 4) {
         @if (game.playing) {
           <p role="status">You’re signed up</p>
         } @else if (game.registration === 1) {
-          <p role="status">{{ guest ? 'Request sent. The organizer will confirm your spot.' : 'Waiting for manager approval' }}</p>
-        } @else if (game.registration != null && (game.managedRegistration || !game.seriesId || game.registration !== 2)) {
+          <p role="status">Waiting for manager approval</p>
+        } @else if (game.registration != null && (!game.seriesId || game.registration !== 2)) {
           <p role="status">Your registration: <strong>{{ statuses[game.registration] }}</strong></p>
         }
         @if (registered || game.playing) {
           @if (registered && (game.seriesId ? game.registrationOpen : game.state !== 3)) {
             <button type="button" [disabled]="busy" (click)="change('leave')">Cancel Registration</button>
           }
-        } @else if (game.registration !== 4 && game.registrationOpen && (!guest || game.registration == null)) {
-          @if (guest) {
-            <form class="pickup-walk-in-form" (ngSubmit)="requestWalkIn()">
-              <label>Your name<input name="guestName" autocomplete="name" required maxlength="100" [(ngModel)]="guestName"
-                (ngModelChange)="guestNameError = ''" [attr.aria-invalid]="guestNameError ? 'true' : null"
-                [attr.aria-describedby]="guestNameError ? 'pickup-guest-name-error' : null"></label>
-              <button class="primary" [disabled]="busy || !guestName.trim()">Request to Play</button>
-            </form>
-            @if (guestNameError) { <p id="pickup-guest-name-error" class="field-error" role="alert">{{ guestNameError }}</p> }
-            @if (sessionFull) { <p class="registration-note">This game is full. New requests join the waitlist.</p> }
-            @if (googleMessage) { <p role="status">{{ googleMessage }}</p> }
-            <p class="pickup-account-option">Already have an account?
-              <a routerLink="/" [queryParams]="{toggleLoginForm: true, returnTo: pickupDestination}">Sign in</a>
-            </p>
-          } @else {
-            @if (game.capacity != null) { <p>{{ game.capacity > game.confirmed ? game.capacity - game.confirmed : 0 }} spots open</p> }
-            <button type="button" class="primary" [disabled]="busy" (click)="joinGame()">{{ joinLabel }}</button>
-          }
+        } @else if (game.registration !== 4 && game.registrationOpen) {
+          @if (game.capacity != null) { <p>{{ game.capacity > game.confirmed ? game.capacity - game.confirmed : 0 }} spots open</p> }
+          <button type="button" class="primary" [disabled]="busy" (click)="joinGame()">{{ joinLabel }}</button>
         }
         @if (!game.registrationOpen) { <p>Registration is closed.</p> }
       }
@@ -221,9 +205,42 @@
       <div class="session-heading">
         <h1>{{ game.name }}</h1>
         <p>{{ sessionTime(game) }} @if (game.hasStartTime === false) { &middot; Time not set }</p>
-        @if (account === false && game.state !== 4) {
+        @if (!game.authenticated) {
           <div class="pickup-walk-in">
-            <ng-container [ngTemplateOutlet]="registrationActions" [ngTemplateOutletContext]="{guest: true}"></ng-container>
+            @if (game.guestRequestsOpen) { <p class="registration-note">Open Registration</p> }
+            @if (game.guestRequest; as request) {
+              @if (request.playing) {
+                <p role="status">You’re signed up</p>
+              } @else if (request.state === 1) {
+                <p role="status">Request sent. The organizer will confirm your spot.</p>
+              } @else {
+                <p role="status">Your registration: <strong>{{ statuses[request.state] }}</strong></p>
+                @if (request.state === 3) { <p>Ask the organizer if you need to restore this request.</p> }
+                @if (request.state === 4) { <p>The organizer declined this request.</p> }
+              }
+              @if (request.canCancel) {
+                <button type="button" [disabled]="busy" (click)="change('leave')">Cancel Registration</button>
+              }
+              @if (game.guestRequestsOpen && (request.state === 3 || request.state === 4)) {
+                <button type="button" [disabled]="busy" (click)="newWalkInVisitor()">Request for a Different Guest</button>
+              }
+            } @else if (game.guestRequestsOpen) {
+              <form class="pickup-walk-in-form" (ngSubmit)="requestWalkIn()">
+                <label>Your name<input name="guestName" autocomplete="name" required maxlength="100" [(ngModel)]="guestName"
+                  (ngModelChange)="guestNameError = ''" [attr.aria-invalid]="guestNameError ? 'true' : null"
+                  [attr.aria-describedby]="guestNameError ? 'pickup-guest-name-error' : null"></label>
+                <button class="primary" [disabled]="busy || !guestName.trim()">Request to Play</button>
+              </form>
+              @if (guestNameError) { <p id="pickup-guest-name-error" class="field-error" role="alert">{{ guestNameError }}</p> }
+              @if (sessionFull) { <p class="registration-note">This game is full. New requests join the waitlist.</p> }
+            }
+            @if (!game.guestRequestsOpen && game.state !== 4) { <p>Registration is closed.</p> }
+            @if (googleMessage) { <p role="status">{{ googleMessage }}</p> }
+            @if (game.guestRequestsOpen) {
+              <p class="pickup-account-option">Already have a League Hub account?
+                <a routerLink="/" [queryParams]="{toggleLoginForm: true, returnTo: pickupDestination}">Sign in</a>
+              </p>
+            }
           </div>
         }
         @if (game.seriesId) { <p><a [routerLink]="['/pickup/series',game.seriesId]">Open Recurring Series</a></p> }
@@ -246,7 +263,7 @@
         @if (game.deadlineUtc) { <p>Registration closes {{ format(game.deadlineUtc) }}.</p> }
         @if (game.description) { <p>{{ game.description }}</p> }
       </details>
-      @if (game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }
+      @if (game.authenticated && game.capacity == null && game.registrationOpen) { <p class="registration-note">Open Registration</p> }
       @if (game.owner && game.seriesId && (game.state === 1 || game.state === 2) && !game.registrationOpen) {
         <p class="registration-note">Registration Closed</p>
       }
@@ -256,7 +273,7 @@
           <ng-container [ngTemplateOutlet]="registrationActions"></ng-container>
         </details>
       } @else {
-        @if (account === true) { <ng-container [ngTemplateOutlet]="registrationActions"></ng-container> }
+        @if (game.authenticated) { <ng-container [ngTemplateOutlet]="registrationActions"></ng-container> }
         @if (!game.owner && !game.canReopen && !game.canDelete) { <app-pickup-workspace [session]="game" [statuses]="statuses" (sessionUpdated)="load()"></app-pickup-workspace> }
       }
       </div>

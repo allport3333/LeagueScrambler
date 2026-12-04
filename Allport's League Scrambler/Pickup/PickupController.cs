@@ -184,18 +184,19 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
         await using var db = new DataContext();
         var session = await db.PickupSessions.AsNoTracking().Include(s => s.Venue).SingleOrDefaultAsync(s => s.Id == id);
         if (session == null) return NotFound();
-        var mine = await FindRegistration(db, id);
-        if (!CanRead(session, mine) && !CanDelete(session)) return NotFound();
+        var authenticated = User.Identity?.IsAuthenticated == true;
+        var mine = authenticated ? await FindAccountRegistration(db, id) : null;
+        var token = authenticated ? null : GuestCookie(id);
+        var guest = await FindGuestRegistration(db, id, token);
+        if (!CanRead(session, mine ?? guest) && !CanDelete(session)) return NotFound();
         var registrationOpen = await SessionSignupOpen(db, session);
-        if (registrationOpen && session.Visibility != SessionVisibility.Private &&
-            User.Identity?.IsAuthenticated != true && GuestCookie(id) == null)
+        var guestRequestsOpen = registrationOpen && session.Visibility != SessionVisibility.Private;
+        if (!authenticated && guestRequestsOpen && guest == null &&
+            (token == null || await WalkInTokenUsed(db, id, token)))
             WriteGuestCookie(id, NewToken(), WalkInAccessExpires(session));
         LeagueAccess.TryGetAccountId(User, out var accountId);
         var player = await RegistrationPlayer(db, accountId);
-        var managedRegistration = mine?.State == RegistrationState.ApprovedForPlayer;
-        var playing = managedRegistration
-            ? await PlayingRegistrations(db, id, session.CheckedInOnly).AnyAsync(row => row.PlayerId == mine.PlayerId)
-            : mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
+        var playing = mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
         var seriesMember = session.SeriesId is Guid seriesId && player != null && await IsSeriesMember(db, seriesId, player.Id);
         var owner = IsOwner(session);
         var registrations = owner ? await db.PickupRegistrations.AsNoTracking().Where(r => r.SessionId == id &&
@@ -224,9 +225,19 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
             organizerNotes = owner ? session.OrganizerNotes : null,
             confirmed = await Confirmed(db, session),
             registrationOpen,
+            authenticated,
+            guestRequestsOpen,
+            guestRequest = guest == null ? null : new {
+                state = PublicRegistrationState(guest.State),
+                playing = guest.State == RegistrationState.ApprovedForPlayer
+                    ? await PlayingRegistrations(db, id, session.CheckedInOnly).AnyAsync(row => row.PlayerId == guest.PlayerId)
+                    : guest.State == RegistrationState.Confirmed && IsPlaying(session, guest.Playing, guest.SeriesRsvp),
+                canCancel = (session.SeriesId.HasValue ? registrationOpen :
+                    (session.State is SessionState.Published or SessionState.InProgress) && session.EndsUtc > PickupEnvironment.UtcNow) &&
+                    (guest.State is RegistrationState.Confirmed or RegistrationState.PendingApproval or RegistrationState.Waitlisted or RegistrationState.Offered)
+            },
             requestRequired = session.ApprovalRequired || (session.SeriesId.HasValue ? !seriesMember : !await HasLeagueMembership(db, player?.Id)),
             registration = mine == null ? (RegistrationState?)null : PublicRegistrationState(mine.State),
-            managedRegistration,
             playing,
             weeklyRegistered = playing && mine.SeriesRsvp,
             registrations
@@ -332,21 +343,37 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
                 ConflictMessage("Could not remember your request on this device. Reload the game with cookies enabled.");
 
         // The cookie identifies the caller's own request. A matching name only blocks a new request.
-        var key = Hash("pickup-walk-in:" + token);
-        var row = await FindRegistration(db, id) ??
-            await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key &&
-                r.AccountId == null);
+        var row = await FindGuestRegistration(db, id, token);
         if (row != null) return Ok(new { registration = PublicRegistrationState(row.State) });
+        if (await WalkInTokenUsed(db, id, token))
+            return ConflictMessage("This device’s guest access expired. Reload the game and try again.");
         // WithSession holds the same dated-session lock used by roster changes and other requests.
         if (await GuestNameInUse(db, session, name)) return GuestNameConflict();
         if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
-        row = NewPlayer(id, name, key, null, null);
+        row = NewPlayer(id, name, WalkInKey(token), null, null);
         row.AccessHash = Hash(token);
         row.AccessExpiresUtc = WalkInAccessExpires(session);
         row.State = await JoiningState(db, session, row);
         row.Playing = false;
         db.PickupRegistrations.Add(row);
         return Ok(new { registration = row.State });
+    }, lockSeries: true, attendanceChangesOnly: true);
+
+    [SameOrigin, EnableRateLimiting("pickup-walk-in"), HttpPost("sessions/{id:guid}/walk-in/new-visitor")]
+    public Task<IActionResult> NewWalkInVisitor(Guid id) => WithSession(id, async (db, session) =>
+    {
+        if (User.Identity?.IsAuthenticated == true) return Invalid("Use your account to register while signed in.");
+        if (session.Visibility == SessionVisibility.Private || !CanRead(session)) return NotFound();
+        if (await CannotJoin(db, session, allowWaitlist: true) is { } blocked) return blocked;
+
+        var guest = await FindGuestRegistration(db, id, GuestCookie(id));
+        if (guest == null) return NoContent();
+        if (guest.State is not (RegistrationState.Cancelled or RegistrationState.Declined))
+            return ConflictMessage("This browser has a current request for this game.");
+
+        // A shared device can start a separate request. Keep the original decision and reserved name.
+        WriteGuestCookie(id, NewToken(), WalkInAccessExpires(session));
+        return NoContent();
     }, lockSeries: true, attendanceChangesOnly: true);
 
     private static string NormalizeGuestName(string name) =>
@@ -356,9 +383,9 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
     {
         var candidates = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == session.Id &&
             (row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)) ||
-             includeRequests && row.AccountId == null && (row.PlayerId == null || row.State == RegistrationState.ApprovedForPlayer) &&
-                (row.State == RegistrationState.Confirmed || row.State == RegistrationState.ApprovedForPlayer || row.AccessHash != null ||
-                 row.VerificationHash != null || row.VerifiedUtc.HasValue)))
+             includeRequests && (row.SeriesRsvp || row.State != RegistrationState.Confirmed || row.AccessHash != null ||
+                 row.VerificationHash != null || row.VerifiedUtc.HasValue ||
+                 (row.AccountId == null && row.PlayerId == null))))
             .Select(row => row.Name).ToListAsync();
         return candidates.Any(candidate => string.Equals(NormalizeGuestName(candidate), name, StringComparison.OrdinalIgnoreCase));
     }
@@ -366,7 +393,7 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
     private IActionResult GuestNameConflict() => Conflict(new
     {
         code = "pickup-name-used",
-        message = "That name has already been used for this game. If you need help, see the organizer."
+        message = "That name has already been used for this game. Please see the organizer if you need help."
     });
 
     [SameOrigin, EnableRateLimiting("pickup-guest"), HttpPost("sessions/{id:guid}/guest")]
@@ -464,6 +491,22 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
         if (confirmed) await PromoteWaitlist(db, session, await Confirmed(db, session) - 1);
         return NoContent();
     }, lockSeries: true);
+
+    private static IQueryable<PickupRegistration> CancelledGuestRequests(DataContext db, Guid id) =>
+        db.PickupRegistrations.Where(row => row.SessionId == id && row.State == RegistrationState.Cancelled &&
+            row.AccountId == null && row.PlayerId == null && (row.AccessHash != null || row.VerifiedUtc.HasValue));
+
+    [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/registrations/{registration:guid}/restore")]
+    public Task<IActionResult> RestoreGuestRequest(Guid id, Guid registration) => WithSession(id, async (db, session) =>
+    {
+        if (!CanManageSignIn(session)) return NotFound();
+        var row = await CancelledGuestRequests(db, id).SingleOrDefaultAsync(row => row.Id == registration);
+        if (row == null) return ConflictMessage("This request is no longer a cancelled guest request.");
+        if (await CannotJoin(db, session, allowWaitlist: true) is { } blocked) return blocked;
+        row.State = RegistrationState.PendingApproval;
+        row.Playing = false;
+        return NoContent();
+    }, lockSeries: true, attendanceChangesOnly: true);
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/registrations/{registration:guid}")]
     public async Task<IActionResult> Decide(Guid id, Guid registration, DecisionInput input)
@@ -631,25 +674,35 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
         }).ToList();
     }
 
-    private async Task<PickupRegistration> FindRegistration(DataContext db, Guid id)
+    private Task<PickupRegistration> FindRegistration(DataContext db, Guid id) =>
+        User.Identity?.IsAuthenticated == true ? FindAccountRegistration(db, id) : FindGuestRegistration(db, id, GuestCookie(id));
+
+    private async Task<PickupRegistration> FindAccountRegistration(DataContext db, Guid id)
     {
-        if (LeagueAccess.TryGetAccountId(User, out var account))
-        {
-            var own = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == account);
-            if (own != null) return own;
-            var player = await RegistrationPlayer(db, account);
-            if (player == null || await db.UsersPlayer.AnyAsync(link => link.PlayerId == player.Id && link.UserId != account)) return null;
-            var matches = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player.Id && r.AccountId == null &&
-                r.State != RegistrationState.ApprovedForPlayer)
-                .Take(2).ToArrayAsync();
-            return matches.Length == 1 ? matches[0] : null;
-        }
-        var token = GuestCookie(id);
+        if (!LeagueAccess.TryGetAccountId(User, out var account)) return null;
+        var own = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == account);
+        if (own != null) return own;
+        var player = await RegistrationPlayer(db, account);
+        if (player == null || await db.UsersPlayer.AnyAsync(link => link.PlayerId == player.Id && link.UserId != account)) return null;
+        var matches = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player.Id && r.AccountId == null &&
+            r.State != RegistrationState.ApprovedForPlayer).Take(2).ToArrayAsync();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    private static async Task<PickupRegistration> FindGuestRegistration(DataContext db, Guid id, string token)
+    {
         if (token == null) return null;
         var hash = Hash(token);
         var now = DateTimeOffset.UtcNow;
         return await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.AccountId == null &&
             r.AccessHash == hash && r.AccessExpiresUtc > now);
+    }
+
+    private static string WalkInKey(string token) => Hash("pickup-walk-in:" + token);
+    private static Task<bool> WalkInTokenUsed(DataContext db, Guid id, string token)
+    {
+        var key = WalkInKey(token);
+        return db.PickupRegistrations.AnyAsync(row => row.SessionId == id && row.EmailKey == key);
     }
 
     private static Task<int> Confirmed(DataContext db, Guid id) => db.PickupRegistrations.CountAsync(r =>

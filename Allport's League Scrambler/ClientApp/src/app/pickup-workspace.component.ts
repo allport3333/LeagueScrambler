@@ -24,6 +24,7 @@ interface Score { matchup: number; game: number; first: number; second: number; 
 interface GameSet { id: string; number: number; version: number; board: Board; scores: Score[]; }
 interface Workspace {
     players: Registration[] | null; checkedInOnly: boolean; playing: number; gamesPlayed: number; gameSets: number;
+    cancelledGuestRequests: { id: string; name: string }[] | null;
     myRegistrationId: string | null; sets: GameSet[] | null; attendanceVersion?: number;
     defaults?: Omit<PickupWorkspaceComponent['options'], 'watch'>;
 }
@@ -267,6 +268,11 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     private get endpoint(): string { return '/api/pickup/sessions/' + this.session.id; }
 
     get pendingRequests(): Registration[] { return (this.data?.players ?? []).filter(player => player.state === 1); }
+
+    restoreGuestRequest(id: string): void {
+        void this.mutate('/registrations/' + id + '/restore', {}, 'POST',
+            () => this.notifications.success('Request restored for review.'));
+    }
     get verifying(): Registration[] { return (this.data?.players ?? []).filter(player => player.state === 0); }
 
     playing(player: Registration): boolean {

@@ -60,6 +60,10 @@ public sealed partial class PickupController
         var sets = await db.PickupGameSets.AsNoTracking().Where(s => s.SessionId == id).OrderBy(s => s.Number).ToListAsync();
         return Ok(new {
             players = owner ? players : null,
+            cancelledGuestRequests = owner && await SessionSignupOpen(db, session)
+                ? await CancelledGuestRequests(db, id).OrderBy(row => row.Name).ThenBy(row => row.Id)
+                    .Select(row => new { row.Id, row.Name }).ToListAsync()
+                : null,
             session.CheckedInOnly, session.SeriesId, session.AttendanceVersion, defaults = Snapshot(session)?.Defaults,
             playing = players.Count(r => Eligible(session, r)),
             gameSets = sets.Count,

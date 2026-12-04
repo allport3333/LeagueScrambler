@@ -103,6 +103,17 @@
               }
             </section>
           }
+          @if (workspace.cancelledGuestRequests?.length) {
+            <details class="pickup-requests player-tools">
+              <summary>Cancelled Guest Requests</summary>
+              @for (request of workspace.cancelledGuestRequests; track request.id) {
+                <article class="player-line">
+                  <strong class="player-name">{{ request.name }}</strong>
+                  <button type="button" [disabled]="busy" (click)="restoreGuestRequest(request.id)">Restore Request</button>
+                </article>
+              }
+            </details>
+          }
           <details class="player-tools">
             <summary>More Player Actions</summary>
             <div class="player-toolbar">

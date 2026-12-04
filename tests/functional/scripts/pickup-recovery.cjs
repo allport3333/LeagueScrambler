@@ -321,7 +321,7 @@ withPickupTestHost(async (origin, restart) => {
         await page.getByRole('button', {name: 'Retry', exact: true}).click();
         await sessionStatus(page, 'Open');
         assert.equal((await board(dec19)).players.find(row => row.id === earlyId).playing, true);
-        assert.equal((await ok('get', session(dec19), undefined, earlyGuest)).registration, 2);
+        assert.equal((await ok('get', session(dec19), undefined, earlyGuest)).guestRequest.state, 2);
         await dismiss();
         await tab('Players').click();
         await page.getByRole('link', {name: 'Open Sign In Mode'}).click();

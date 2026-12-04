@@ -33,7 +33,8 @@ interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZ
     seriesId?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
-    registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean; managedRegistration?: boolean;
+    registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean;
+    authenticated: boolean; guestRequestsOpen: boolean; guestRequest: {state: number; playing: boolean; canCancel: boolean} | null;
     canRemoveOccurrence?: boolean; occurrenceRemovalReason?: string; canReturnToOpen?: boolean; returnToOpenReason?: string;
     registrations?: {id: string; name: string; state: number}[];
 }
@@ -145,6 +146,31 @@ export class PickupComponent implements OnInit {
             await this.load();
             await this.verifyIfReady();
         });
+
+        let lastAuth: boolean | undefined;
+        let rechecking = false;
+        this.signedIn.pipe(takeUntilDestroyed(this.destroy)).subscribe(authenticated => {
+            if (authenticated === null) {
+                if (this.id && lastAuth !== undefined) {
+                    rechecking = true;
+                    // Don't reveal a retained registration while a restored page checks its sign-in.
+                    this.request++;
+                    this.session = undefined;
+                    this.loading = true;
+                }
+                return;
+            }
+            const changed = lastAuth !== undefined && authenticated !== lastAuth;
+            lastAuth = authenticated;
+            if (this.id && this.sports && (changed || rechecking || (this.session && this.session.authenticated !== authenticated))) {
+                this.session = undefined;
+                this.editing = false;
+                this.guestName = '';
+                this.guestNameError = '';
+                void this.load();
+            }
+            rechecking = false;
+        });
     }
 
     private async verifyIfReady(): Promise<void> {
@@ -156,7 +182,7 @@ export class PickupComponent implements OnInit {
         await this.act(async () => {
             await firstValueFrom(this.http.post(this.sessionUrl('/verify'), {token, waitlist}));
             await this.load();
-            this.notifications.success(this.registrationFeedback() ?? 'Email verified.');
+            this.notifications.success(this.registrationFeedback(this.session?.guestRequest?.state) ?? 'Email verified.');
         });
     }
 
@@ -539,14 +565,14 @@ export class PickupComponent implements OnInit {
     get pickupDestination(): string { return '/pickup/' + this.session?.id; }
 
     async joinGame(): Promise<void> {
-        if (!this.session?.registrationOpen || this.busy) return;
+        if (!this.session?.authenticated || !this.session.registrationOpen || this.busy) return;
         await this.change(this.sessionFull ? 'join?waitlist=true' : 'join');
     }
 
     async requestWalkIn(): Promise<void> {
         const name = this.guestName.trim();
         const sessionId = this.session?.id;
-        if (!name || !this.session?.registrationOpen || this.session.registration != null) return;
+        if (!name || this.session?.authenticated !== false || !this.session.guestRequestsOpen || this.session.guestRequest) return;
         await this.act(async () => {
             this.guestNameError = '';
             try {
@@ -562,20 +588,33 @@ export class PickupComponent implements OnInit {
         });
     }
 
+    async newWalkInVisitor(): Promise<void> {
+        const game = this.session;
+        if (!game || game.authenticated || !game.guestRequestsOpen || ![3, 4].includes(game.guestRequest?.state)) return;
+        await this.act(async () => {
+            await firstValueFrom(this.http.post(this.sessionUrl('/walk-in/new-visitor'), {}));
+            if (this.session?.id === game.id) {
+                this.guestName = '';
+                this.guestNameError = '';
+                await this.load();
+            }
+        });
+    }
+
     async change(action: string, data = {}): Promise<void> {
         await this.act(async () => {
             await firstValueFrom(this.http.post(this.sessionUrl('/' + action), data));
             await this.load();
             if (action === 'leave') this.notifications.success('Registration cancelled.');
             else if (action.startsWith('join')) {
-                const message = this.registrationFeedback();
+                const message = this.registrationFeedback(this.session?.registration);
                 if (message) this.notifications.success(message);
             }
         });
     }
 
-    private registrationFeedback(): string | undefined {
-        switch (this.session?.registration) {
+    private registrationFeedback(state?: number): string | undefined {
+        switch (state) {
             case 1: return 'Request sent.';
             case 2: return 'Registration confirmed.';
             case 5: return 'You joined the waitlist.';
@@ -585,7 +624,7 @@ export class PickupComponent implements OnInit {
 
     get registered(): boolean {
         const game = this.session;
-        if (!game || game.managedRegistration) return false;
+        if (!game?.authenticated) return false;
         if (game.registration === 2) return !game.seriesId || !!game.weeklyRegistered;
         return [1, 5, 6].includes(game.registration);
     }
