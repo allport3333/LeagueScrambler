@@ -48,7 +48,7 @@
     grid-template-columns: minmax(0, 3fr) minmax(13rem, 1fr);
     gap: .75rem;
 }
-.roster-panel, .signed-in-panel {
+.roster-panel, .signed-in-panel, .pickup-sign-in-qr {
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -159,9 +159,18 @@
 .pickup-sign-in-actions { align-items: end; }
 .pickup-sign-in-actions label { min-width: 0; max-width: 100%; margin: 0; }
 .pickup-sign-in-actions label select { min-width: 9rem; }
-.player-mode app-pickup-invitation-qr { --pickup-qr-size: clamp(12rem, 27vh, 19rem); max-width: 100%; }
-.pickup-invitation-open { height: auto; min-height: 100dvh; }
-.pickup-invitation-open .player-mode-body { min-height: 24rem; }
-@media (max-width: 650px) {
-    .pickup-invitation-open .player-mode-body { min-height: 32rem; }
+.pickup-player-mode .player-mode-body {
+    grid-template-columns: minmax(0, 3fr) minmax(14.5rem, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+.pickup-sign-in-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: .75rem; }
+.pickup-sign-in-side .signed-in-panel { flex: 1; }
+.pickup-sign-in-side .signed-in-scroll { grid-auto-rows: max-content; }
+.pickup-sign-in-qr { flex: 0 0 auto; }
+.pickup-sign-in-qr app-pickup-invitation-qr { --pickup-qr-size: clamp(11rem, 26dvh, 18rem); margin: 0; }
+@media (max-width: 650px), (max-height: 540px) {
+    .pickup-player-mode { height: auto; min-height: 100dvh; }
+    .pickup-player-mode .player-mode-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+    .pickup-player-mode .roster-space { flex: none; block-size: clamp(12rem, 44dvh, 26rem); }
+    .pickup-sign-in-side .signed-in-scroll { max-block-size: min(26rem, 60dvh); }
 }

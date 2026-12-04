@@ -1,5 +1,5 @@
 @if (playerMode) {
-  <main class="player-mode" [class.pickup-invitation-open]="pickupId && pickupAttendance?.invitationOpen">
+  <main class="player-mode" [class.pickup-player-mode]="pickupId">
     <header class="player-mode-header">
       <div>
         <h1>{{ pickupAttendance?.name || selectedLeague?.leagueName || 'Player Sign In' }}</h1>
@@ -61,9 +61,6 @@
           </form>
         }
         @if (pickupFeedback || signingIn) { <p class="text-center" role="status">{{ signingIn ? 'Saving attendance…' : pickupFeedback }}</p> }
-        @if (pickupAttendance.invitationOpen && !attendanceError) {
-          <app-pickup-invitation-qr [sessionId]="pickupId" [name]="pickupAttendance.name" [localDate]="pickupAttendance.localDate"></app-pickup-invitation-qr>
-        }
       }
       <div class="player-mode-body">
         <section class="roster-panel" [attr.aria-label]="pickupId ? 'Available players' : 'Player roster'">
@@ -96,15 +93,28 @@
             }
           </div>
         </section>
-        <section class="signed-in-panel" aria-labelledby="signed-in-heading">
-          <h2 id="signed-in-heading">Signed-In Players <span>{{ signedInPlayers.length }}</span></h2>
-          <p>Male {{ maleCount }} &middot; Female {{ femaleCount }}</p>
-          <ng-container [ngTemplateOutlet]="signedInList"></ng-container>
-
-        </section>
+        @if (pickupId) {
+          <div class="pickup-sign-in-side">
+            @if (pickupAttendance.invitationOpen && !attendanceError) {
+              <div class="pickup-sign-in-qr">
+                <app-pickup-invitation-qr [sessionId]="pickupId" [name]="pickupAttendance.name" [localDate]="pickupAttendance.localDate"></app-pickup-invitation-qr>
+              </div>
+            }
+            <ng-container [ngTemplateOutlet]="playerModeSignedInPanel"></ng-container>
+          </div>
+        } @else {
+          <ng-container [ngTemplateOutlet]="playerModeSignedInPanel"></ng-container>
+        }
       </div>
     }
   </main>
+  <ng-template #playerModeSignedInPanel>
+    <section class="signed-in-panel" aria-labelledby="signed-in-heading">
+      <h2 id="signed-in-heading">Signed-In Players <span>{{ signedInPlayers.length }}</span></h2>
+      <p>Male {{ maleCount }} &middot; Female {{ femaleCount }}</p>
+      <ng-container [ngTemplateOutlet]="signedInList"></ng-container>
+    </section>
+  </ng-template>
 } @else {
 <div class="sign-in-sheet">
   @if (!wizardNight) { <h2 class="text-center">Sign In Sheet</h2> }

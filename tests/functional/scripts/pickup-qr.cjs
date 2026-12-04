@@ -44,7 +44,7 @@ function cleanup() {
         COMMIT;`);
 }
 
-async function decodeDisplayedQr(page, image) {
+async function decodeDisplayedQr(page, image, minimumSize = 190) {
     const screenshot = await image.screenshot({scale: 'css'});
     const pixels = await page.evaluate(async base64 => {
         const blob = await (await fetch('data:image/png;base64,' + base64)).blob();
@@ -55,7 +55,8 @@ async function decodeDisplayedQr(page, image) {
         return {width: bitmap.width, height: bitmap.height,
             rgba: [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]};
     }, screenshot.toString('base64'));
-    assert(pixels.width >= 190, 'Displayed code should remain large enough to scan');
+    assert(pixels.width >= minimumSize, 'Displayed code should remain large enough to scan');
+    assert(Math.abs(pixels.width - pixels.height) <= 1, 'Displayed code should be square');
     return jsQR(Uint8ClampedArray.from(pixels.rgba), pixels.width, pixels.height)?.data;
 }
 
@@ -90,10 +91,8 @@ withPickupTestHost(async origin => {
             startTime: '18:00:00', durationMinutes: 120, status: 'Active', defaults: {configurationMode: 'size', maxTeamSize: 2, teamCount: 2,
                 balanced: false, history: 'none', games: 1}})).id;
         const series = 'series/' + seriesId;
-        const firstDate = (await ok('get', series)).nextDate;
-        const later = new Date(firstDate + 'T12:00:00Z');
-        later.setUTCDate(later.getUTCDate() + 7);
-        const secondDate = later.toISOString().slice(0, 10);
+        const firstDate = '2026-12-12';
+        const secondDate = '2026-12-19';
         const secondSchedule = new RegExp(dateLabel(secondDate) + ', 6:00 PM to 8:00 PM E[DS]T');
         const first = (await ok('post', series + '/occurrences', {date: firstDate})).id;
         const second = (await ok('post', series + '/occurrences', {date: secondDate})).id;
@@ -110,6 +109,10 @@ withPickupTestHost(async origin => {
             await managerPage.setViewportSize({width, height: width <= 430 ? 844 : 1080});
             assert(await managerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             await managerPage.screenshot({path: path.join(screenshots, 'sign-in-' + width + '.png')});
+        }
+        for (const [width, height] of [[1366, 768], [390, 844], [768, 1024], [844, 390]]) {
+            await managerPage.setViewportSize({width, height});
+            assert.equal(await decodeDisplayedQr(managerPage, image, 170), decoded);
         }
         await managerPage.getByRole('button', {name: 'Exit Sign In Mode'}).click();
         await managerPage.getByRole('tab', {name: 'Invite Players'}).click();
@@ -280,4 +283,4 @@ withPickupTestHost(async origin => {
         await browser.close();
         cleanup();
     }
-}).catch(error => { console.error(error); process.exitCode = 1; });
+}, undefined, '2026-12-04T18:00:00Z').catch(error => { console.error(error); process.exitCode = 1; });
