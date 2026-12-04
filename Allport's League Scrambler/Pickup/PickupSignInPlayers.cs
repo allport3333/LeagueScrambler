@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Models;
 using Allport_s_League_Scrambler.Security;
+using Allport_s_League_Scrambler.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -49,21 +50,32 @@ public sealed partial class PickupController
                 ? Ok(new { profile.Id }) : ConflictMessage("This request has already created a different player.");
         }
         if (session.AttendanceVersion != input.Version) return SignInChanged();
-        var firstKey = first.ToUpperInvariant();
-        var lastKey = last.ToUpperInvariant();
-        if (!await AcquirePickupLock(db, "pickup-player-name:" + firstKey + ":" + lastKey))
-            return ConflictMessage("The player directory is busy. Try again.");
-        var matches = await db.Players.AsNoTracking().Where(row =>
-                row.FirstName.Trim().ToUpper() == firstKey && row.LastName.Trim().ToUpper() == lastKey)
-            .OrderBy(row => row.Id).Select(row => new { row.Id, row.FirstName, row.LastName, row.Gender }).ToArrayAsync();
-        if (matches.Any(row => input.ReviewedMatches?.Contains(row.Id) != true))
-            return Conflict(new { message = "Review the matching profiles before creating a separate player.", matches });
-        var player = new Player { FirstName = first, LastName = last, Gender = input.Gender, IsMale = input.Gender == "Male" };
-        db.Players.Add(player);
-        await db.SaveChangesAsync();
+        var (player, error) = await CreatePickupProfile(db, first, last, input.Gender, input.ReviewedMatches);
+        if (error != null) return error;
         var result = await AddToSignInRoster(db, session, [player], key);
         return result is NoContentResult ? Ok(new { player.Id }) : result;
     });
+
+    private async Task<(Player Player, IActionResult Error)> CreatePickupProfile(DataContext db, string first, string last,
+        string gender, int[] reviewedMatches)
+    {
+        if (first.Length == 0 || last.Length == 0 || gender is not ("Male" or "Female" or "Unspecified"))
+            return (null, Invalid("Enter a first name, last name and gender selection."));
+        if (!await AcquirePickupLock(db, "pickup-player-name:" + first.ToUpperInvariant() + ":" + last.ToUpperInvariant()))
+            return (null, ConflictMessage("The player directory is busy. Try again."));
+        var candidates = await ProfileSearch.Match(db, first + " " + last).ToListAsync();
+        var exact = PlayerNameMatches.Find(first, last, candidates).Where(match => match.Exact).Select(match => match.Id).ToHashSet();
+        if (exact.Any(id => reviewedMatches?.Contains(id) != true))
+        {
+            var matches = candidates.Where(player => exact.Contains(player.Id)).OrderBy(player => player.Id)
+                .Select(player => new { player.Id, player.FirstName, player.LastName, player.Gender });
+            return (null, Conflict(new { message = "Review the matching profiles before creating a separate player.", matches }));
+        }
+        var created = new Player { FirstName = first, LastName = last, Gender = gender, IsMale = gender == "Male" };
+        db.Players.Add(created);
+        await db.SaveChangesAsync();
+        return (created, null);
+    }
 
     private IActionResult SignInChanged() => Conflict(new
     {
@@ -77,10 +89,11 @@ public sealed partial class PickupController
                 ? Task.FromResult(ConflictMessage("Reopen this session before adding players.")) : action(db, session),
             lockSeries: true, attendanceChangesOnly: true);
 
-    private async Task<IActionResult> AddToSignInRoster(DataContext db, PickupSession session, List<Player> players, string profileKey = null)
+    private async Task<IActionResult> AddToSignInRoster(DataContext db, PickupSession session, List<Player> players,
+        string profileKey = null, bool approvingRequest = false)
     {
         if (session.SeriesId is not Guid seriesId)
-            return await AddDatedPlayers(db, session, players, profileKey: profileKey);
+            return await AddDatedPlayers(db, session, players, profileKey: profileKey, approvingRequest: approvingRequest);
 
         var series = await db.PickupSeries.FindAsync(seriesId);
         if (series == null || !CanManageSeries(db, series)) return NotFound();
@@ -88,7 +101,8 @@ public sealed partial class PickupController
         var membership = roster.ToDictionary(row => row.PlayerId);
         var newMembers = players.Where(player => !membership.ContainsKey(player.Id)).ToList();
         if (roster.Count + newMembers.Count > 250) return ConflictMessage("The Pickup roster is full.");
-        var result = await AddDatedPlayers(db, session, players, profileKey: profileKey, membership: membership);
+        var result = await AddDatedPlayers(db, session, players, profileKey: profileKey, membership: membership,
+            approvingRequest: approvingRequest);
         if (result is not NoContentResult || newMembers.Count == 0) return result;
 
         db.PickupSeriesPlayers.AddRange(newMembers.Select(player => new PickupSeriesPlayer { SeriesId = seriesId, PlayerId = player.Id }));
@@ -134,7 +148,8 @@ public sealed partial class PickupController
         foreach (var player in players)
         {
             var linked = accounts[player.Id].Take(2).ToArray();
-            if (existing.Any(row => row.PlayerId == player.Id || linked.Any(account => row.AccountId == account.UserId))) continue;
+            if (existing.Any(row => row.State != RegistrationState.ApprovedForPlayer &&
+                (row.PlayerId == player.Id || linked.Any(account => row.AccountId == account.UserId)))) continue;
             var row = DatedProfile(date.Id, player, ProfileName(player), linked, existing, false);
             if (row == null) continue;
             db.PickupRegistrations.Add(row);
@@ -145,7 +160,8 @@ public sealed partial class PickupController
     }
 
     private async Task<IActionResult> AddDatedPlayers(DataContext db, PickupSession session, List<Player> players,
-        string guestName = "", string profileKey = null, Dictionary<int, PickupSeriesPlayer> membership = null)
+        string guestName = "", string profileKey = null, Dictionary<int, PickupSeriesPlayer> membership = null,
+        bool approvingRequest = false)
     {
         var existing = await DatedRegistrations(db, session.Id);
         var accounts = await PlayerAccounts(db, players);
@@ -155,8 +171,11 @@ public sealed partial class PickupController
         foreach (var player in players)
         {
             var linked = accounts[player.Id].ToArray();
-            var matches = existing.Where(row => row.PlayerId == player.Id || linked.Any(account => row.AccountId == account.UserId)).ToArray();
-            if (matches.Length > 1 || matches.Any(row => row.PlayerId != player.Id || row.State != RegistrationState.Confirmed))
+            var matches = existing.Where(row => row.State != RegistrationState.ApprovedForPlayer &&
+                (row.PlayerId == player.Id || linked.Any(account => row.AccountId == account.UserId))).ToArray();
+            if (matches.Length > 1 || matches.Any(row => row.PlayerId != player.Id ||
+                (row.State != RegistrationState.Confirmed && !(approvingRequest &&
+                    row.State is RegistrationState.PendingApproval or RegistrationState.Waitlisted or RegistrationState.Offered))))
                 return ConflictMessage(ProfileName(player) + " already has a registration. Review it before adding the player.");
             var row = matches.SingleOrDefault();
             var name = row?.Name ?? membership?.GetValueOrDefault(player.Id)?.DisplayName ?? ProfileName(player);
@@ -174,7 +193,9 @@ public sealed partial class PickupController
             }
             else
             {
-                if (session.SeriesId.HasValue && !IsPlaying(session, row.Playing, row.SeriesRsvp)) extra++;
+                if (row.State != RegistrationState.Confirmed ||
+                    session.SeriesId.HasValue && !IsPlaying(session, row.Playing, row.SeriesRsvp)) extra++;
+                row.State = RegistrationState.Confirmed;
                 row.Playing = true;
             }
         }
@@ -219,7 +240,8 @@ public sealed partial class PickupController
         if (pending != null)
             return Conflict(new { message = name + " has a pending request. You can approve it as a guest.",
                 pendingGuest = new { pending.Id, pending.Name } });
-        return walkIn && matching.Any(row => row.PlayerId == null && row.AccountId == null)
+        return walkIn && matching.Any(row => row.State == RegistrationState.ApprovedForPlayer ||
+            row.PlayerId == null && row.AccountId == null)
             ? ConflictMessage(name + " already has a registration decision for this game.") : null;
     }
 }

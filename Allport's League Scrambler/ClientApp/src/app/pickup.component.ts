@@ -33,7 +33,7 @@ interface Session extends Omit<SessionCard, 'venue' | 'city' | 'region' | 'timeZ
     seriesId?: string;
     venue: Venue; organizer: string; description?: string; organizerNotes?: string; deadlineUtc?: string;
     approvalRequired: boolean; visibility: number; owner: boolean; canReopen: boolean; canDelete: boolean; registration: number | null;
-    registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean;
+    registrationOpen: boolean; playing: boolean; weeklyRegistered?: boolean; requestRequired: boolean; managedRegistration?: boolean;
     canRemoveOccurrence?: boolean; occurrenceRemovalReason?: string; canReturnToOpen?: boolean; returnToOpenReason?: string;
     registrations?: {id: string; name: string; state: number}[];
 }
@@ -585,7 +585,7 @@ export class PickupComponent implements OnInit {
 
     get registered(): boolean {
         const game = this.session;
-        if (!game) return false;
+        if (!game || game.managedRegistration) return false;
         if (game.registration === 2) return !game.seriesId || !!game.weeklyRegistered;
         return [1, 5, 6].includes(game.registration);
     }

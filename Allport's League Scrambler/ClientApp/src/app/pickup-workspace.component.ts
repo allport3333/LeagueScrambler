@@ -14,6 +14,7 @@ import { injectConfirmation } from './confirmation-dialog';
 import { TournamentNotifications } from './tournament-notifications.service';
 import { calendarDayInZone, easternDay, formatCalendarDate, parseWallTime } from './league-time';
 import { PickupInvitationQrComponent, pickupInvitationUrl } from './pickup-invitation-qr.component';
+import { PickupRequestReviewComponent, PickupReviewResult, pickupRequestReviewOptions } from './pickup-request-review.component';
 
 interface Participant { id: string; playerId: number | null; name: string; gender: string | null; }
 interface Registration extends Participant { state: number; playing: boolean | null; seriesRsvp?: boolean; }
@@ -52,6 +53,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     private readonly dialogs = inject(MatDialog);
     private readonly ask = injectConfirmation();
     private playerBrowser?: MatDialogRef<ExistingPlayerBrowserComponent>;
+    private requestReview?: MatDialogRef<PickupRequestReviewComponent, PickupReviewResult>;
     private readonly notifications = inject(TournamentNotifications);
     private dialog?: MatDialogRef<ScrambleDraftComponent>;
     private currentId?: string;
@@ -187,6 +189,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.scoring = this.editing = undefined;
             this.priority = {};
             this.playerBrowser?.close();
+            this.requestReview?.close();
             this.guestOpen = this.reschedule = this.reopenNow = false;
             this.reopenDate = this.reopenTime = '';
         }
@@ -198,6 +201,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         this.currentId = undefined;
         ++this.request;
         this.playerBrowser?.close();
+        this.requestReview?.close();
         this.dialog?.close();
         this.closeTv();
     }
@@ -321,6 +325,22 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
 
     private message(error: any): string {
         return error?.status < 500 && error?.error?.message || 'The Pickup workspace could not complete that action. Try again.';
+    }
+
+    reviewRequest(requestId: string): void {
+        if (!this.active || this.busy || this.requestReview) return;
+        const sessionId = this.session.id;
+        const ref = this.dialogs.open(PickupRequestReviewComponent, {
+            ...pickupRequestReviewOptions, data: {sessionId, requestId}
+        });
+        this.requestReview = ref;
+        ref.afterClosed().subscribe(result => {
+            if (this.requestReview === ref) this.requestReview = undefined;
+            if (this.currentId !== sessionId) return;
+            if (result?.message) this.notifications.success(result.message);
+            void this.load();
+            if (result?.refresh) this.sessionUpdated.emit();
+        });
     }
 
     browse(): void {

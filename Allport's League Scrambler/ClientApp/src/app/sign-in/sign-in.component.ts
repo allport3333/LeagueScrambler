@@ -21,6 +21,7 @@ import { LeagueService } from '../services/league.service';
 import { AuthService } from '../auth.service';
 import { pickupState } from '../pickup-session-state';
 import { ExistingPlayerBrowserComponent, PickupPlayerBrowser, PickupBrowserPlayer, PickupPendingRequest } from '../league-management/existing-player-browser.component';
+import { PickupRequestReviewComponent, PickupReviewResult, pickupRequestReviewOptions } from '../pickup-request-review.component';
 
 interface PickupAttendance {
     name: string;
@@ -83,6 +84,7 @@ export class SignInComponent implements OnInit {
     readonly pickupState = pickupState;
     pickupGender = '';
     private pickupDialogRef?: MatDialogRef<unknown>;
+    private pickupReviewRef?: MatDialogRef<PickupRequestReviewComponent, PickupReviewResult>;
     pickupEntryKind: 'profile' | 'guest' = 'guest';
     pickupGuest = '';
     pickupProfile = {firstName: '', lastName: '', gender: ''};
@@ -171,6 +173,7 @@ export class SignInComponent implements OnInit {
             this.signInNotice?.dismiss();
             this.live.stop();
             this.resizeObserver?.disconnect();
+            this.pickupReviewRef?.close();
             this.pickupDialogRef?.close();
             clearTimeout(this.refreshTimer);
         });
@@ -648,6 +651,19 @@ export class SignInComponent implements OnInit {
 
     async decidePickupRequest(id: string, approve: boolean, keepOpen = false): Promise<void> {
         await this.submitPickupDialog('/registrations/' + id, {approve}, keepOpen);
+    }
+
+    reviewPickupRequest(requestId: string): void {
+        if (this.pickupReviewRef || this.pickupEntryBusy || !this.pickupId) return;
+        const ref = this.dialog.open(PickupRequestReviewComponent, {...pickupRequestReviewOptions,
+            data: {sessionId: this.pickupId, requestId}});
+        this.pickupReviewRef = ref;
+        ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(async result => {
+            this.pickupReviewRef = undefined;
+            if (!await this.loadPickupAttendance()) return;
+            if (result?.message) this.pickupFeedback = result.message;
+            if (!this.pickupAttendance.requests.length) this.pickupDialogRef?.close();
+        });
     }
 
     private async submitPickupDialog(path: string, data: object, keepOpen = false): Promise<void> {

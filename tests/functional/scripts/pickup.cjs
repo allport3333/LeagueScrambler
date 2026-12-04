@@ -115,7 +115,8 @@ withPickupTestHost(async origin => {
         const requestsPanel = organizer.getByRole('region', {name: 'Requests to Play'});
         await expect(requestsPanel.getByText('Guest ' + token)).toBeVisible();
         await expect(organizer.locator('.pickup-roster').getByText('Guest ' + token)).toHaveCount(0);
-        await requestsPanel.getByRole('button', {name: 'Approve'}).click();
+        await requestsPanel.getByRole('button', {name: 'Review Request'}).click();
+        await organizer.getByRole('dialog').getByRole('button', {name: 'Approve as Guest'}).click();
         await visitor.reload();
         await expect(visitor.getByText('You’re signed up')).toBeVisible();
         assert.equal(visitor.url(), sessionUrl);

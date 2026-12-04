@@ -6,7 +6,7 @@ namespace Allport_s_League_Scrambler.Pickup;
 
 public enum SessionState { Draft, Published, InProgress, Completed, Cancelled }
 public enum SessionVisibility { Public, Unlisted, Private }
-public enum RegistrationState { PendingVerification, PendingApproval, Confirmed, Cancelled, Declined, Waitlisted, Offered }
+public enum RegistrationState { PendingVerification, PendingApproval, Confirmed, Cancelled, Declined, Waitlisted, Offered, ApprovedForPlayer }
 
 [Index(nameof(Name), nameof(Address), nameof(PostalCode))]
 [Index(nameof(IdentityKey), IsUnique = true)]

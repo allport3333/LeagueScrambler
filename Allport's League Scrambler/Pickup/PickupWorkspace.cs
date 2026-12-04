@@ -77,7 +77,7 @@ public sealed partial class PickupController
         await using var db = new DataContext();
         var session = await db.PickupSessions.FindAsync(id);
         if (session == null || !(rosterOnly ? CanManageSignIn(session) : IsOwner(session))) return NotFound();
-        var roster = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == id)
+        var roster = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == id && row.State != RegistrationState.ApprovedForPlayer)
             .Select(row => new { row.PlayerId, row.AccountId, row.State, row.Playing, row.SeriesRsvp, row.Name }).ToListAsync();
         var unavailable = roster.Where(row => row.PlayerId.HasValue && (row.State != RegistrationState.Confirmed ||
             (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)))).Select(row => row.PlayerId.Value).ToHashSet();

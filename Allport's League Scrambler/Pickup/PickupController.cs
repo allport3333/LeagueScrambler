@@ -17,11 +17,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
 
 namespace Allport_s_League_Scrambler.Pickup;
 
 [ApiController, Route("api/pickup"), RequestSizeLimit(8192)]
-public sealed partial class PickupController(TransactionalMail mail) : ControllerBase
+public sealed partial class PickupController(TransactionalMail mail, ILogger<PickupController> logger) : ControllerBase
 {
     private static readonly string[] Sports = ["Wallyball", "Volleyball", "Basketball", "Pickleball", "Soccer", "Other"];
 
@@ -191,7 +192,10 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             WriteGuestCookie(id, NewToken(), WalkInAccessExpires(session));
         LeagueAccess.TryGetAccountId(User, out var accountId);
         var player = await RegistrationPlayer(db, accountId);
-        var playing = mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
+        var managedRegistration = mine?.State == RegistrationState.ApprovedForPlayer;
+        var playing = managedRegistration
+            ? await PlayingRegistrations(db, id, session.CheckedInOnly).AnyAsync(row => row.PlayerId == mine.PlayerId)
+            : mine?.State == RegistrationState.Confirmed && IsPlaying(session, mine.Playing, mine.SeriesRsvp);
         var seriesMember = session.SeriesId is Guid seriesId && player != null && await IsSeriesMember(db, seriesId, player.Id);
         var owner = IsOwner(session);
         var registrations = owner ? await db.PickupRegistrations.AsNoTracking().Where(r => r.SessionId == id &&
@@ -221,7 +225,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             confirmed = await Confirmed(db, session),
             registrationOpen,
             requestRequired = session.ApprovalRequired || (session.SeriesId.HasValue ? !seriesMember : !await HasLeagueMembership(db, player?.Id)),
-            registration = mine?.State,
+            registration = mine == null ? (RegistrationState?)null : PublicRegistrationState(mine.State),
+            managedRegistration,
             playing,
             weeklyRegistered = playing && mine.SeriesRsvp,
             registrations
@@ -330,8 +335,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         var key = Hash("pickup-walk-in:" + token);
         var row = await FindRegistration(db, id) ??
             await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.EmailKey == key &&
-                r.AccountId == null && r.PlayerId == null);
-        if (row != null) return Ok(new { registration = row.State });
+                r.AccountId == null);
+        if (row != null) return Ok(new { registration = PublicRegistrationState(row.State) });
         // WithSession holds the same dated-session lock used by roster changes and other requests.
         if (await GuestNameInUse(db, session, name)) return GuestNameConflict();
         if (await CannotJoin(db, session, input.Waitlist) is { } blocked) return blocked;
@@ -351,8 +356,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     {
         var candidates = await db.PickupRegistrations.AsNoTracking().Where(row => row.SessionId == session.Id &&
             (row.State == RegistrationState.Confirmed && (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly)) ||
-             includeRequests && row.AccountId == null && row.PlayerId == null &&
-                (row.State == RegistrationState.Confirmed || row.AccessHash != null ||
+             includeRequests && row.AccountId == null && (row.PlayerId == null || row.State == RegistrationState.ApprovedForPlayer) &&
+                (row.State == RegistrationState.Confirmed || row.State == RegistrationState.ApprovedForPlayer || row.AccessHash != null ||
                  row.VerificationHash != null || row.VerifiedUtc.HasValue)))
             .Select(row => row.Name).ToListAsync();
         return candidates.Any(candidate => string.Equals(NormalizeGuestName(candidate), name, StringComparison.OrdinalIgnoreCase));
@@ -436,7 +441,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             access = NewToken();
             row.AccessHash = Hash(access);
             row.AccessExpiresUtc = now.AddDays(30);
-            return Ok(new { registration = row.State });
+            return Ok(new { registration = PublicRegistrationState(row.State) });
         }, lockSeries: true);
         if (access != null) WriteGuestCookie(id, access, DateTimeOffset.UtcNow.AddDays(30));
         return result;
@@ -449,6 +454,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
         if (session.SeriesId.HasValue && row?.SeriesRsvp == true) return await ChangeSeriesRsvp(db, session, false);
         if (!CanRead(session, row)) return NotFound();
         if (row == null) return NotFound();
+        if (row.State == RegistrationState.ApprovedForPlayer)
+            return ConflictMessage("Ask the organizer to change attendance for this approved player.");
         if (session.EndsUtc <= PickupEnvironment.UtcNow || session.State is SessionState.Completed or SessionState.Cancelled)
             return ConflictMessage("Past registrations are preserved.");
         var confirmed = row.State == RegistrationState.Confirmed && (!session.SeriesId.HasValue || IsPlaying(session, row.Playing, row.SeriesRsvp));
@@ -459,22 +466,45 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     }, lockSeries: true);
 
     [Authorize, SameOrigin, HttpPost("sessions/{id:guid}/registrations/{registration:guid}")]
-    public Task<IActionResult> Decide(Guid id, Guid registration, DecisionInput input) => WithSession(id, async (db, session) =>
+    public async Task<IActionResult> Decide(Guid id, Guid registration, DecisionInput input)
     {
-        if (!CanManageSignIn(session)) return NotFound();
-        var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.Id == registration);
-        var decision = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
-        if (row?.State == decision) return NoContent();
-        if (row?.State != RegistrationState.PendingApproval) return NotFound();
-        if (input.Approve && row.AccountId == null && row.PlayerId == null &&
-            await GuestNameInUse(db, session, NormalizeGuestName(row.Name), includeRequests: false))
-            return ConflictMessage("A player with that name is already on the playing roster.");
-        if (input.Approve && await CannotJoin(db, session) is { } blocked) return blocked;
-        row.State = decision;
-        if (input.Approve) row.Playing = true;
-        if (!input.Approve) await PromoteWaitlist(db, session, await Confirmed(db, session));
-        return NoContent();
-    }, lockSeries: true);
+        var match = input.PlayerId.HasValue || input.Profile != null;
+        if ((match && !input.Approve) || (input.PlayerId.HasValue && input.Profile != null))
+            return Invalid("Choose one way to resolve the request.");
+        PickupRegistration recorded = null;
+        var result = await WithSession(id, async (db, session) =>
+        {
+            if (!CanManageSignIn(session)) return NotFound();
+            var row = await db.PickupRegistrations.SingleOrDefaultAsync(r => r.SessionId == id && r.Id == registration);
+            if (row == null) return NotFound();
+            var decision = input.Approve ? RegistrationState.Confirmed : RegistrationState.Declined;
+            if (!match && row.State == decision) return NoContent();
+            if (row.State != RegistrationState.PendingApproval)
+                return Conflict(new { message = "This request has already been updated.", state = PublicRegistrationState(row.State) });
+            if (match)
+            {
+                var approval = await ApproveForPlayer(db, session, row, input);
+                if (approval is OkObjectResult) recorded = row;
+                return approval;
+            }
+            if (input.Approve && row.AccountId == null && row.PlayerId == null &&
+                await GuestNameInUse(db, session, NormalizeGuestName(row.Name), includeRequests: false))
+                return ConflictMessage("A player with that name is already on the playing roster.");
+            if (input.Approve && await CannotJoin(db, session) is { } blocked) return blocked;
+            row.State = decision;
+            row.Playing = input.Approve;
+            if (!input.Approve) await PromoteWaitlist(db, session, await Confirmed(db, session));
+            recorded = row;
+            return NoContent();
+        }, lockSeries: true, attendanceChangesOnly: true);
+        if (recorded != null)
+        {
+            LeagueAccess.TryGetAccountId(User, out var actor);
+            logger.LogInformation("Pickup request {RequestId} for session {SessionId} resolved as {Decision} by {AccountId}, player {PlayerId}.",
+                recorded.Id, recorded.SessionId, recorded.State, actor, recorded.PlayerId);
+        }
+        return result;
+    }
 
     private async Task<IActionResult> WithSession(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> work, bool lockSeries = false,
         bool attendanceChangesOnly = false)
@@ -609,7 +639,8 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
             if (own != null) return own;
             var player = await RegistrationPlayer(db, account);
             if (player == null || await db.UsersPlayer.AnyAsync(link => link.PlayerId == player.Id && link.UserId != account)) return null;
-            var matches = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player.Id && r.AccountId == null)
+            var matches = await db.PickupRegistrations.Where(r => r.SessionId == id && r.PlayerId == player.Id && r.AccountId == null &&
+                r.State != RegistrationState.ApprovedForPlayer)
                 .Take(2).ToArrayAsync();
             return matches.Length == 1 ? matches[0] : null;
         }
@@ -800,7 +831,7 @@ public sealed partial class PickupController(TransactionalMail mail) : Controlle
     public sealed record TokenInput([Required, StringLength(64)] string Token, bool Waitlist = false);
     public sealed record GuestInput([Required, StringLength(100)] string Name, [Required, EmailAddress, StringLength(254)] string Email);
     public sealed record WalkInInput([Required, StringLength(100)] string Name, bool Waitlist = false);
-    public sealed record DecisionInput(bool Approve);
+    public sealed record DecisionInput(bool Approve, int? PlayerId, RequestProfile Profile);
     public sealed record SessionInput(
         [StringLength(100)] string Name, [Required, StringLength(40)] string Sport,
         [StringLength(100)] string Venue, [StringLength(140)] string Address,

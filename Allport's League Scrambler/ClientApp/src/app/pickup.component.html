@@ -188,7 +188,7 @@
           <p role="status">You’re signed up</p>
         } @else if (game.registration === 1) {
           <p role="status">{{ guest ? 'Request sent. The organizer will confirm your spot.' : 'Waiting for manager approval' }}</p>
-        } @else if (game.registration != null && (!game.seriesId || game.registration !== 2)) {
+        } @else if (game.registration != null && (game.managedRegistration || !game.seriesId || game.registration !== 2)) {
           <p role="status">Your registration: <strong>{{ statuses[game.registration] }}</strong></p>
         }
         @if (registered || game.playing) {

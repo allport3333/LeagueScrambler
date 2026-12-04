@@ -1,0 +1,97 @@
+<h2 mat-dialog-title>{{ creating ? 'Create New Player' : 'Review Request to Play' }}</h2>
+<mat-dialog-content>
+  @if (review; as request) {
+    <header class="request-summary">
+      <strong>{{ request.submittedName }}</strong>
+      <p>{{ request.sessionName }} &middot; {{ request.localDate | date:'fullDate':'UTC' }}</p>
+    </header>
+    @if (!pending) { <p role="status">{{ status }}</p> }
+    @else if (creating) {
+      <form id="pickup-request-profile" class="profile-fields" (ngSubmit)="approveNew()">
+        <label>First name
+          <input class="form-control" name="firstName" [(ngModel)]="profile.firstName" (ngModelChange)="clearProfileMatches()"
+            required maxlength="45" [disabled]="saving">
+        </label>
+        <label>Last name
+          <input class="form-control" name="lastName" [(ngModel)]="profile.lastName" (ngModelChange)="clearProfileMatches()"
+            required maxlength="45" [disabled]="saving">
+        </label>
+        <label>Gender
+          <select class="form-control" name="gender" [(ngModel)]="profile.gender" required [disabled]="saving">
+            <option value="">Choose gender</option>
+            <option value="Female">Female</option><option value="Male">Male</option><option value="Unspecified">Unspecified</option>
+          </select>
+        </label>
+        @if (profileMatches.length) {
+          <section class="profile-matches">
+            <h3>Matching player profiles</h3>
+            <ul>
+              @for (player of profileMatches; track player.id) {
+                <li>{{ player.firstName }} {{ player.lastName }} &middot; {{ player.gender || 'Unspecified' }} &middot; ID {{ player.id }}</li>
+              }
+            </ul>
+            <button mat-button type="button" (click)="backToMatches(profile.firstName + ' ' + profile.lastName)">Review Matching Players</button>
+            <label class="player-option">
+              <input type="checkbox" name="separateProfile" [(ngModel)]="separateProfile" [disabled]="saving">
+              Create a different player with this name
+            </label>
+          </section>
+        }
+      </form>
+    } @else if (request.matchable) {
+      <h3 id="pickup-match-heading">Matching Existing Players</h3>
+      <form class="request-search" (ngSubmit)="search(query)">
+        <label>Search player directory
+          <input class="form-control" type="search" [disabled]="saving" name="query" [(ngModel)]="query" maxlength="100">
+        </label>
+        <button mat-stroked-button type="submit" [disabled]="loading || saving || !query.trim()">Search</button>
+      </form>
+      @if (!loading && !loadError) {
+        <div class="match-list" role="radiogroup" aria-labelledby="pickup-match-heading">
+          @for (player of request.candidates; track player.id) {
+            <label class="player-option" [class.chosen]="selected === player.id">
+              <input type="radio" name="pickupCandidate" [value]="player.id" [(ngModel)]="selected" [disabled]="saving">
+              <span>
+                <strong>{{ player.firstName }} {{ player.lastName }}</strong>
+                @if (player.displayName) { <span> &middot; {{ player.displayName }}</span> }
+                <small>{{ player.gender || 'Unspecified' }} &middot; ID {{ player.id }}@if (player.exact) { &middot; Exact name match }</small>
+                <small>
+                  @if (request.recurring) { {{ player.member ? 'Series member' : 'Outside the recurring roster' }} &middot; }
+                  {{ player.playing ? 'Already playing' : player.registered ? 'On the session roster' : 'No session registration' }}
+                </small>
+              </span>
+            </label>
+          } @empty { <p>No existing players found for this name.</p> }
+        </div>
+      }
+    }
+    @if (pending && !request.canApprove) { <p>Registration is closed for this session.</p> }
+  }
+  @if (loading) { <p role="status">Loading player matches…</p> }
+  @if (loadError) {
+    <p role="alert">{{ loadError }}</p>
+    <button mat-button type="button" (click)="search(review ? query : undefined)">Retry</button>
+  }
+  @if (error) { <p class="review-error" role="alert">{{ error }}</p> }
+</mat-dialog-content>
+<mat-dialog-actions align="center">
+  <button mat-button type="button" (click)="close()" [disabled]="saving">{{ review && !pending ? 'Close' : 'Cancel' }}</button>
+  @if (pending) {
+    @if (creating) {
+      <button mat-button type="button" (click)="backToMatches()" [disabled]="saving">Back to Matches</button>
+      <button mat-flat-button color="primary" type="submit" form="pickup-request-profile"
+        [disabled]="saving || !profileValid || !review.canApprove">Create and Approve</button>
+    } @else {
+      <button mat-button type="button" (click)="resolve({approve: false})" [disabled]="loading || saving">Decline Request</button>
+      @if (review.matchable) {
+        <button mat-stroked-button type="button" (click)="beginProfile()" [disabled]="loading || saving || !review.canApprove">Create New Player</button>
+        <button mat-stroked-button type="button" (click)="resolve({approve: true})" [disabled]="loading || saving || !review.canApprove">Approve as Guest</button>
+        @if (selected !== undefined) {
+          <button mat-flat-button color="primary" type="button" (click)="approveSelected()" [disabled]="loading || saving || !review.canApprove">Add to Pickup and Approve</button>
+        }
+      } @else {
+        <button mat-flat-button color="primary" type="button" (click)="resolve({approve: true})" [disabled]="loading || saving || !review.canApprove">Approve Request</button>
+      }
+    }
+  }
+</mat-dialog-actions>

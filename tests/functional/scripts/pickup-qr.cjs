@@ -4,9 +4,9 @@ const {randomBytes} = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const jsQR = require('jsqr');
 const {chromium, expect} = require('@playwright/test');
 const {withPickupTestHost} = require('../helpers/pickup-test-host.cjs');
+const {decodeDisplayedQr} = require('../helpers/pickup-qr.cjs');
 
 const token = randomBytes(6).toString('hex');
 const seriesName = 'QR Saturday ' + token;
@@ -42,22 +42,6 @@ function cleanup() {
             OR EXISTS (SELECT 1 FROM dbo.[User] WHERE UserId IN (SELECT Id FROM @accounts))
             THROW 51000,'Pickup QR test fixture cleanup failed',1;
         COMMIT;`);
-}
-
-async function decodeDisplayedQr(page, image, minimumSize = 190) {
-    const screenshot = await image.screenshot({scale: 'css'});
-    const pixels = await page.evaluate(async base64 => {
-        const blob = await (await fetch('data:image/png;base64,' + base64)).blob();
-        const bitmap = await createImageBitmap(blob);
-        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-        const context = canvas.getContext('2d');
-        context.drawImage(bitmap, 0, 0);
-        return {width: bitmap.width, height: bitmap.height,
-            rgba: [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]};
-    }, screenshot.toString('base64'));
-    assert(pixels.width >= minimumSize, 'Displayed code should remain large enough to scan');
-    assert(Math.abs(pixels.width - pixels.height) <= 1, 'Displayed code should be square');
-    return jsQR(Uint8ClampedArray.from(pixels.rgba), pixels.width, pixels.height)?.data;
 }
 
 withPickupTestHost(async origin => {
@@ -193,14 +177,15 @@ withPickupTestHost(async origin => {
 
         await managerPage.goto(decoded + '?tab=Players');
         const requests = managerPage.getByRole('region', {name: 'Requests to Play'});
-        await expect(requests.getByRole('button', {name: 'Approve'})).toHaveCount(1);
+        await expect(requests.getByRole('button', {name: 'Review Request'})).toHaveCount(1);
         let board = await ok('get', state(second) + '/workspace');
         assert.equal(board.players.length, 1);
         assert.equal(board.players[0].name, registeredName);
         assert.equal(board.playing, 0);
         assert.equal(board.attendanceVersion, beforeScan.attendanceVersion + 1);
         assert.equal((await request(visitor, 'post', state(second) + '/registrations/' + board.players[0].id, {approve: true})).status(), 401);
-        await requests.getByRole('button', {name: 'Approve'}).click();
+        await requests.getByRole('button', {name: 'Review Request'}).click();
+        await managerPage.getByRole('dialog').getByRole('button', {name: 'Approve as Guest'}).click();
         await expect(requests).toHaveCount(0);
         await expect(managerPage.locator('.pickup-roster').getByText(registeredName, {exact: true})).toHaveCount(1);
         await ok('post', state(second) + '/registrations/' + board.players[0].id, {approve: true});

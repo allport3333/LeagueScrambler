@@ -124,7 +124,7 @@ public sealed partial class PickupController
     private async Task<IActionResult> ApplySeriesRsvp(DataContext db, PickupSession session, PickupSeriesPlayer member,
         Player player, int account, bool registered, bool waitlist = false)
     {
-        var rows = await db.PickupRegistrations.Where(row => row.SessionId == session.Id &&
+        var rows = await db.PickupRegistrations.Where(row => row.SessionId == session.Id && row.State != RegistrationState.ApprovedForPlayer &&
             (row.PlayerId == player.Id || row.AccountId == account)).Take(2).ToArrayAsync();
         var registration = rows.FirstOrDefault();
         if (rows.Length > 1 || (registration != null && (registration.PlayerId != player.Id ||

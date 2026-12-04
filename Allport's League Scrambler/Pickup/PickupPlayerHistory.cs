@@ -66,8 +66,9 @@ public sealed partial class PickupController
     }
 
     private static IQueryable<PickupRegistration> PlayerRegistrations(DataContext db, int playerId) =>
-        db.PickupRegistrations.AsNoTracking().Where(row => row.PlayerId == playerId ||
-            (row.PlayerId == null && db.UsersPlayer.Any(link => link.PlayerId == playerId && link.UserId == row.AccountId)));
+        db.PickupRegistrations.AsNoTracking().Where(row => row.State != RegistrationState.ApprovedForPlayer &&
+            (row.PlayerId == playerId || (row.PlayerId == null && db.UsersPlayer.Any(link =>
+                link.PlayerId == playerId && link.UserId == row.AccountId))));
 
     private static PickupPlayerSet PlayerSet(PickupGameSet set, int playerId, System.Collections.Generic.HashSet<Guid> registrations)
     {

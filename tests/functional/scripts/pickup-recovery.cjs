@@ -200,8 +200,9 @@ withPickupTestHost(async (origin, restart) => {
         await guestRequest(dec5, 'Recovery Guest ' + token);
         await page.reload();
         const pending = page.getByRole('region', {name: 'Requests to Play'});
-        await expect(pending.getByRole('button', {name: 'Approve'})).toHaveCount(1);
-        await pending.getByRole('button', {name: 'Approve'}).click();
+        await expect(pending.getByRole('button', {name: 'Review Request'})).toHaveCount(1);
+        await pending.getByRole('button', {name: 'Review Request'}).click();
+        await page.getByRole('dialog').getByRole('button', {name: 'Approve as Guest'}).click();
         await expect(page.getByRole('heading', {name: '1 Player', exact: true})).toBeVisible();
         await sessionStatus(page, 'Open');
         const knownId = initial19.players[0].playerId;

@@ -94,8 +94,9 @@
               @for (player of pendingRequests; track player.id) {
                 <article class="player-line">
                   <strong class="player-name">{{ player.name }}</strong>
+                  <small>{{ occurrenceDate }} &middot; Pending approval</small>
                   <div class="request-actions">
-                    <button class="primary" type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: true})">Approve</button>
+                    <button class="primary" type="button" [disabled]="busy" (click)="reviewRequest(player.id)">Review Request</button>
                     <button type="button" [disabled]="busy" (click)="mutate('/registrations/' + player.id, {approve: false})">Decline</button>
                   </div>
                 </article>

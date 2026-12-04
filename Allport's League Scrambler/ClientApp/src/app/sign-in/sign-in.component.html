@@ -354,12 +354,11 @@
   <mat-dialog-content>
     @for (request of pickupAttendance.requests; track request.id) {
       <div class="pickup-request">
-        <span>{{ request.name }}</span>
+        <span><strong>{{ request.name }}</strong><br><small>{{ pickupAttendance.localDate | date:'longDate':'UTC' }} &middot; Pending approval</small></span>
         <div>
           <button mat-button type="button" [disabled]="pickupEntryBusy" (click)="decidePickupRequest(request.id, false, true)"
             [attr.aria-label]="'Decline ' + request.name">Decline</button>
-          <button mat-stroked-button type="button" [disabled]="pickupEntryBusy" (click)="decidePickupRequest(request.id, true, true)"
-            [attr.aria-label]="'Approve ' + request.name">Approve</button>
+          <button mat-stroked-button type="button" [disabled]="pickupEntryBusy" (click)="reviewPickupRequest(request.id)">Review Request</button>
         </div>
       </div>
     } @empty {
