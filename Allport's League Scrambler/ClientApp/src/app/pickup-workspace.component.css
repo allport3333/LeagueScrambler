@@ -125,3 +125,12 @@
 .tv-opponents li { overflow-wrap: anywhere; font-size: clamp(1.05rem, 2.2vw, 2.35rem); line-height: 1.18; }
 .tv-dense .tv-opponents li { font-size: clamp(1rem, 1.55vw, 1.7rem); }
 .tv-byes { font-size: clamp(1.05rem, 1.6vw, 1.65rem); overflow-wrap: anywhere; }
+.saved-scramble, .removed-scrambles { margin: 1rem auto; }
+.saved-scramble h4 { margin: .85rem auto .35rem; }
+.saved-scramble-picker { display: inline-grid; gap: .25rem; }
+.removed-scrambles article { margin: .5rem auto; }
+.scramble-settings { margin: .5rem auto; }
+.scramble-settings > summary { font-weight: 600; }
+@media (max-width: 540px) {
+  .scramble-settings .workspace-fields { grid-template-columns: 1fr; }
+}

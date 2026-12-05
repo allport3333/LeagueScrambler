@@ -624,6 +624,8 @@ public sealed partial class PickupController(TransactionalMail mail, ILogger<Pic
                 if (session.SeriesId.HasValue) return ConflictMessage("Recurring occurrences are retained in the series history.");
                 if (!string.Equals(input.Name, session.Name, StringComparison.Ordinal))
                     return ConflictMessage("The session name does not match. Reopen the confirmation and try again.");
+                if (await db.PickupGameSets.AnyAsync(set => set.SessionId == id && !set.IsActive))
+                    return ConflictMessage("This session has removed scrambles retained in its history. Cancel the session to preserve them.");
 
                 await db.PickupGameSets.Where(s => s.SessionId == id).ExecuteDeleteAsync();
                 await db.PickupRegistrations.Where(r => r.SessionId == id).ExecuteDeleteAsync();

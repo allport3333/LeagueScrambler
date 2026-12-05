@@ -65,6 +65,7 @@ public sealed class PickupRegistration
     [Required, MaxLength(64)] public string EmailKey { get; set; }
     [Required, MaxLength(100)] public string Name { get; set; }
     public bool? Playing { get; set; }
+    public bool AttendanceTouched { get; set; }
     public bool SeriesRsvp { get; set; }
     public RegistrationState State { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
@@ -83,6 +84,9 @@ public sealed class PickupGameSet
     public int Number { get; set; }
     public Guid? RequestId { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset? RemovedUtc { get; set; }
+    public int? RemovedBy { get; set; }
     [ConcurrencyCheck] public int Version { get; set; }
     [Required] public string BoardJson { get; set; }
     [Required] public string ScoresJson { get; set; }

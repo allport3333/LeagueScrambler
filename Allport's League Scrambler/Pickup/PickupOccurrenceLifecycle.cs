@@ -24,7 +24,7 @@ public sealed partial class PickupController
             Session = session,
             Playing = db.PickupRegistrations.Count(row => row.SessionId == session.Id && row.State == RegistrationState.Confirmed &&
                 (row.Playing ?? (row.SeriesRsvp || !session.CheckedInOnly))),
-            GameSets = db.PickupGameSets.Count(row => row.SessionId == session.Id)
+            GameSets = db.PickupGameSets.Count(row => row.SessionId == session.Id && row.IsActive)
         });
 
     private static IQueryable<PickupRegistration> PlayingRegistrations(DataContext db, Guid id, bool checkedInOnly) =>
@@ -32,7 +32,7 @@ public sealed partial class PickupController
             (row.Playing ?? (row.SeriesRsvp || !checkedInOnly)));
 
     private static async Task<bool> HasRecordedPlay(DataContext db, Guid id) =>
-        (await db.PickupGameSets.Where(set => set.SessionId == id).Select(set => set.ScoresJson).ToListAsync())
+        (await ActiveGameSets(db).Where(set => set.SessionId == id).Select(set => set.ScoresJson).ToListAsync())
             .Any(json => JsonSerializer.Deserialize<GameScore[]>(json).Length != 0);
 
     private static bool IsFutureOccurrence(PickupSession session) =>

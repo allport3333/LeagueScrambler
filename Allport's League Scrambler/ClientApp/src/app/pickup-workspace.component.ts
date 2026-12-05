@@ -1,10 +1,10 @@
-import { ChangeDetectionStrategy, Component, inject, Input, Output, EventEmitter, OnChanges, OnDestroy, TemplateRef, ViewChild, HostListener } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, ElementRef, inject, Injector, Input, Output, EventEmitter, OnChanges, OnDestroy, TemplateRef, ViewChild, HostListener } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { NgClass } from '@angular/common';
+import { DatePipe, NgClass, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { generateScramble, pairKey, PairFrequency } from './scrambler/scramble-engine';
 import { buildScrambleDraft } from './scrambler/scramble-draft';
 import { ScrambleDraftComponent, scrambleDraftDialogOptions } from './scrambler/scramble-draft.component';
@@ -21,27 +21,43 @@ interface Registration extends Participant { state: number; playing: boolean | n
 interface Options { configurationMode?: 'size' | 'count'; teamCount: number | null; maxTeamSize: number | null; balanced: boolean; history: string; top: string[]; low: string[]; allowMinimumRepeats: boolean; }
 interface Board { teams: Participant[][]; byes: Participant[]; gamesPerMatchup: number; options: Options; }
 interface Score { matchup: number; game: number; first: number; second: number; }
-interface GameSet { id: string; number: number; version: number; board: Board; scores: Score[]; }
+interface GameSet { id: string; number: number; version: number; board: Board; scores: Score[]; isActive: boolean; }
+interface RemovedSet {
+    id: string; number: number; version: number; createdUtc: string; removedUtc?: string; removedBy?: string;
+    players: number; teams: number; scored: boolean;
+}
+interface PendingDraw {
+    teams: string[][]; byes: string[]; gamesPerMatchup: number; options: Options; requestId: string; attendanceVersion: number;
+}
 interface Workspace {
     players: Registration[] | null; checkedInOnly: boolean; playing: number; gamesPlayed: number; gameSets: number;
     cancelledGuestRequests: { id: string; name: string }[] | null;
+    state: number; removedSets: RemovedSet[] | null;
     myRegistrationId: string | null; sets: GameSet[] | null; attendanceVersion?: number;
     defaults?: Omit<PickupWorkspaceComponent['options'], 'watch'>;
 }
-interface SessionSummary { id: string; seriesId?: string; hasStartTime?: boolean; localDate?: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string;
+export interface PickupWorkspaceSession { id: string; seriesId?: string; hasStartTime?: boolean; localDate?: string; name: string; state: number; owner: boolean; confirmed: number; visibility: number; organizerNotes?: string; canReopen: boolean; canDelete: boolean; venue: {timeZone: string}; startsUtc: string; endsUtc: string; deadlineUtc?: string;
     registrationOpen: boolean; canRemoveOccurrence?: boolean; occurrenceRemovalReason?: string; canReturnToOpen?: boolean; returnToOpenReason?: string;
+}
+export interface PickupScramblePreferences {
+    options?: PickupWorkspaceComponent['options'];
+    priority?: Record<string, string>;
+    exclusions?: Set<string>;
 }
 
 @Component({
     selector: 'app-pickup-workspace',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, NgClass, RouterLink, PickupInvitationQrComponent],
+    imports: [FormsModule, DatePipe, NgClass, NgTemplateOutlet, RouterLink, PickupInvitationQrComponent],
     templateUrl: './pickup-workspace.component.html',
     styleUrls: ['./pickup.component.css', './pickup-workspace.component.css']
 })
 export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
-    @Input({required: true}) session!: SessionSummary;
+    @Input({required: true}) session!: PickupWorkspaceSession;
     @Input({required: true}) statuses: string[] = [];
+    @Input() scrambleOnly = false;
+    @Input() scramblePreferences?: PickupScramblePreferences;
+    @Output() returnToSignIn = new EventEmitter<void>();
     @Output() deleted = new EventEmitter<string>();
     @Output() sessionUpdated = new EventEmitter<void>();
     @Output() editSettings = new EventEmitter<void>();
@@ -50,6 +66,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     showInvitationQr = false;
 
     private readonly route = inject(ActivatedRoute);
+    private readonly injector = inject(Injector);
     private readonly http = inject(HttpClient);
     private readonly dialogs = inject(MatDialog);
     private readonly ask = injectConfirmation();
@@ -73,9 +90,12 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     priority: Record<string, string> = {};
     options = { configurationMode: 'size' as 'size' | 'count', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1, watch: false };
     drawExclusions = new Set<string>();
-    private previewRequest?: string;
-    preview?: Board;
+    pendingDraw?: PendingDraw;
+    selectedSetId?: string;
+    scrambleSettingsOpen = true;
+    private tvRefresh?: ReturnType<typeof setInterval>;
     @ViewChild('tvTemplate') private tvTemplate?: TemplateRef<unknown>;
+    @ViewChild('savedScrambleHeading') private savedScrambleHeading?: ElementRef<HTMLElement>;
     private tvDialog?: MatDialogRef<unknown>;
     tvSet?: GameSet;
     tvFullscreen = false;
@@ -110,24 +130,48 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
 
     @HostListener('window:focus')
     refreshOnFocus(): void {
-        if (this.active && this.tab === 'Players' && !this.busy && !this.tvDialog) void this.load();
+        if (this.active && !this.busy && !this.tvDialog && ['Players', 'Scramble Teams', 'Teams & Scores'].includes(this.tab)) void this.load();
     }
 
-    openTv(set?: GameSet): void {
+    async openTv(set: GameSet): Promise<void> {
         if (!this.tvTemplate || this.tvDialog) return;
-        this.tvSet = set;
+        const saved = await this.refreshSet(set.id);
+        if (!saved || !this.tvTemplate || this.tvDialog) return;
+        this.tvSet = saved;
         this.tvError = '';
         this.tvDialog = this.dialogs.open(this.tvTemplate, {width: '100vw', maxWidth: '100vw',
             height: '100dvh', maxHeight: '100dvh', ariaLabel: 'View Scramble'});
         this.tvDialog.afterClosed().subscribe(() => {
+            clearInterval(this.tvRefresh);
             this.tvDialog = undefined;
             this.tvSet = undefined;
         });
+        this.tvRefresh = setInterval(() => void this.load(), 5000);
     }
 
-    get tvBoard(): Board | undefined { return this.tvSet?.board ?? this.preview; }
+    get tvBoard(): Board | undefined { return this.tvSet?.board; }
+    get parentFullscreen(): boolean { return this.scrambleOnly && document.fullscreenElement === document.documentElement; }
 
-    selectTvSet(id: string): void { this.tvSet = this.data?.sets?.find(set => set.id === id); }
+    async selectTvSet(id: string): Promise<void> {
+        this.tvError = '';
+        this.tvSet = await this.refreshSet(id);
+    }
+
+    private async refreshSet(id: string): Promise<GameSet | undefined> {
+        const session = this.currentId;
+        try {
+            const set = await firstValueFrom(this.http.get<GameSet>(this.endpoint + '/sets/' + id));
+            if (session === this.currentId) return set;
+        } catch (error) {
+            if (session !== this.currentId) return;
+            if (error.status === 404) {
+                await this.load();
+                if (session === this.currentId) this.error = this.tvError = 'This scramble is no longer active.';
+            } else {
+                this.error = this.tvError = this.message(error);
+            }
+        }
+    }
 
     @HostListener('document:fullscreenchange')
     syncTvFullscreen(): void {
@@ -149,9 +193,19 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async watchTvDraw(): Promise<void> {
-        const board = this.tvBoard;
-        if (!board) return;
+        if (!this.tvSet) return;
+        const set = await this.refreshSet(this.tvSet.id);
+        if (!set) return;
         if (this.tvFullscreen) await document.exitFullscreen();
+        this.playDraw(set.board);
+    }
+
+    async watchSavedDraw(set: GameSet): Promise<void> {
+        const saved = await this.refreshSet(set.id);
+        if (saved) this.playDraw(saved.board);
+    }
+
+    private playDraw(board: Board): void {
         const players = [...board.teams.flat(), ...board.byes];
         const ids = new Map(players.map((player, index) => [player.id, index + 1]));
         const draft = buildScrambleDraft(board.teams.map((team, i) => ({id: i + 1, playerIds: team.map(player => ids.get(player.id))})),
@@ -159,7 +213,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             board.options.top.map(id => ids.get(id)), board.options.low.map(id => ids.get(id)));
         this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions, data: {draft, pickup: this.session.name}});
     }
-    previewStale = false;
     warnings: string[] = [];
     strictFallback = false;
     open = new Set<string>();
@@ -180,13 +233,16 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             this.showInvitationQr = false;
             this.drawExclusions = new Set<string>();
             this.closeTv();
-            this.tab = this.session.owner || this.session.canReopen || this.session.canDelete ? this.savedTab() : 'Teams & Scores';
+            this.tab = this.scrambleOnly ? 'Scramble Teams' :
+                this.session.owner || this.session.canReopen || this.session.canDelete ? this.savedTab() : 'Teams & Scores';
             if (this.route.snapshot.queryParamMap.has('tab') && this.tabs.includes(this.tab)) this.selectTab(this.tab);
             this.busy = false;
             this.error = '';
             this.open.clear();
             this.showLatestOnLoad = this.tab === 'Teams & Scores' && this.route.snapshot.queryParamMap.get('set') === 'latest';
-            this.discardPreview();
+            this.selectedSetId = undefined;
+            try { this.pendingDraw = JSON.parse(sessionStorage.getItem(this.pendingDrawKey) ?? 'null') ?? undefined; }
+            catch { this.pendingDraw = undefined; }
             this.scoring = this.editing = undefined;
             this.priority = {};
             this.playerBrowser?.close();
@@ -201,6 +257,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     ngOnDestroy(): void {
         this.currentId = undefined;
         ++this.request;
+        clearInterval(this.tvRefresh);
         this.playerBrowser?.close();
         this.requestReview?.close();
         this.dialog?.close();
@@ -208,6 +265,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     get tabs(): string[] {
+        if (this.scrambleOnly) return [];
         if (!this.session.owner) return this.session.canReopen || this.session.canDelete ? ['Session Settings'] : [];
         return ['Players', ...(this.active ? ['Scramble Teams'] : []), 'Teams & Scores',
             ...(this.session.visibility !== 2 ? ['Invite Players'] : []), 'Session Settings'];
@@ -258,12 +316,18 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         return !this.session.owner || this.session.state === 4 ? 'Session Settings' : 'Players';
     }
 
-    get active(): boolean { return this.session.owner && (this.session.state === 1 || this.session.state === 2); }
+    get active(): boolean {
+        const state = this.data?.state ?? this.session.state;
+        return this.session.owner && (state === 1 || state === 2);
+    }
+    get canManageScrambles(): boolean { return this.active || (this.session.owner && this.data?.state === 3); }
+    get selectedSet(): GameSet | undefined {
+        return this.data?.sets?.find(set => set.id === this.selectedSetId) ?? this.data?.sets?.at(-1);
+    }
     get presentPlayers(): Registration[] { return (this.data?.players ?? []).filter(player => this.playing(player)); }
     get eligible(): Registration[] { return this.presentPlayers.filter(player => !this.drawExclusions.has(player.id)); }
     selectDrawPlayer(id: string, included: boolean): void {
         if (included) this.drawExclusions.delete(id); else this.drawExclusions.add(id);
-        if (this.preview) this.previewStale = true;
     }
     private get endpoint(): string { return '/api/pickup/sessions/' + this.session.id; }
 
@@ -279,25 +343,40 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         return player.state === 2 && (player.playing ?? (player.seriesRsvp || !this.data?.checkedInOnly));
     }
 
-    async load(): Promise<void> {
+    async load(): Promise<boolean> {
         const request = ++this.request;
         if (this.workspaceLoadFailed) this.error = '';
         this.workspaceLoadFailed = false;
         try {
-            const result = await firstValueFrom(this.http.get<Workspace>(this.endpoint + '/workspace'));
+            const result = await firstValueFrom(this.http.get<Workspace>(this.endpoint + '/workspace' + (this.scrambleOnly ? '?signIn=true' : '')));
             if (request === this.request) {
-                if (!this.data && result.defaults) this.options = {...result.defaults, watch: false};
+                if (!this.data) {
+                    this.scrambleSettingsOpen = !this.scrambleOnly || !result.sets?.length;
+                    if (result.defaults) this.options = {...result.defaults, watch: false};
+                    const last = result.sets?.at(-1)?.board;
+                    if (last) {
+                        const {configurationMode, teamCount, maxTeamSize, balanced, history, top, low} = last.options;
+                        Object.assign(this.options, {configurationMode: configurationMode || (maxTeamSize ? 'size' : 'count'),
+                            teamCount, maxTeamSize, balanced, history, games: last.gamesPerMatchup});
+                        this.priority = Object.fromEntries([...top.map(id => [id, 'top']), ...low.map(id => [id, 'low'])]);
+                    }
+                    if (this.scramblePreferences) {
+                        this.options = this.scramblePreferences.options ??= this.options;
+                        this.priority = this.scramblePreferences.priority ??= this.priority;
+                        this.drawExclusions = this.scramblePreferences.exclusions ??= this.drawExclusions;
+                    }
+                }
                 this.data = result;
+                if (this.tvSet) {
+                    this.tvSet = result.sets?.find(set => set.id === this.tvSet.id);
+                    if (!this.tvSet) this.tvError = 'This scramble is no longer active.';
+                }
                 if (this.showLatestOnLoad) {
                     const latest = result.sets?.at(-1);
                     if (latest) this.open.add(latest.id);
                     this.showLatestOnLoad = false;
                 }
-                const roster = new Set(this.eligible.map(player => player.id));
-                if (this.preview) {
-                    const proposed = [...this.preview.teams.flat(), ...this.preview.byes];
-                    if (roster.size !== proposed.length || proposed.some(player => !roster.has(player.id))) this.previewStale = true;
-                }
+                return true;
             }
         } catch (error) {
             if (request === this.request) {
@@ -305,6 +384,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                 this.error = this.message(error);
             }
         }
+        return false;
     }
 
     async mutate(path: string, body: object, method = 'POST', success?: () => void): Promise<void> {
@@ -361,7 +441,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             width: 'min(1100px, calc(100vw - 16px))', maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)',
             data: {leagueName: this.session.name, pickup, onAdded: () => {
                 if (sessionId !== this.currentId) return;
-                this.preview = undefined;
                 this.sessionUpdated.emit();
                 this.notifications.success('Player added.');
                 void this.load();
@@ -469,7 +548,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             message: 'This will cancel the session and prevent new players from joining. You can reopen it later.'})) return;
         const version = this.session.seriesId ? '?attendanceVersion=' + this.data?.attendanceVersion : '';
         await this.mutate('/cancel' + version, {}, 'POST', () => {
-            this.preview = undefined;
             this.scoring = this.editing = undefined;
             this.notifications.success('Pickup session cancelled.');
         });
@@ -486,7 +564,6 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         if (!await this.ask({title: 'Complete Pickup Session?', action: 'Complete Session',
             message: 'Finish play and keep this session?s teams, results, and attendance.'})) return;
         await this.mutate('/lifecycle', {complete: true, attendanceVersion: this.data?.attendanceVersion}, 'POST', () => {
-            this.preview = undefined;
             this.scoring = this.editing = undefined;
             this.selectTab('Teams & Scores');
             this.notifications.success('Pickup session completed.');
@@ -503,56 +580,37 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         return teams >= 2 && teams <= count && teams % 2 === 0 ? teams : null;
     }
 
-    async confirmDiscardPreview(): Promise<void> {
-        if (await this.ask({title: 'Discard Unsaved Teams?', action: 'Discard Preview',
-            dismiss: 'Keep Preview', message: 'Discard this team preview? Saved game sets will stay as they are.'})) {
-            this.discardPreview();
-        }
-    }
-
-    discardPreview(): void { this.preview = undefined; this.previewStale = false; this.previewRequest = undefined; }
-
-    get previewConfigurationChanged(): boolean {
-        if (!this.preview) return false;
-        const board = this.preview;
-        const {configurationMode, teamCount, maxTeamSize, games, history, balanced} = this.options;
-        return board.options.configurationMode !== configurationMode ||
-            board.options.teamCount !== (configurationMode === 'count' ? teamCount : null) ||
-            board.options.maxTeamSize !== (configurationMode === 'size' ? maxTeamSize : null) ||
-            board.gamesPerMatchup !== games || board.options.history !== history || board.options.balanced !== balanced ||
-            this.eligible.some(p => (this.priority[p.id] === 'top') !== board.options.top.includes(p.id) ||
-                (this.priority[p.id] === 'low') !== board.options.low.includes(p.id));
-    }
-
     genderClass(player: Participant): string {
         const gender = player.gender?.toLowerCase();
         return gender === 'male' || gender === 'female' ? gender : '';
     }
 
     async generate(allowMinimumRepeats = false): Promise<void> {
-        if (this.busy) return;
-        const roster = this.eligible;
+        if (this.busy || this.pendingDraw) return;
+        const id = this.currentId;
+        this.busy = true;
         this.error = '';
         this.warnings = [];
         this.strictFallback = false;
-        this.discardPreview();
-        if (roster.length < 2 || roster.length > 80) {
-            this.error = roster.length > 80 ? (this.session.seriesId ? 'The Scrambler supports 80 players per draw. Choose which present players are in this game set.'
-                : 'The Scrambler supports 80 players per draw. Mark some participants Not Playing to select a smaller group.')
-                : 'At least two playing participants are needed to scramble.';
-            return;
-        }
-        const {configurationMode, teamCount, maxTeamSize, balanced, history, games, watch} = this.options;
-        const planned = this.plannedTeams;
-        if (!planned || !Number.isInteger(games) || games < 1 || games > 20) {
-            this.error = !planned ? (configurationMode === 'size'
-                ? 'Choose a maximum size from 1 to 80 that allows complete matchups for every playing participant.'
-                : 'Choose an even number of teams between 2 and the playing roster size.') : 'Choose 1 to 20 games per matchup.';
-            return;
-        }
-        const id = this.currentId;
-        this.busy = true;
         try {
+            if (!await this.load() || id !== this.currentId) return;
+            if (!this.active) { this.error = 'This session is read only.'; return; }
+            const roster = this.eligible;
+            const attendanceVersion = this.data.attendanceVersion;
+            if (roster.length < 2 || roster.length > 80) {
+                this.error = roster.length > 80 ? (this.session.seriesId ? 'The Scrambler supports 80 players per draw. Choose which present players are in this game set.'
+                    : 'The Scrambler supports 80 players per draw. Mark some participants Not Playing to select a smaller group.')
+                    : 'At least two playing participants are needed to scramble.';
+                return;
+            }
+            const {configurationMode, teamCount, maxTeamSize, balanced, history, games, watch} = this.options;
+            const planned = this.plannedTeams;
+            if (!planned || !Number.isInteger(games) || games < 1 || games > 20) {
+                this.error = !planned ? (configurationMode === 'size'
+                    ? 'Choose a maximum size from 1 to 80 that allows complete matchups for every playing participant.'
+                    : 'Choose an even number of teams between 2 and the playing roster size.') : 'Choose 1 to 20 games per matchup.';
+                return;
+            }
             const ids = new Map(roster.map((player, index) => [player.id, index + 1]));
             const top = roster.filter(p => this.priority[p.id] === 'top');
             const low = roster.filter(p => this.priority[p.id] === 'low');
@@ -585,16 +643,13 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                 this.error = 'The generated teams do not satisfy the selected configuration.';
                 return;
             }
-            this.preview = {teams, byes, gamesPerMatchup: games, options: {
-                configurationMode, teamCount: configurationMode === 'count' ? teamCount : null,
-                maxTeamSize: configurationMode === 'size' ? maxTeamSize : null, balanced, history, allowMinimumRepeats, top: top.map(p => p.id), low: low.map(p => p.id)
-            }};
-            if (watch) {
-                const draft = buildScrambleDraft(result.teams.map((team, i) => ({id: i + 1, playerIds: team.map(p => p.id)})),
-                    result.byes.map(p => p.id), roster.map((p, i) => ({id: i + 1, name: p.name, gender: p.gender ?? undefined})), topIds, lowIds);
-                this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions,
-                    data: {draft, pickup: this.session.name}});
-            }
+            this.rememberDraw({teams: teams.map(team => team.map(player => player.id)), byes: byes.map(player => player.id),
+                gamesPerMatchup: games, requestId: crypto.randomUUID(), attendanceVersion, options: {
+                    configurationMode, teamCount: configurationMode === 'count' ? teamCount : null,
+                    maxTeamSize: configurationMode === 'size' ? maxTeamSize : null, balanced, history, allowMinimumRepeats,
+                    top: top.map(p => p.id), low: low.map(p => p.id)
+                }});
+            await this.persistDraw(watch);
         } catch (error) {
             if (id === this.currentId) this.error = error instanceof Error ? error.message : this.message(error);
         } finally {
@@ -620,20 +675,98 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         return [...frequencies.values()];
     }
 
-    saveTeams(): void {
-        if (!this.preview || this.previewStale || this.previewConfigurationChanged) return;
-        const board = this.preview;
-        this.previewRequest ??= crypto.randomUUID();
-        void this.mutate('/sets', {teams: board.teams.map(team => team.map(p => p.id)), byes: board.byes.map(p => p.id),
-            gamesPerMatchup: board.gamesPerMatchup, options: board.options,
-            ...(this.session.seriesId ? {requestId: this.previewRequest, attendanceVersion: this.data?.attendanceVersion} : {})}, 'POST', () => {
-            this.preview = undefined;
-            this.selectTab('Teams & Scores');
-            this.notifications.success('Teams saved to this pickup session.');
-        }).then(() => {
-            const last = this.data?.sets?.at(-1);
-            if (last && this.tab === 'Teams & Scores') this.open.add(last.id);
-        });
+    private get pendingDrawKey(): string { return 'pickup-pending-draw-' + this.session.id; }
+
+    private rememberDraw(draw?: PendingDraw): void {
+        this.pendingDraw = draw;
+        // Retain the exact request for an ambiguous save response, including across a refresh.
+        try {
+            if (draw) sessionStorage.setItem(this.pendingDrawKey, JSON.stringify(draw));
+            else sessionStorage.removeItem(this.pendingDrawKey);
+        } catch { /* In-memory retry remains available. */ }
+    }
+
+    async retryDraw(): Promise<void> {
+        if (this.busy || !this.pendingDraw) return;
+        const id = this.currentId;
+        this.busy = true;
+        try { await this.persistDraw(false); }
+        finally { if (id === this.currentId) this.busy = false; }
+    }
+
+    private async persistDraw(watch: boolean): Promise<void> {
+        const id = this.currentId;
+        this.error = '';
+        let saved: GameSet;
+        try {
+            saved = await firstValueFrom(this.http.post<GameSet>(this.endpoint + '/sets', this.pendingDraw).pipe(timeout(20000)));
+        } catch (error) {
+            if (id !== this.currentId) return;
+            if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
+                this.rememberDraw();
+                await this.load();
+                this.error = this.message(error);
+            } else {
+                this.error = 'The save could not be confirmed. Retry saving this scramble.';
+            }
+            return;
+        }
+        if (id !== this.currentId) return;
+        this.rememberDraw();
+        this.selectedSetId = saved.id;
+        this.scrambleSettingsOpen = !this.scrambleOnly;
+        this.open.add(saved.id);
+        const refreshed = await this.load();
+        if (id !== this.currentId) return;
+        if (!refreshed && saved.isActive && this.data) {
+            this.data.sets = [...(this.data.sets ?? []).filter(set => set.id !== saved.id), saved].sort((a, b) => a.number - b.number);
+            this.data.gameSets = this.data.sets.length;
+        }
+        const current = this.data?.sets?.find(set => set.id === saved.id);
+        if (watch && current) this.playDraw(current.board);
+        else if (current && !this.scrambleOnly) {
+            afterNextRender(() => this.savedScrambleHeading?.nativeElement.scrollIntoView({block: 'nearest'}), {injector: this.injector});
+        }
+    }
+
+    async changeScramble(set: GameSet | RemovedSet, active: boolean, andReturn = false): Promise<void> {
+        if (this.busy || !this.canManageScrambles) return;
+        const id = this.currentId;
+        this.busy = true;
+        try {
+            const scored = !active && 'scores' in set && set.scores.length > 0;
+            if (scored && !await this.ask({title: 'Delete Scored Scramble?', action: 'Delete Scramble', tone: 'danger',
+                message: 'The recorded scores will be removed from Pickup results and player statistics. Restoring the scramble will put the scores back.'})) return;
+            if (id !== this.currentId) return;
+            await firstValueFrom(this.http.put(this.endpoint + '/sets/' + set.id + '/active',
+                {version: set.version, active, confirmScored: scored}));
+            if (id !== this.currentId) return;
+            if (active) this.selectedSetId = set.id;
+            else {
+                if (this.scoring?.id === set.id) this.scoring = undefined;
+                if (this.editing?.id === set.id) this.editing = undefined;
+                if (this.tvSet?.id === set.id) this.closeTv();
+                this.open.delete(set.id);
+                if (this.data?.sets) {
+                    this.data.sets = this.data.sets.filter(entry => entry.id !== set.id);
+                    this.data.gameSets = this.data.sets.length;
+                    this.data.gamesPlayed = this.data.sets.reduce((total, entry) => total + entry.scores.length, 0);
+                }
+            }
+            await this.load();
+            if (!this.scrambleOnly) this.sessionUpdated.emit();
+            this.notifications.success(active ? 'Scramble restored.' : 'Scramble removed.');
+            if (andReturn) {
+                this.busy = false;
+                this.returnToSignIn.emit();
+            }
+        } catch (error) {
+            if (id !== this.currentId) return;
+            await this.load();
+            this.error = this.message(error);
+        } finally {
+            if (id === this.currentId) this.busy = false;
+        }
     }
 
     matchups(teams: Participant[][]): {first: Participant[]; second: Participant[]}[] {
@@ -710,14 +843,17 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             () => { this.editing = undefined; this.notifications.success('Pickup teams updated.'); });
     }
 
-    print(set: GameSet): void {
+    async print(selected: GameSet): Promise<void> {
         const popup = window.open('', '_blank');
         if (!popup) { this.error = 'Allow pop-ups to print the teams.'; return; }
+        const set = await this.refreshSet(selected.id);
+        if (!set || popup.closed) { popup.close(); return; }
         const name = (p: Participant) => ({firstName: p.name, lastName: ''});
         renderLargeMatchupPrint(popup, this.session.name + ' · Game Set ' + set.number, [{
             teams: set.board.teams.map((roster, i) => ({players: roster.map(name),
                 scores: this.savedScores(set, Math.floor(i / 2) + 1).map(s => ({game: s.game, points: i % 2 ? s.second : s.first}))})),
             byes: set.board.byes.map(name), games: set.board.gamesPerMatchup
         }], 'landscape-balanced');
+        popup.print();
     }
 }

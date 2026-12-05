@@ -174,8 +174,8 @@ withPickupTestHost(async origin => {
         await expect(signed.getByRole('heading')).toHaveText('Signed-In Players 2');
         await page.getByRole('button', {name: 'Exit Sign In Mode'}).click();
         await page.getByRole('tab', {name: 'Scramble Teams'}).click();
-        await page.getByRole('button', {name: 'Generate Teams', exact: true}).click();
-        await page.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
+        await page.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
+        await expect(page.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect.poll(async () => (await board(dates[5])).gameSets).toBe(1);
         const saved = (await board(dates[5])).sets[0];
         assert.equal(saved.board.teams.flat().filter(player => player.playerId === chris).length, 1);

@@ -46,6 +46,10 @@
           </select></label>
           <button mat-stroked-button type="button" [disabled]="signingIn || pickupRefreshing" (click)="loadAttendance()">Refresh Attendance</button>
           @if (!isSignInLocked) {
+            <button mat-flat-button color="primary" type="button" [disabled]="!canManagePickupPlayers"
+              aria-haspopup="dialog" (click)="openPickupScramble()">Scramble Teams</button>
+          }
+          @if (!isSignInLocked) {
             <div class="pickup-management-buttons" role="group" aria-label="Pickup player management">
               <button mat-stroked-button type="button" [disabled]="!canManagePickupPlayers"
                 aria-haspopup="dialog" (click)="openPickupPlayerDialog('existing', $event)">Add Existing Players</button>
@@ -285,6 +289,19 @@
 <ng-template #attendanceStatus>
   <span class="attendance-sync" role="status">{{ connectionStatus }}</span>
   <button mat-button type="button" (click)="queueRefresh()" [disabled]="signingIn || bulkBusy">{{ wizardNight ? 'Refresh Sign Ins' : 'Refresh Now' }}</button>
+</ng-template>
+
+<ng-template #pickupScrambleDialog>
+  <h2 mat-dialog-title id="pickup-sign-in-scramble-title">{{ pickupScrambleSession.name }}</h2>
+  <div class="pickup-scramble-header">
+    <p>{{ pickupScrambleSession.localDate | date:'fullDate' }}</p>
+    <button id="pickup-back-to-sign-in" mat-stroked-button type="button" [disabled]="!scramble.canLeave()"
+      (click)="closePickupScramble()">Back to Sign In</button>
+  </div>
+  <mat-dialog-content class="pickup-scramble-content">
+    <app-pickup-workspace #scramble [session]="pickupScrambleSession" [statuses]="[]" [scrambleOnly]="true"
+      [scramblePreferences]="pickupScramblePreferences" (returnToSignIn)="closePickupScramble()" />
+  </mat-dialog-content>
 </ng-template>
 
 <ng-template #pickupEntryDialog>

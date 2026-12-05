@@ -84,6 +84,7 @@ import { ResetPasswordComponent } from './reset-password/reset-password.componen
 import { DetailedPlayerStatsComponent } from './detailed-player-stats/detailed-player-stats.component';
 import { SignInComponent } from './sign-in/sign-in.component';
 import { PickupInvitationQrComponent } from './pickup-invitation-qr.component';
+import { PickupWorkspaceComponent } from './pickup-workspace.component';
 import { CreateTeamsComponent } from './create-teams/create-teams.component';
 import { LeagueStandingsComponent } from './league-standings/league-standings.component';
 import { LeagueDashboardComponent } from './league-dashboard/league-dashboard.component';
@@ -148,6 +149,7 @@ import { KingQueenNavigationComponent } from './king-queen-navigation.component'
         FacilityPickerComponent,
         GoogleSignInComponent,
         PickupInvitationQrComponent,
+        PickupWorkspaceComponent,
         AccountRecoveryComponent,
         FormsModule,
         MatInputModule,

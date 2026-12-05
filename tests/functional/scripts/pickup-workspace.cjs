@@ -213,12 +213,10 @@ withPickupTestHost(async origin => {
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
         await organizer.getByLabel('Games per matchup').fill('3');
         await organizer.getByLabel('Watch the Scramble').check();
-        await organizer.getByRole('button', {name: 'Generate Teams', exact: true}).click();
+        await organizer.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
         await organizer.getByRole('button', {name: 'Skip Animation'}).click();
-        await organizer.getByRole('button', {name: 'Review Proposed Teams'}).click();
-        await organizer.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
-        await expect(organizer.getByRole('button', {name: /^Game Set 1/})).toBeVisible();
-        await checkPopup('Teams saved to this pickup session.');
+        await organizer.getByRole('button', {name: 'Review Saved Teams'}).click();
+        await expect(organizer.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect(organizer.getByText('Unscored')).toBeVisible();
 
         const original = (await api(organizer, session.api + '/workspace')).data;
@@ -275,9 +273,8 @@ withPickupTestHost(async origin => {
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
         await organizer.getByLabel('Watch the Scramble').uncheck();
         await organizer.getByLabel('Previous pickup teammates').selectOption('minimize');
-        await organizer.getByRole('button', {name: 'Generate Next Teams', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
-        await expect(organizer.getByRole('button', {name: /^Game Set 2/})).toBeVisible();
+        await organizer.getByRole('button', {name: 'Generate Next Scramble', exact: true}).click();
+        await expect(organizer.getByRole('heading', {name: 'Scramble 2', exact: true})).toBeVisible();
         const later = (await api(organizer, session.api + '/workspace')).data;
         assert.deepEqual(later.sets[0], scored);
         assert.equal(later.sets[1].scores.length, 0);
@@ -289,7 +286,9 @@ withPickupTestHost(async origin => {
         await openPickupMenu();
         await checkPickupActions(true);
         await menu.getByRole('link', {name: 'Continue Pickup Session'}).click();
-        await expect(organizer.getByRole('tab', {name: 'Teams & Scores'})).toHaveAttribute('aria-selected', 'true');
+        await expect(organizer.getByRole('tab', {name: 'Scramble Teams'})).toHaveAttribute('aria-selected', 'true');
+        await expect(organizer.getByRole('region', {name: 'Saved scramble'}).getByRole('button', {name: 'Print Teams'})).toBeEnabled();
+        await organizer.getByRole('tab', {name: 'Teams & Scores'}).click();
         const secondSetToggle = organizer.getByRole('button', {name: /Game Set 2/});
         await secondSetToggle.scrollIntoViewIfNeeded();
         await organizer.screenshot({path: path.join(screenshots, 'mobile-saved-sets.png')});
@@ -435,9 +434,8 @@ withPickupTestHost(async origin => {
         await checkLayout(2, 768, 'navy');
         await checkLayout(2, 390, 'charcoal');
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Generate Teams', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
-        await expect(organizer.getByRole('button', {name: /^Game Set 1/})).toBeVisible();
+        await organizer.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
+        await expect(organizer.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         assert.equal((await api(organizer, unscored.api + '/lifecycle', 'POST', {complete: true})).status, 204);
         const history = (await api(organizer, unscored.api + '/workspace')).data;
         assert.equal(history.gameSets, 1);
@@ -490,7 +488,8 @@ withPickupTestHost(async origin => {
         await organizer.setViewportSize({width: 1366, height: 850});
         for (const scenario of matrix) {
             await api(organizer, large.api + '/attendance', 'PUT', {all: true, playing: true});
-            const roster = (await api(organizer, large.api + '/workspace')).data.players;
+            const beforeDraw = (await api(organizer, large.api + '/workspace')).data;
+            const roster = beforeDraw.players;
             for (const row of roster.slice(scenario.players))
                 assert.equal((await api(organizer, large.api + '/attendance', 'PUT', {playerId: row.id, playing: false})).status, 204);
             await organizer.reload();
@@ -506,10 +505,11 @@ withPickupTestHost(async origin => {
                 await organizer.getByText('Top and Low Player priorities', {exact: true}).click();
                 for (const picker of (await organizer.locator('.priority-row select').all()).slice(0, 2)) await picker.selectOption('top');
             }
-            await organizer.getByRole('button', {name: /^Generate (Next )?Teams$/}).click();
+            await organizer.getByRole('button', {name: /^Generate (Next )?Scramble$/}).click();
+            const savedRegion = organizer.getByRole('region', {name: 'Saved scramble'});
+            await expect(savedRegion.getByRole('heading', {name: 'Scramble ' + (beforeDraw.gameSets + 1), exact: true})).toBeVisible();
+            await expect(savedRegion).toContainText(scenario.players + ' players');
             if (scenario.players === 12 && scenario.mode === 'size') await organizer.locator('.pickup-matchups').screenshot({path: path.join(screenshots, '12-players-maximum-4.png')});
-            await organizer.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
-            await expect(organizer.getByRole('tab', {name: 'Teams & Scores'})).toHaveAttribute('aria-selected', 'true');
             const saved = (await api(organizer, large.api + '/workspace')).data.sets.at(-1).board;
             assert.deepEqual(saved.teams.map(team => team.length).sort((a, b) => a - b), scenario.sizes);
             assert.equal(new Set(saved.teams.flat().map(player => player.id)).size, scenario.players);
@@ -524,11 +524,12 @@ withPickupTestHost(async origin => {
         const last = (await api(organizer, large.api + '/workspace')).data.sets.at(-1).board;
         const oversized = {teams: last.teams.map(team => team.map(player => player.id)), byes: [], gamesPerMatchup: 1,
             options: {...last.options, configurationMode: 'size', maxTeamSize: 4, teamCount: null}};
-        assert.equal((await api(organizer, large.api + '/sets', 'POST', oversized)).status, 400);
+        assert.equal((await api(organizer, large.api + '/sets', 'POST', {...oversized, requestId: crypto.randomUUID(),
+            attendanceVersion: (await api(organizer, large.api + '/workspace')).data.attendanceVersion})).status, 400);
         await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
         await organizer.getByLabel('Team configuration').selectOption('count');
         await organizer.getByLabel('Number of Teams', {exact: true}).fill('3');
-        await organizer.getByRole('button', {name: 'Generate Next Teams'}).click();
+        await organizer.getByRole('button', {name: 'Generate Next Scramble'}).click();
         await expect(organizer.getByRole('alert')).toContainText('Choose an even number of teams');
         await organizer.getByRole('tab', {name: 'Invite Players'}).click();
         await expect(organizer.getByRole('tabpanel').getByRole('button', {name: 'Copy Invitation Link'})).toBeVisible();
@@ -557,17 +558,17 @@ withPickupTestHost(async origin => {
         await api(organizer, large.api + '/attendance', 'PUT', {all: true, playing: true});
         await organizer.reload();
         await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
+        await organizer.getByLabel('Team configuration').selectOption('size');
+        await organizer.getByLabel('Maximum Team Size', {exact: true}).fill('4');
         await expect(organizer.getByText('80 players will be distributed across 20 teams.')).toBeVisible();
-        await organizer.getByRole('button', {name: 'Generate Next Teams'}).click();
+        await organizer.getByRole('button', {name: 'Generate Next Scramble'}).click();
         await expect(organizer.locator('.pickup-matchup')).toHaveCount(10);
         await organizer.getByRole('tab', {name: 'Players', exact: true}).click();
         await organizer.getByRole('button', {name: 'Remove Limit player 79'}).click();
         await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
-        await expect(organizer.getByText(/The playing roster changed/)).toBeVisible();
-        await expect(organizer.getByRole('button', {name: 'Save Teams to Pickup Session'})).toBeDisabled();
-        await organizer.getByRole('button', {name: 'Discard Preview'}).click();
-        await organizer.getByRole('alertdialog').getByRole('button', {name: 'Discard Preview'}).click();
-        await expect(organizer.getByText('Proposed Teams', {exact: true})).toHaveCount(0);
+        await expect(organizer.getByText('79 playing participants.', {exact: false})).toBeVisible();
+        await expect(organizer.getByRole('region', {name: 'Saved scramble'})).toContainText('80 players');
+        await expect(organizer.getByRole('button', {name: 'Save Teams to Pickup Session'})).toHaveCount(0);
         assert.equal((await api(organizer, large.api + '/cancel', 'POST', {})).status, 204);
         console.log('Layout screenshots: ' + screenshots);
         console.log('Pickup workspace checks passed for generation, attendance, playback, scoring, permissions and lifecycle.');

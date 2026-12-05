@@ -197,6 +197,7 @@ public sealed partial class PickupController
                     session.SeriesId.HasValue && !IsPlaying(session, row.Playing, row.SeriesRsvp)) extra++;
                 row.State = RegistrationState.Confirmed;
                 row.Playing = true;
+                row.AttendanceTouched = true;
             }
         }
         if (guestName.Length > 0)
@@ -220,6 +221,7 @@ public sealed partial class PickupController
         if (existing.Any(row => row.EmailKey == key || account != null && row.AccountId == account.UserId)) return null;
         var row = NewPlayer(id, name, key, player.Id, account?.UserId);
         row.Playing = signIn;
+        row.AttendanceTouched = signIn;
         return row;
     }
 

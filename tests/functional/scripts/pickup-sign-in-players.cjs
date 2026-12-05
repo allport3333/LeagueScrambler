@@ -258,8 +258,8 @@ withPickupTestHost(async origin => {
         await expect(page).toHaveURL(pickupUrl + '?tab=Players');
         await expect(page.getByRole('heading', {name: '8 Players'})).toBeVisible();
         await page.getByRole('tab', {name: 'Scramble Teams'}).click();
-        await page.getByRole('button', {name: 'Generate Teams', exact: true}).click();
-        await page.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
+        await page.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
+        await expect(page.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect.poll(async () => (await api('get', session + '/workspace')).gameSets).toBe(1);
         const stored = await api('get', session + '/workspace');
         const teams = stored.sets[0].board.teams.flat();

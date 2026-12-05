@@ -145,6 +145,7 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<PickupSeriesManager>().ToTable("PickupSeriesManager", "dbo").HasKey(row => new { row.SeriesId, row.AccountId });
             modelBuilder.Entity<PickupSeries>().HasIndex(row => row.LegacyLeagueId).IsUnique().HasFilter("[LegacyLeagueId] IS NOT NULL");
             modelBuilder.Entity<PickupGameSet>().HasIndex(row => new { row.SessionId, row.RequestId }).IsUnique().HasFilter("[RequestId] IS NOT NULL");
+            modelBuilder.Entity<PickupGameSet>().Property(row => row.IsActive).HasDefaultValue(true);
             var pickup = modelBuilder.Entity<PickupSession>().ToTable("PickupSession", "dbo");
             pickup.HasIndex(row => new { row.SeriesId, row.LocalDate }).IsUnique().HasFilter("[SeriesId] IS NOT NULL");
             pickup.HasOne<User>().WithMany().HasForeignKey(session => session.OrganizerId).OnDelete(DeleteBehavior.Restrict);
@@ -153,6 +154,7 @@ namespace Allport_s_League_Scrambler.Data
             modelBuilder.Entity<PickupGameSet>().ToTable("PickupGameSet", "dbo").HasOne<PickupSession>().WithMany()
                 .HasForeignKey(set => set.SessionId).OnDelete(DeleteBehavior.Restrict);
             var registration = modelBuilder.Entity<PickupRegistration>().ToTable("PickupRegistration", "dbo");
+            registration.Property(row => row.AttendanceTouched).HasDefaultValue(false);
             registration.HasOne<PickupSession>().WithMany().HasForeignKey(row => row.SessionId).OnDelete(DeleteBehavior.Restrict);
             registration.HasOne<User>().WithMany().HasForeignKey(row => row.AccountId).OnDelete(DeleteBehavior.Restrict);
             registration.HasOne<Player>().WithMany().HasForeignKey(row => row.PlayerId).OnDelete(DeleteBehavior.Restrict);

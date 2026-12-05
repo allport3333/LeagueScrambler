@@ -22,6 +22,7 @@ import { AuthService } from '../auth.service';
 import { pickupState } from '../pickup-session-state';
 import { ExistingPlayerBrowserComponent, PickupPlayerBrowser, PickupBrowserPlayer, PickupPendingRequest } from '../league-management/existing-player-browser.component';
 import { PickupRequestReviewComponent, PickupReviewResult, pickupRequestReviewOptions } from '../pickup-request-review.component';
+import type { PickupScramblePreferences, PickupWorkspaceSession } from '../pickup-workspace.component';
 
 interface PickupAttendance {
     name: string;
@@ -32,8 +33,12 @@ interface PickupAttendance {
     checkedInOnly: boolean;
     locked: boolean;
     invitationOpen: boolean;
+    startsUtc: string;
+    endsUtc: string;
+    timeZone: string;
+    visibility: number;
     requests: PickupPendingRequest[];
-    players: {id: string; name: string; gender: string | null; present: boolean}[];
+    players: {id: string; name: string; gender: string | null; present: boolean; hiddenByDefault: boolean}[];
 }
 
 interface BulkAttendancePreview {
@@ -59,6 +64,7 @@ export class SignInComponent implements OnInit {
     @ViewChild('confirmationDialog', { static: true }) confirmationDialog!: TemplateRef<any>;
     @ViewChild('pickupEntryDialog', { static: true }) pickupEntryDialog!: TemplateRef<unknown>;
     @ViewChild('pickupRequestsDialog', { static: true }) pickupRequestsDialog!: TemplateRef<unknown>;
+    @ViewChild('pickupScrambleDialog', { static: true }) pickupScrambleDialog!: TemplateRef<unknown>;
     @ViewChild('pickupNameMeasure') private pickupNameMeasure?: ElementRef<HTMLDivElement>;
     dialogRef!: MatDialogRef<any>;
     playerId: number | null = null;
@@ -84,6 +90,11 @@ export class SignInComponent implements OnInit {
     readonly pickupState = pickupState;
     pickupGender = '';
     private pickupDialogRef?: MatDialogRef<unknown>;
+    private pickupScrambleRef?: MatDialogRef<unknown>;
+    private pickupScrambleHistoryEntry = false;
+    private pickupScrambleClosing = false;
+    pickupScrambleSession?: PickupWorkspaceSession;
+    readonly pickupScramblePreferences: PickupScramblePreferences = {};
     private pickupReviewRef?: MatDialogRef<PickupRequestReviewComponent, PickupReviewResult>;
     pickupEntryKind: 'profile' | 'guest' = 'guest';
     pickupGuest = '';
@@ -175,12 +186,20 @@ export class SignInComponent implements OnInit {
             this.resizeObserver?.disconnect();
             this.pickupReviewRef?.close();
             this.pickupDialogRef?.close();
+            this.pickupScrambleRef?.close();
             clearTimeout(this.refreshTimer);
         });
     }
 
     ngOnInit() {
         if (this.pickupId) {
+            this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
+                if (params.get('scramble') === '1') this.showPickupScramble();
+                else {
+                    this.pickupScrambleClosing = false;
+                    this.pickupScrambleRef?.close();
+                }
+            });
             void this.loadPickupAttendance();
             void document.fonts.ready.then(() => {
                 if (!this.destroyRef.destroyed) this.fitRoster();
@@ -515,7 +534,8 @@ export class SignInComponent implements OnInit {
         const players = result.players.map((player, index) => {
             const id = index + 1;
             this.pickupRegistrationIds.set(id, player.id);
-            return {id, firstName: player.name, lastName: '', gender: player.gender, present: player.present};
+            return {id, firstName: player.name, lastName: '', gender: player.gender, present: player.present,
+                hiddenByDefault: player.hiddenByDefault};
         });
         this.players = players.filter(player => !player.present);
         this.signedInPlayers = players.filter(player => player.present).map(player => ({
@@ -524,6 +544,7 @@ export class SignInComponent implements OnInit {
         this.maleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'male').length;
         this.femaleCount = this.signedInPlayers.filter(player => player.gender?.toLowerCase() === 'female').length;
         this.searchRoster(this.search);
+        if (this.route.snapshot.queryParamMap.get('scramble') === '1') this.showPickupScramble();
     }
 
     private async pollPickupAttendance(): Promise<void> {
@@ -537,12 +558,54 @@ export class SignInComponent implements OnInit {
     }
 
     private get canPollPickup(): boolean {
-        return !!this.pickupAttendance && !document.hidden && !this.pickupDialogRef &&
+        return !!this.pickupAttendance && !document.hidden && !this.pickupDialogRef && !this.pickupScrambleRef &&
             !this.signingIn && !this.pickupRefreshing && !this.attendanceError;
     }
 
     private get pickupEndpoint(): string { return '/api/pickup/sessions/' + this.pickupId; }
     private get pickupSignInEndpoint(): string { return this.pickupEndpoint + '/sign-in'; }
+
+    openPickupScramble(): void {
+        if (!this.canManagePickupPlayers || this.pickupScrambleRef || this.pickupScrambleHistoryEntry) return;
+        this.pickupScrambleHistoryEntry = true;
+        void this.router.navigate([], {relativeTo: this.route, queryParams: {scramble: '1'}, queryParamsHandling: 'merge'})
+            .then(navigated => { if (!navigated) this.pickupScrambleHistoryEntry = false; });
+    }
+
+    private showPickupScramble(): void {
+        const game = this.pickupAttendance;
+        if (!game || this.pickupScrambleRef || this.pickupScrambleClosing) return;
+        const {seriesId, localDate, name, state, startsUtc, endsUtc, timeZone, visibility} = game;
+        this.pickupScrambleSession = {id: this.pickupId, seriesId, localDate, name, state, startsUtc, endsUtc, visibility,
+            owner: true, confirmed: this.signedInPlayers.length, venue: {timeZone}, canReopen: false, canDelete: false,
+            registrationOpen: game.invitationOpen};
+        const ref = this.dialog.open(this.pickupScrambleDialog, {width: 'min(1024px, calc(100vw - 16px))',
+            maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)', autoFocus: 'first-heading',
+            ariaLabelledBy: 'pickup-sign-in-scramble-title', disableClose: true, closeOnNavigation: false});
+        this.pickupScrambleRef = ref;
+        ref.keydownEvents().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+            if (event.key !== 'Escape') return;
+            const button = document.querySelector<HTMLButtonElement>('#pickup-back-to-sign-in');
+            if (button && !button.disabled) {
+                event.preventDefault();
+                ref.close();
+            }
+        });
+        ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.pickupScrambleRef = undefined;
+            const pushed = this.pickupScrambleHistoryEntry;
+            this.pickupScrambleHistoryEntry = false;
+            if (this.route.snapshot.queryParamMap.get('scramble') === '1') {
+                this.pickupScrambleClosing = true;
+                if (pushed) this.location.back();
+                else void this.router.navigate([], {relativeTo: this.route, queryParams: {scramble: null},
+                    queryParamsHandling: 'merge', replaceUrl: true});
+            }
+            void this.loadPickupAttendance();
+        });
+    }
+
+    closePickupScramble(): void { this.pickupScrambleRef?.close(); }
 
     async changePickupAttendance(change: {playerId?: string; present?: boolean; checkedInOnly?: boolean}): Promise<void> {
         const state = this.pickupAttendance;
@@ -859,10 +922,12 @@ export class SignInComponent implements OnInit {
     searchRoster(value: string): void {
         if (value !== this.search) this.rosterPage = 1;
         this.search = value;
-        const terms = value.trim().toLocaleLowerCase().split(/\s+/);
+        const query = value.trim().toLocaleLowerCase();
+        const terms = query.split(/\s+/);
         this.visibleRoster = this.players.filter(player => {
             const name = `${player.firstName} ${player.lastName}`.toLocaleLowerCase();
-            return this.matchesPickupGender(player.gender) && terms.every(term => name.includes(term));
+            return (!this.pickupId || query || !player.hiddenByDefault) &&
+                this.matchesPickupGender(player.gender) && terms.every(term => name.includes(term));
         });
         this.fitRoster();
     }

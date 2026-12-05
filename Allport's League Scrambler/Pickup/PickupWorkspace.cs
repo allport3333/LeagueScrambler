@@ -47,30 +47,44 @@ public sealed partial class PickupController
             .ThenBy(row => row.StartsUtc).ThenBy(row => row.Id).Take(100));
     }
 
-    [HttpGet("sessions/{id:guid}/workspace")]
-    public async Task<IActionResult> Workspace(Guid id)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None), HttpGet("sessions/{id:guid}/workspace")]
+    public async Task<IActionResult> Workspace(Guid id, bool signIn = false)
     {
         if (!PickupEnvironment.Enabled) return NotFound();
         await using var db = new DataContext();
         var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id);
         var mine = await FindRegistration(db, id);
         if (session == null || (!CanRead(session, mine) && !CanDelete(session))) return NotFound();
-        var owner = IsOwner(session);
+        var owner = signIn ? CanManageSignIn(session) : IsOwner(session);
+        if (signIn && !owner) return NotFound();
         var players = await Roster(db, id);
-        var sets = await db.PickupGameSets.AsNoTracking().Where(s => s.SessionId == id).OrderBy(s => s.Number).ToListAsync();
+        var saved = await db.PickupGameSets.AsNoTracking().Where(s => s.SessionId == id && (s.IsActive || owner))
+            .OrderBy(s => s.Number).ToListAsync();
+        var sets = saved.Where(set => set.IsActive).ToArray();
+        var removed = saved.Where(set => !set.IsActive).ToArray();
+        var removerIds = removed.Where(set => set.RemovedBy.HasValue).Select(set => set.RemovedBy.Value).Distinct().ToArray();
+        var removers = removerIds.Length == 0 ? new Dictionary<int, string>() : await db.Users
+            .Where(user => removerIds.Contains(user.UserId))
+            .ToDictionaryAsync(user => user.UserId, user => user.FirstName + " " + user.LastName);
         return Ok(new {
             players = owner ? players : null,
             cancelledGuestRequests = owner && await SessionSignupOpen(db, session)
                 ? await CancelledGuestRequests(db, id).OrderBy(row => row.Name).ThenBy(row => row.Id)
                     .Select(row => new { row.Id, row.Name }).ToListAsync()
                 : null,
-            session.CheckedInOnly, session.SeriesId, session.AttendanceVersion, defaults = Snapshot(session)?.Defaults,
+            session.CheckedInOnly, session.SeriesId, session.State, session.AttendanceVersion, defaults = Snapshot(session)?.Defaults,
             playing = players.Count(r => Eligible(session, r)),
-            gameSets = sets.Count,
+            gameSets = sets.Length,
             gamesPlayed = sets.Sum(s => Scores(s).Length),
             myRegistrationId = mine?.Id,
-            sets = owner || mine?.State == RegistrationState.Confirmed
-                ? sets.Select(s => new { s.Id, s.Number, s.CreatedUtc, s.Version, board = Board(s), scores = Scores(s) }) : null
+            sets = owner || mine?.State == RegistrationState.Confirmed ? sets.Select(PresentGameSet) : null,
+            removedSets = owner ? removed.Select(set => {
+                var board = Board(set);
+                return new { set.Id, set.Number, set.Version, set.CreatedUtc, set.RemovedUtc,
+                    removedBy = set.RemovedBy is int by ? removers.GetValueOrDefault(by) : null,
+                    players = board.Teams.Sum(team => team.Length) + board.Byes.Length, teams = board.Teams.Length,
+                    scored = Scores(set).Length != 0 };
+            }) : null
         });
     }
 
@@ -162,12 +176,17 @@ public sealed partial class PickupController
         var session = await db.PickupSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
         if (session == null || !CanManageSignIn(session)) return NotFound();
         var roster = await Roster(db, id);
+        var inactive = await InactiveSignInPlayers(db, session, roster);
         return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.State, session.AttendanceVersion, session.CheckedInOnly,
+            session.StartsUtc, session.EndsUtc, session.Visibility,
+            timeZone = Snapshot(session)?.TimeZone ?? await db.PickupVenues.Where(venue => venue.Id == session.VenueId)
+                .Select(venue => venue.TimeZone).FirstOrDefaultAsync() ?? "America/Detroit",
             invitationOpen = session.Visibility != SessionVisibility.Private && await SessionSignupOpen(db, session),
             Locked = session.State is not (SessionState.Published or SessionState.InProgress),
             Requests = roster.Where(row => row.State == RegistrationState.PendingApproval).Select(row => new { row.Id, row.Name }),
             Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
-                new { row.Id, row.Name, row.Gender, Present = Eligible(session, row) }) });
+                new { row.Id, row.Name, row.Gender, Present = Eligible(session, row),
+                    HiddenByDefault = row.PlayerId is int playerId && !row.AttendanceTouched && inactive.Contains(playerId) }) });
     }
 
     public sealed record SignInChange(int Version, Guid? PlayerId, bool Present, bool? CheckedInOnly);
@@ -191,6 +210,7 @@ public sealed partial class PickupController
             if (session.SeriesId.HasValue && await IsFull(db, session)) return ConflictMessage("This session is full.");
         }
         player.Playing = input.Present;
+        player.AttendanceTouched = true;
         return NoContent();
     }, allowSignInAdmin: true);
 
@@ -218,7 +238,11 @@ public sealed partial class PickupController
             var players = await db.PickupRegistrations.Where(r => r.SessionId == id && r.State == RegistrationState.Confirmed &&
                 (input.All || r.Id == input.PlayerId)).ToListAsync();
             if (!input.All && players.Count == 0) return NotFound();
-            foreach (var player in players) player.Playing = input.Playing;
+            foreach (var player in players)
+            {
+                player.AttendanceTouched |= !input.All || player.Playing != input.Playing;
+                player.Playing = input.Playing;
+            }
         }
         return NoContent();
     });
@@ -234,7 +258,12 @@ public sealed partial class PickupController
         var selected = input.Present?.ToHashSet();
         if (selected == null || !selected.IsSubsetOf(players.Select(row => row.Id)))
             return Invalid("Select confirmed players from this occurrence.");
-        foreach (var player in players) player.Playing = selected.Contains(player.Id);
+        foreach (var player in players)
+        {
+            var present = selected.Contains(player.Id);
+            player.AttendanceTouched |= present || IsPlaying(session, player.Playing, player.SeriesRsvp);
+            player.Playing = present;
+        }
         return NoContent();
     });
 
@@ -280,9 +309,9 @@ public sealed partial class PickupController
         if (input.RequestId is Guid request)
         {
             var saved = await db.PickupGameSets.AsNoTracking().FirstOrDefaultAsync(row => row.SessionId == id && row.RequestId == request);
-            if (saved != null) return Ok(new { saved.Id, saved.Number });
+            if (saved != null) return Ok(PresentGameSet(saved));
         }
-        if (session.SeriesId.HasValue && (!input.RequestId.HasValue || input.AttendanceVersion != session.AttendanceVersion))
+        if (input.RequestId is null || input.RequestId == Guid.Empty || input.AttendanceVersion != session.AttendanceVersion)
             return ConflictMessage("Session attendance or results changed. Reload before saving this draw.");
         if (!ValidBoard(input.Teams, input.Byes) || input.GamesPerMatchup is < 1 or > 20 || input.Options == null)
             return Invalid("Check the teams and games per matchup.");
@@ -318,13 +347,13 @@ public sealed partial class PickupController
         var set = new PickupGameSet { Id = Guid.NewGuid(), SessionId = id, Number = prior + 1,
             CreatedUtc = DateTimeOffset.UtcNow, Version = 1, RequestId = input.RequestId, BoardJson = JsonSerializer.Serialize(board), ScoresJson = "[]" };
         db.PickupGameSets.Add(set);
-        return Ok(new { set.Id, set.Number });
-    });
+        return Ok(PresentGameSet(set));
+    }, allowSignInAdmin: true, lockSeries: true, attendanceChangesOnly: true);
 
     [Authorize, SameOrigin, RequestSizeLimit(32768), HttpPut("sessions/{id:guid}/sets/{setId:guid}/scores")]
     public Task<IActionResult> SaveScores(Guid id, Guid setId, ScoreInput input) => Operate(id, async (db, session) =>
     {
-        var set = await db.PickupGameSets.SingleOrDefaultAsync(s => s.Id == setId && s.SessionId == id);
+        var set = await ActiveGameSets(db).SingleOrDefaultAsync(s => s.Id == setId && s.SessionId == id);
         if (set == null) return NotFound();
         if (set.Version != input.Version) return ConflictMessage("This game set changed. Reload it before saving.");
         var board = Board(set);
@@ -344,12 +373,12 @@ public sealed partial class PickupController
         set.ScoresJson = updated;
         set.Version++;
         return NoContent();
-    });
+    }, allowSignInAdmin: true);
 
     [Authorize, SameOrigin, RequestSizeLimit(32768), HttpPut("sessions/{id:guid}/sets/{setId:guid}/teams")]
     public Task<IActionResult> EditSet(Guid id, Guid setId, TeamInput input) => Operate(id, async (db, session) =>
     {
-        var set = await db.PickupGameSets.SingleOrDefaultAsync(s => s.Id == setId && s.SessionId == id);
+        var set = await ActiveGameSets(db).SingleOrDefaultAsync(s => s.Id == setId && s.SessionId == id);
         if (set == null) return NotFound();
         if (set.Version != input.Version) return ConflictMessage("This game set changed. Reload it before saving.");
         if (Scores(set).Length > 0) return ConflictMessage("Teams cannot be changed after scores have been recorded.");
@@ -363,15 +392,16 @@ public sealed partial class PickupController
         return NoContent();
     });
 
-    private Task<IActionResult> Operate(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> action, bool allowSignInAdmin = false) =>
+    private Task<IActionResult> Operate(Guid id, Func<DataContext, PickupSession, Task<IActionResult>> action,
+        bool allowSignInAdmin = false, bool lockSeries = false, bool attendanceChangesOnly = false) =>
         WithSession(id, (db, session) => !(allowSignInAdmin ? CanManageSignIn(session) : IsOwner(session)) ? Task.FromResult<IActionResult>(NotFound())
             : session.State is not (SessionState.Published or SessionState.InProgress)
-                ? Task.FromResult(ConflictMessage("This session is read only.")) : action(db, session));
+                ? Task.FromResult(ConflictMessage("This session is read only.")) : action(db, session), lockSeries, attendanceChangesOnly);
 
     private static Task<List<RosterPlayer>> Roster(DataContext db, Guid id) =>
         db.PickupRegistrations.AsNoTracking().Where(r => r.SessionId == id).OrderBy(r => r.Name).ThenBy(r => r.Id)
             .Select(r => new RosterPlayer(r.Id, r.PlayerId, r.Name, r.State, r.Playing,
-                db.Players.Where(p => p.Id == r.PlayerId).Select(p => p.Gender).FirstOrDefault(), r.SeriesRsvp)).ToListAsync();
+                db.Players.Where(p => p.Id == r.PlayerId).Select(p => p.Gender).FirstOrDefault(), r.SeriesRsvp, r.AttendanceTouched)).ToListAsync();
 
     private static bool Eligible(PickupSession session, RosterPlayer row) =>
         row.State == RegistrationState.Confirmed && IsPlaying(session, row.Playing, row.SeriesRsvp);
@@ -407,6 +437,6 @@ public sealed partial class PickupController
     public sealed record ScoreInput(int Version, GameScore[] Scores);
     public sealed record GameScore(int Matchup, int Game, int First, int Second);
     public sealed record Participant(Guid Id, int? PlayerId, string Name, string Gender);
-    public sealed record RosterPlayer(Guid Id, int? PlayerId, string Name, RegistrationState State, bool? Playing, string Gender, bool SeriesRsvp);
+    public sealed record RosterPlayer(Guid Id, int? PlayerId, string Name, RegistrationState State, bool? Playing, string Gender, bool SeriesRsvp, bool AttendanceTouched);
     public sealed record GameBoard(Participant[][] Teams, Participant[] Byes, int GamesPerMatchup, GameOptions Options);
 }

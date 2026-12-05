@@ -92,7 +92,7 @@
                 @if (actions.tournament; as tournament) {
                     <button type="button" class="primary" (click)="dialog.close()">{{ tournament.proposed ? 'Review Proposed Teams' : 'Back to Round' }}</button>
                 } @else if (actions.pickup) {
-                    <button type="button" class="primary" (click)="dialog.close()">Review Proposed Teams</button>
+                    <button type="button" class="primary" (click)="dialog.close()">Review Saved Teams</button>
                 } @else {
                     <button type="button" class="primary" [disabled]="saving || !actions.canSave?.()" (click)="save()">Save Scramble</button>
                     @if (actions.print; as print) {

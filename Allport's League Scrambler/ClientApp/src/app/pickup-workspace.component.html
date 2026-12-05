@@ -6,16 +6,18 @@
   <section class="pickup-tv" #stage>
     <header>
       <h2>{{ session.name }}</h2>
-      <p>{{ sessionDate }} &middot; {{ tvSet ? 'Game Set ' + tvSet.number : 'Proposed Teams' }}</p>
+      <p>{{ sessionDate }} @if (tvSet) { &middot; Scramble {{ tvSet.number }} }</p>
       <div class="tv-controls">
         @if (data?.sets?.length) {
           <label>Game Set <select [ngModel]="tvSet?.id ?? ''" (ngModelChange)="selectTvSet($event)">
-            @if (preview) { <option value="">Proposed Teams</option> }
+            @if (!tvSet) { <option value="" disabled>Select a scramble</option> }
             @for (set of data.sets; track set.id) { <option [value]="set.id">Game Set {{ set.number }}</option> }
           </select></label>
         }
-        <button type="button" (click)="watchTvDraw()">Watch the Draw</button>
-        <button type="button" (click)="toggleTvFullscreen(stage)">{{ tvFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen' }}</button>
+        <button type="button" [disabled]="!tvSet" (click)="watchTvDraw()">Watch the Draw</button>
+        @if (!parentFullscreen) {
+          <button type="button" (click)="toggleTvFullscreen(stage)">{{ tvFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen' }}</button>
+        }
         <button type="button" (click)="closeTv()">Close View</button>
       </div>
       @if (tvError) { <p role="status">{{ tvError }}</p> }
@@ -43,10 +45,33 @@
     }
   </section>
 </ng-template>
+<ng-template #scoreRowsForSet let-set="set" let-index="index">
+  @if (scoring?.id === set.id) {
+    @for (score of scoreRows(index + 1); track score.game) {
+      <fieldset class="score-fields">
+        <legend>Game {{ score.game }}</legend>
+        <label>Team {{ index * 2 + 1 }} score<input type="number" min="0" [(ngModel)]="score.first"></label>
+        <label>Team {{ index * 2 + 2 }} score<input type="number" min="0" [(ngModel)]="score.second"></label>
+      </fieldset>
+    }
+  } @else if (savedScores(set, index + 1).length) {
+    @for (game of results(set, index + 1); track game.game) {
+      <p>Game {{ game.game }} &middot; @if (game.score; as score) { {{ score.first }} &ndash; {{ score.second }} } @else { Unscored }</p>
+    }
+  } @else { <p>Unscored</p> }
+</ng-template>
+<ng-template #scoreActions let-set="set">
+  @if (scoring?.id === set.id) {
+    <div class="workspace-actions">
+      <button type="button" class="primary" [disabled]="busy" (click)="saveScores()">Save Scores</button>
+      <button type="button" [disabled]="busy" (click)="scoring = undefined">Cancel Score Edits</button>
+    </div>
+  }
+</ng-template>
 @if (data; as workspace) {
   @if (session.owner || session.canReopen || session.canDelete || workspace.sets) {
     <section class="workspace">
-      @if (session.owner || workspace.sets) { <div class="session-counts" aria-label="Session summary">
+      @if (!scrambleOnly && (session.owner || workspace.sets)) { <div class="session-counts" aria-label="Session summary">
         @if (tab !== 'Players') {
           <span><strong>{{ workspace.playing }}</strong> Players</span>
           <span><strong>{{ workspace.gameSets }}</strong> Game Sets</span>
@@ -66,7 +91,7 @@
         <button type="button" class="primary" [disabled]="busy" (click)="reopen()">Reopen Session</button>
       }
       </div> }
-      @if (session.returnToOpenReason && tab !== 'Session Settings') {
+      @if (!scrambleOnly && session.returnToOpenReason && tab !== 'Session Settings') {
         <p class="text-center">{{ session.returnToOpenReason }}</p>
       }
       @if (tabs.length) {
@@ -151,8 +176,20 @@
       }
 
       @if (tab === 'Scramble Teams' && active) {
-        <h3>Scramble Teams</h3>
-        <p>{{ eligible.length }} playing participants. Up to 80 can play in one draw.</p>
+        @if (!scrambleOnly) { <h3>Scramble Teams</h3> }
+        <p>{{ workspace.playing }} playing participants. Up to 80 can play in one draw.</p>
+        <div class="workspace-actions scramble-generation">
+          @if (pendingDraw) {
+            <button type="button" class="primary" [disabled]="busy" (click)="retryDraw()">Retry Save</button>
+          } @else {
+            <button type="button" class="primary" [disabled]="busy" (click)="generate()">{{ workspace.gameSets ? 'Generate Next Scramble' : 'Generate Scramble' }}</button>
+          }
+          @if (options.history === 'strict' && strictFallback && !pendingDraw) {
+            <button type="button" [disabled]="busy" (click)="generate(true)">Try Minimum Repeats</button>
+          }
+        </div>
+        <details class="scramble-settings" [open]="scrambleSettingsOpen" (toggle)="scrambleSettingsOpen = $any($event.target).open">
+        <summary>Scramble Settings</summary>
         <details class="playing-roster" [open]="!!session.seriesId && eligible.length > 80"><summary>{{ session.seriesId ? 'Choose players for this game set' : 'Playing roster' }}</summary>
           @if (session.seriesId) {
             <ul>@for (player of presentPlayers; track player.id) { <li><label class="dated-player-choice">
@@ -161,7 +198,7 @@
             </label></li> }</ul>
           } @else { <ul>@for (player of eligible; track player.id) { <li>{{ player.name }}</li> }</ul> }
         </details>
-        @if (!session.seriesId && eligible.length > 80) {
+        @if (!scrambleOnly && !session.seriesId && eligible.length > 80) {
           <button type="button" (click)="selectTab('Players')">Choose Playing Participants</button>
         }
         <div class="workspace-fields">
@@ -198,18 +235,41 @@
             </label>
           }
         </details>
-        <div class="workspace-actions">
-          <button type="button" class="primary" [disabled]="busy" (click)="generate()">{{ workspace.gameSets ? 'Generate Next Teams' : 'Generate Teams' }}</button>
-          @if (options.history === 'strict' && strictFallback) {
-            <button type="button" [disabled]="busy" (click)="generate(true)">Try Minimum Repeats</button>
-          }
-        </div>
+        </details>
         @for (warning of warnings; track $index) { <p>{{ warning }}</p> }
-        @if (preview; as result) {
-          <h4>Proposed Teams</h4>
-          @if (previewStale || previewConfigurationChanged) {
-            <p class="feedback" role="status">{{ previewStale ? 'The playing roster changed.' : 'The team settings changed.' }} Generate teams again before saving.</p>
+      }
+      @if (tab === 'Scramble Teams' || scrambleOnly) {
+        @if (!active && scrambleOnly) { <p>This session is read only.</p> }
+        @if (selectedSet; as set) {
+          @let result = set.board;
+          <section class="saved-scramble" aria-label="Saved scramble">
+          @if (workspace.sets?.length > 1) {
+            <label class="saved-scramble-picker">Saved scrambles
+              <select [ngModel]="set.id" (ngModelChange)="selectedSetId = $event">
+                @for (saved of workspace.sets; track saved.id) { <option [value]="saved.id">Scramble {{ saved.number }}</option> }
+              </select>
+            </label>
           }
+          <h4 #savedScrambleHeading>Scramble {{ set.number }}</h4>
+          <p role="status">Saved &middot; {{ result.teams.flat().length + result.byes.length }} players &middot;
+            {{ result.teams.length }} teams &middot; {{ result.teams.length / 2 }} {{ result.teams.length === 2 ? 'matchup' : 'matchups' }}</p>
+          <div class="workspace-actions">
+            <button type="button" class="primary" [disabled]="busy" (click)="print(set)">Print Teams</button>
+            <button type="button" [disabled]="busy" (click)="openTv(set)">View Scramble</button>
+            <button type="button" [disabled]="busy" (click)="watchSavedDraw(set)">Watch the Draw</button>
+            @if (active) {
+              <button type="button" [disabled]="busy" (click)="startScores(set)">{{ set.scores.length ? 'Edit Scores' : 'Enter Scores' }}</button>
+              @if (!scrambleOnly) {
+                <a [routerLink]="busy ? null : ['/pickup', session.id, 'sign-in']" [attr.aria-disabled]="busy ? 'true' : null">Back to Sign In</a>
+              }
+            }
+            @if (canManageScrambles) {
+              <button type="button" [disabled]="busy" (click)="changeScramble(set, false)">Delete Scramble</button>
+              @if (scrambleOnly) {
+                <button type="button" [disabled]="busy" (click)="changeScramble(set, false, true)">Delete Scramble and Return</button>
+              }
+            }
+          </div>
           <div class="pickup-matchups">
             @for (pair of matchups(result.teams); track $index; let i = $index) {
               <article class="pickup-matchup">
@@ -219,24 +279,22 @@
                     <section><h5>Team {{ i * 2 + $index + 1 }}</h5><ul>@for (player of roster; track player.id) { <li [ngClass]="genderClass(player)">@if (result.options.top.includes(player.id)) { <span aria-label="Top Player">&#9733; </span> }{{ player.name }}</li> }</ul></section>
                   }
                 </div>
+                <ng-container *ngTemplateOutlet="scoreRowsForSet; context: {set, index: i}"></ng-container>
               </article>
             }
           </div>
           @if (result.byes.length) {
             <p>Sitting out: @for (player of result.byes; track player.id) { {{ player.name }}{{ $last ? '' : ', ' }} }</p>
           }
-          <div class="workspace-actions">
-            <button type="button" class="primary" [disabled]="busy || previewStale || previewConfigurationChanged" (click)="saveTeams()">Save Teams to Pickup Session</button>
-            <button type="button" (click)="openTv()">View Scramble</button>
-            <button type="button" (click)="confirmDiscardPreview()">Discard Preview</button>
-          </div>
+          <ng-container *ngTemplateOutlet="scoreActions; context: {set}"></ng-container>
+          </section>
         }
       }
 
       @if (tab === 'Teams & Scores') {
         <h3>Teams &amp; Scores</h3>
         @if (active) {
-          <button type="button" (click)="selectTab('Scramble Teams')">{{ workspace.gameSets ? 'Generate Next Teams' : 'Scramble Teams' }}</button>
+          <button type="button" (click)="selectTab('Scramble Teams')">Scramble Teams</button>
         }
         @for (set of workspace.sets; track set.id) {
           <article class="game-set">
@@ -253,6 +311,10 @@
               <div class="workspace-actions">
                 <button type="button" class="primary" (click)="openTv(set)">View Scramble</button>
                 <button type="button" (click)="print(set)">Print Teams</button>
+                <button type="button" (click)="watchSavedDraw(set)">Watch the Draw</button>
+                @if (canManageScrambles) {
+                  <button type="button" [disabled]="busy" (click)="changeScramble(set, false)">Delete Scramble</button>
+                }
                 @if (active) {
                   <button type="button" (click)="startScores(set)">{{ set.scores.length ? 'Edit Scores' : 'Enter Scores' }}</button>
                   <button type="button" [disabled]="set.scores.length > 0" (click)="startTeams(set)">Manage Teams</button>
@@ -283,33 +345,14 @@
                         </section>
                       }
                     </div>
-                    @if (scoring?.id === set.id) {
-                      @for (score of scoreRows(i + 1); track score.game) {
-                        <fieldset class="score-fields">
-                          <legend>Game {{ score.game }}</legend>
-                          <label>Team {{ i * 2 + 1 }} score<input type="number" min="0" [(ngModel)]="score.first"></label>
-                          <label>Team {{ i * 2 + 2 }} score<input type="number" min="0" [(ngModel)]="score.second"></label>
-                        </fieldset>
-                      }
-                    } @else {
-                      @if (savedScores(set, i + 1).length) {
-                        @for (game of results(set, i + 1); track game.game) {
-                          <p>Game {{ game.game }} &middot; @if (game.score; as score) { {{ score.first }} &ndash; {{ score.second }} } @else { Unscored }</p>
-                        }
-                      } @else { <p>Unscored</p> }
-                    }
+                    <ng-container *ngTemplateOutlet="scoreRowsForSet; context: {set, index: i}"></ng-container>
                   </article>
                 }
               </div>
               @if (set.board.byes.length) {
                 <p>Sitting out: @for (player of set.board.byes; track player.id) { {{ player.name }}{{ $last ? '' : ', ' }} }</p>
               }
-              @if (scoring?.id === set.id) {
-                <div class="workspace-actions">
-                  <button type="button" class="primary" [disabled]="busy" (click)="saveScores()">Save Scores</button>
-                  <button type="button" (click)="scoring = undefined">Cancel Score Edits</button>
-                </div>
-              }
+              <ng-container *ngTemplateOutlet="scoreActions; context: {set}"></ng-container>
               @if (editing?.id === set.id) {
                 <div class="workspace-fields">
                   @for (swapSide of ['first', 'second']; track swapSide) {
@@ -333,6 +376,23 @@
         } @empty {
           <p>{{ active && session.confirmed ? 'Ready to play? Scramble your players into teams.' : 'No game sets yet.' }}</p>
         }
+      }
+      @if ((tab === 'Teams & Scores' || tab === 'Scramble Teams') && workspace.removedSets?.length) {
+        <details class="removed-scrambles">
+          <summary>Removed Scrambles ({{ workspace.removedSets.length }})</summary>
+          @for (set of workspace.removedSets; track set.id) {
+            <article class="game-set">
+              <h4>Scramble {{ set.number }}</h4>
+              <p>Created {{ set.createdUtc | date:'medium' }} &middot; {{ set.players }} players &middot; {{ set.teams }} teams</p>
+              <p>Removed {{ set.removedUtc | date:'medium' }} @if (set.removedBy) { by {{ set.removedBy }} }
+                @if (set.scored) { &middot; Recorded scores }
+              </p>
+              @if (canManageScrambles) {
+                <button type="button" [disabled]="busy" (click)="changeScramble(set, true)">Restore Scramble</button>
+              }
+            </article>
+          }
+        </details>
       }
       @if (tab === 'Invite Players') {
         <h2>Invite Players</h2>

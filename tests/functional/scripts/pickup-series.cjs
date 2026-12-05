@@ -370,7 +370,7 @@ withPickupTestHost(async origin => {
         await expect(tv.getByRole('heading', {name: 'Matchup 1'})).toBeVisible();
         for (const player of attendance.players) await expect(tv.getByText(player.name, {exact: true})).toBeVisible();
         await tv.getByLabel('Game Set').selectOption(second.id);
-        await expect(tv.getByText(/Game Set 2/).first()).toBeVisible();
+        await expect(tv.getByText(/Scramble 2/)).toBeVisible();
         for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
             await page.setViewportSize({width, height: width === 1920 ? 1080 : 940});
             await expect.poll(() => tv.locator('.pickup-tv').evaluate(stage => stage.scrollWidth <= stage.clientWidth)).toBe(true);
@@ -381,7 +381,7 @@ withPickupTestHost(async origin => {
         await tv.getByRole('button', {name: 'Exit Fullscreen'}).click();
         await tv.getByRole('button', {name: 'Watch the Draw'}).click();
         await page.getByRole('button', {name: 'Skip Animation'}).click();
-        await page.getByRole('button', {name: 'Review Proposed Teams'}).click();
+        await page.getByRole('button', {name: 'Review Saved Teams'}).click();
         await tv.getByRole('button', {name: 'Close View'}).click();
         assert.deepEqual((await ok('get', session + '/workspace')).sets[0], reopened.sets[0]);
         const scoring = session + '/sets/' + firstSet.id + '/scores';
@@ -531,8 +531,8 @@ withPickupTestHost(async origin => {
         await expect(page.getByText('Open · 4 playing', {exact: true})).toBeVisible();
         await leaveMode();
         await page.getByRole('tab', {name: 'Scramble Teams'}).click();
-        await page.getByRole('button', {name: 'Generate Teams', exact: true}).click();
-        await page.getByRole('button', {name: 'Save Teams to Pickup Session'}).click();
+        await page.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
+        await expect(page.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect.poll(async () => (await ok('get', occurrenceApi + '/workspace')).gameSets).toBe(1);
         const board = (await ok('get', occurrenceApi + '/workspace')).sets[0];
         assert.deepEqual(new Set(board.board.teams.flat().map(player => player.name)),

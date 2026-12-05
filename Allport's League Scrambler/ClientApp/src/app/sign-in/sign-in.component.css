@@ -199,3 +199,7 @@
     .pickup-player-mode .roster-space { flex: none; block-size: clamp(12rem, 44dvh, 26rem); }
     .pickup-sign-in-side .signed-in-scroll { max-block-size: min(26rem, 60dvh); }
 }
+.pickup-scramble-header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: center; padding: 0 1rem .75rem; }
+.pickup-scramble-header p { margin: 0; }
+.pickup-scramble-content { max-height: min(75dvh, calc(100dvh - 125px)); overflow: auto; padding-inline: clamp(.5rem, 2vw, 1.5rem); }
+#pickup-sign-in-scramble-title { text-align: center; overflow-wrap: anywhere; }

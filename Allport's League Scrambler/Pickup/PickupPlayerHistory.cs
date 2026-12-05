@@ -32,7 +32,7 @@ public sealed partial class PickupController
 
         var sessionIds = sessions.Select(session => session.Id).ToArray();
         var registrationIds = (await registrations.Where(row => sessionIds.Contains(row.SessionId)).Select(row => row.Id).ToListAsync()).ToHashSet();
-        var sets = await db.PickupGameSets.AsNoTracking().Where(set => sessionIds.Contains(set.SessionId)).ToListAsync();
+        var sets = await ActiveGameSets(db).AsNoTracking().Where(set => sessionIds.Contains(set.SessionId)).ToListAsync();
         var boards = sets.Select(set => (set.SessionId, Result: PlayerSet(set, playerId, registrationIds)))
             .Where(row => row.Result != null).ToLookup(row => row.SessionId, row => row.Result);
         return Ok(sessions.Where(session => session.CheckIn || boards.Contains(session.Id)).Select(session => new {
@@ -58,7 +58,7 @@ public sealed partial class PickupController
         var registrations = await PlayerRegistrations(db, playerId).Where(row => row.SessionId == id)
             .Select(row => new { row.Id, row.State, row.Playing }).ToListAsync();
         var ids = registrations.Select(row => row.Id).ToHashSet();
-        var saved = await db.PickupGameSets.AsNoTracking().Where(set => set.SessionId == id).OrderBy(set => set.Number).ToListAsync();
+        var saved = await ActiveGameSets(db).AsNoTracking().Where(set => set.SessionId == id).OrderBy(set => set.Number).ToListAsync();
         var sets = saved.Select(set => PlayerSet(set, playerId, ids)).Where(result => result != null).ToArray();
         if (sets.Length == 0 && !registrations.Any(row => row.Playing == true && row.State == RegistrationState.Confirmed))
             return NotFound();
