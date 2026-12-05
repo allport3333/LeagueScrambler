@@ -23,7 +23,15 @@ public sealed partial class PickupController
         var today = DateOnly.FromDateTime(TryZone(zoneId ?? "America/Detroit", out var zone, out _)
             ? TimeZoneInfo.ConvertTime(PickupEnvironment.UtcNow, zone).DateTime : PickupEnvironment.UtcNow.UtcDateTime);
         var through = session.LocalDate < today ? session.LocalDate : today;
-        var cutoff = session.LocalDate.AddMonths(-24);
+        var lastPlayed = await LastPickupDates(db, candidates, through);
+        return lastPlayed.Where(row => IsInactive(row.Value, session.LocalDate)).Select(row => row.Key).ToHashSet();
+    }
+
+    private static bool IsInactive(DateOnly? lastPlayed, DateOnly onDate) => lastPlayed < onDate.AddMonths(-24);
+
+    private static async Task<Dictionary<int, DateOnly?>> LastPickupDates(DataContext db, int[] candidates, DateOnly through)
+    {
+        if (candidates.Length == 0) return [];
         // Aggregate dated evidence in SQL rather than fetching past boards for each roster refresh.
         var activity = await db.Database.SqlQuery<PickupActivity>($"""
             WITH Candidate AS (
@@ -64,6 +72,6 @@ public sealed partial class PickupController
             FROM (SELECT * FROM CheckedIn UNION ALL SELECT * FROM Assigned UNION ALL SELECT * FROM Imported) activity
             GROUP BY PlayerId
             """).ToListAsync();
-        return activity.Where(row => row.LastPlayed < cutoff).Select(row => row.PlayerId).ToHashSet();
+        return activity.ToDictionary(row => row.PlayerId, row => (DateOnly?)row.LastPlayed);
     }
 }

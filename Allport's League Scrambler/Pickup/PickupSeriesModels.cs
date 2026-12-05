@@ -28,6 +28,7 @@ public sealed class PickupSeriesPlayer
     public Guid SeriesId { get; set; }
     public int PlayerId { get; set; }
     [MaxLength(100)] public string DisplayName { get; set; }
+    public bool HiddenFromDefaultSignIn { get; set; }
 }
 
 public sealed class PickupScoreRevision

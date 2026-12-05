@@ -26,11 +26,33 @@
       <div class="tv-matchups" [class.tv-dense]="board.teams.length > 8">
         @for (pair of matchups(board.teams); track $index; let i = $index) {
           <article>
-            <h3>Matchup {{ i + 1 }}</h3>
+            <div class="tv-matchup-heading">
+              <h3>Matchup {{ i + 1 }}</h3>
+              @if (canManageScrambles && tvSet) {
+                @let draft = courtDraft(tvSet, i + 1);
+                <label class="tv-court"><span>Court</span>
+                  <input type="text" inputmode="numeric" maxlength="10" placeholder="#" [attr.aria-label]="'Court for Matchup ' + (i + 1)"
+                    [value]="draft?.value ?? board.courts?.[i] ?? ''" [readOnly]="!!draft?.saving"
+                    [attr.aria-invalid]="draft?.error ? true : null" [attr.aria-describedby]="draft?.error ? 'court-error-' + i : null"
+                    (input)="changeCourt(tvSet, i + 1, $any($event.target).value)"
+                    (keydown.enter)="$event.preventDefault(); saveCourt(tvSet, i + 1)" (blur)="saveCourt(tvSet, i + 1)">
+                </label>
+              } @else if (board.courts?.[i]; as court) {
+                <span class="tv-court-label">Court {{ court }}</span>
+              }
+            </div>
+            @if (tvSet; as set) {
+              @let draft = courtDraft(set, i + 1);
+              @if (draft?.saving) { <p class="tv-court-feedback" role="status">Saving court…</p> }
+              @if (draft?.error) {
+                <div class="tv-court-feedback"><p [id]="'court-error-' + i" role="alert">{{ draft.error }}</p>
+                  <button type="button" (click)="saveCourt(set, i + 1)">Retry Court</button></div>
+              }
+            }
             <div class="tv-opponents">
               @for (roster of [pair.first, pair.second]; track $index) {
                 <section><h4>Team {{ i * 2 + $index + 1 }}</h4>
-                  <ul>@for (player of roster; track player.id) { <li>{{ player.name }}</li> }</ul>
+                  <ul>@for (player of roster; track player.id) { <li [ngClass]="genderClass(player)">{{ player.name }}</li> }</ul>
                 </section>
               }
             </div>
@@ -39,11 +61,36 @@
       </div>
       @if (board.byes.length) {
         <p class="tv-byes"><strong>Sitting out</strong> &middot;
-          @for (player of board.byes; track player.id) { {{ player.name }}{{ $last ? '' : ', ' }} }
+          @for (player of board.byes; track player.id) { <span [ngClass]="genderClass(player)">{{ player.name }}</span>{{ $last ? '' : ', ' }} }
         </p>
       }
     }
   </section>
+</ng-template>
+<ng-template #prioritiesTemplate>
+  <h2 mat-dialog-title>Player Priorities</h2>
+  <mat-dialog-content class="pickup-priority-content">
+    <label>Search eligible players <input type="search" [(ngModel)]="prioritySearch"></label>
+    <div class="pickup-priority-summary" role="status">
+      <p>{{ prioritySummary(priorityDraft) }}</p>
+      @if (priorityNames('top'); as top) { <small>Top &middot; {{ top }}</small> }
+      @if (priorityNames('low'); as low) { <small>Low &middot; {{ low }}</small> }
+    </div>
+    <div class="pickup-priority-list" role="region" aria-label="Eligible players" tabindex="0">
+      @for (player of priorityPlayers; track player.id) {
+        <label class="priority-row"><span>{{ player.name }}</span>
+          <select [attr.aria-label]="'Priority for ' + player.name" [ngModel]="priorityDraft[player.id] || ''"
+            (ngModelChange)="priorityDraft[player.id] = $event">
+            <option value="">Regular</option><option value="top">Top</option><option value="low">Low</option>
+          </select>
+        </label>
+      } @empty { <p>No eligible players match.</p> }
+    </div>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button type="button" mat-dialog-close>Cancel</button>
+    <button type="button" class="primary" (click)="applyPriorities()">Apply</button>
+  </mat-dialog-actions>
 </ng-template>
 <ng-template #scoreRowsForSet let-set="set" let-index="index">
   @if (scoring?.id === set.id) {
@@ -188,6 +235,10 @@
             <button type="button" [disabled]="busy" (click)="generate(true)">Try Minimum Repeats</button>
           }
         </div>
+        <div class="workspace-actions pickup-priority-control">
+          <button type="button" [disabled]="busy || !eligible.length" aria-haspopup="dialog" (click)="openPriorities()">Player Priorities</button>
+          <span>{{ prioritySummary(priority) }}</span>
+        </div>
         <details class="scramble-settings" [open]="scrambleSettingsOpen" (toggle)="scrambleSettingsOpen = $any($event.target).open">
         <summary>Scramble Settings</summary>
         <details class="playing-roster" [open]="!!session.seriesId && eligible.length > 80"><summary>{{ session.seriesId ? 'Choose players for this game set' : 'Playing roster' }}</summary>
@@ -225,16 +276,6 @@
         } @else if (eligible.length >= 2 && eligible.length <= 80) {
           <p class="team-plan">Choose a team configuration that allows complete matchups for this roster.</p>
         }
-        <details>
-          <summary>Top and Low Player priorities</summary>
-          @for (player of eligible; track player.id) {
-            <label class="priority-row">{{ player.name }}
-              <select [ngModel]="priority[player.id] || ''" (ngModelChange)="priority[player.id] = $event">
-                <option value="">Regular</option><option value="top">Top</option><option value="low">Low</option>
-              </select>
-            </label>
-          }
-        </details>
         </details>
         @for (warning of warnings; track $index) { <p>{{ warning }}</p> }
       }
@@ -273,7 +314,7 @@
           <div class="pickup-matchups">
             @for (pair of matchups(result.teams); track $index; let i = $index) {
               <article class="pickup-matchup">
-                <h4>Matchup {{ i + 1 }}</h4>
+                <h4>Matchup {{ i + 1 }} @if (result.courts?.[i]; as court) { &middot; Court {{ court }} }</h4>
                 <div class="opponents">
                   @for (roster of [pair.first, pair.second]; track $index) {
                     <section><h5>Team {{ i * 2 + $index + 1 }}</h5><ul>@for (player of roster; track player.id) { <li [ngClass]="genderClass(player)">@if (result.options.top.includes(player.id)) { <span aria-label="Top Player">&#9733; </span> }{{ player.name }}</li> }</ul></section>
@@ -323,7 +364,7 @@
               <div class="pickup-matchups">
                 @for (pair of matchups(editing?.id === set.id ? teamEdits : set.board.teams); track $index; let i = $index) {
                   <article class="pickup-matchup">
-                    <h4>Matchup {{ i + 1 }}</h4>
+                    <h4>Matchup {{ i + 1 }} @if (set.board.courts?.[i]; as court) { &middot; Court {{ court }} }</h4>
                     <div class="opponents">
                       @for (roster of [pair.first, pair.second]; track $index; let side = $index) {
                         <section>

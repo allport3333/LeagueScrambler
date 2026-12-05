@@ -3,7 +3,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { DatePipe, NgClass, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { firstValueFrom, timeout } from 'rxjs';
 import { generateScramble, pairKey, PairFrequency } from './scrambler/scramble-engine';
 import { buildScrambleDraft } from './scrambler/scramble-draft';
@@ -19,7 +19,8 @@ import { PickupRequestReviewComponent, PickupReviewResult, pickupRequestReviewOp
 interface Participant { id: string; playerId: number | null; name: string; gender: string | null; }
 interface Registration extends Participant { state: number; playing: boolean | null; seriesRsvp?: boolean; }
 interface Options { configurationMode?: 'size' | 'count'; teamCount: number | null; maxTeamSize: number | null; balanced: boolean; history: string; top: string[]; low: string[]; allowMinimumRepeats: boolean; }
-interface Board { teams: Participant[][]; byes: Participant[]; gamesPerMatchup: number; options: Options; }
+interface Board { teams: Participant[][]; byes: Participant[]; gamesPerMatchup: number; options: Options; courts?: (number | null)[]; }
+interface CourtDraft { value: string; version: number; saving: boolean; error?: string; }
 interface Score { matchup: number; game: number; first: number; second: number; }
 interface GameSet { id: string; number: number; version: number; board: Board; scores: Score[]; isActive: boolean; }
 interface RemovedSet {
@@ -48,7 +49,7 @@ export interface PickupScramblePreferences {
 @Component({
     selector: 'app-pickup-workspace',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, DatePipe, NgClass, NgTemplateOutlet, RouterLink, PickupInvitationQrComponent],
+    imports: [FormsModule, DatePipe, NgClass, NgTemplateOutlet, RouterLink, MatDialogModule, PickupInvitationQrComponent],
     templateUrl: './pickup-workspace.component.html',
     styleUrls: ['./pickup.component.css', './pickup-workspace.component.css']
 })
@@ -95,11 +96,18 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     scrambleSettingsOpen = true;
     private tvRefresh?: ReturnType<typeof setInterval>;
     @ViewChild('tvTemplate') private tvTemplate?: TemplateRef<unknown>;
+    @ViewChild('prioritiesTemplate') private prioritiesTemplate?: TemplateRef<unknown>;
     @ViewChild('savedScrambleHeading') private savedScrambleHeading?: ElementRef<HTMLElement>;
     private tvDialog?: MatDialogRef<unknown>;
+    private tvSelection = 0;
     tvSet?: GameSet;
     tvFullscreen = false;
     tvError = '';
+    private priorityDialog?: MatDialogRef<unknown>;
+    priorityDraft: Record<string, string> = {};
+    prioritySearch = '';
+    private courtDrafts = new Map<string, CourtDraft>();
+    private courtQueue = Promise.resolve();
 
     canLeave(): boolean { return !this.busy; }
 
@@ -142,6 +150,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         this.tvDialog = this.dialogs.open(this.tvTemplate, {width: '100vw', maxWidth: '100vw',
             height: '100dvh', maxHeight: '100dvh', ariaLabel: 'View Scramble'});
         this.tvDialog.afterClosed().subscribe(() => {
+            this.tvSelection++;
             clearInterval(this.tvRefresh);
             this.tvDialog = undefined;
             this.tvSet = undefined;
@@ -153,8 +162,10 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     get parentFullscreen(): boolean { return this.scrambleOnly && document.fullscreenElement === document.documentElement; }
 
     async selectTvSet(id: string): Promise<void> {
+        const selection = ++this.tvSelection;
         this.tvError = '';
-        this.tvSet = await this.refreshSet(id);
+        const saved = await this.refreshSet(id);
+        if (selection === this.tvSelection) this.tvSet = saved;
     }
 
     private async refreshSet(id: string): Promise<GameSet | undefined> {
@@ -211,7 +222,104 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         const draft = buildScrambleDraft(board.teams.map((team, i) => ({id: i + 1, playerIds: team.map(player => ids.get(player.id))})),
             board.byes.map(player => ids.get(player.id)), players.map(player => ({id: ids.get(player.id), name: player.name, gender: player.gender ?? undefined})),
             board.options.top.map(id => ids.get(id)), board.options.low.map(id => ids.get(id)));
-        this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions, data: {draft, pickup: this.session.name}});
+        this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions,
+            data: {draft, pickup: this.session.name, pickupCourts: board.courts}});
+    }
+
+    get priorityPlayers(): Registration[] {
+        const terms = this.prioritySearch.trim().toLocaleLowerCase().split(/\s+/);
+        return this.eligible.filter(player => terms.every(term => player.name.toLocaleLowerCase().includes(term)));
+    }
+
+    prioritySummary(priorities: Record<string, string>): string {
+        const top = this.eligible.filter(player => priorities[player.id] === 'top').length;
+        const low = this.eligible.filter(player => priorities[player.id] === 'low').length;
+        return top || low ? 'Top: ' + top + ' · Low: ' + low : 'All players Regular';
+    }
+
+    priorityNames(kind: 'top' | 'low'): string {
+        const names = this.eligible.filter(player => this.priorityDraft[player.id] === kind).map(player => player.name);
+        return names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '');
+    }
+
+    openPriorities(): void {
+        if (this.priorityDialog || !this.prioritiesTemplate) return;
+        this.priorityDraft = {...this.priority};
+        this.prioritySearch = '';
+        const dialog = this.dialogs.open(this.prioritiesTemplate, {ariaLabel: 'Player Priorities',
+            width: '34rem', maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 24px)', autoFocus: 'first-tabbable'});
+        this.priorityDialog = dialog;
+        dialog.afterClosed().subscribe(() => { if (this.priorityDialog === dialog) this.priorityDialog = undefined; });
+    }
+
+    applyPriorities(): void {
+        Object.assign(this.priority, this.priorityDraft);
+        try { sessionStorage.setItem(this.priorityKey, JSON.stringify(this.priority)); } catch { /* The open workspace retains the choices. */ }
+        this.priorityDialog?.close();
+    }
+
+    private get priorityKey(): string { return 'pickup-priorities-' + this.session.id; }
+
+    courtDraft(set: GameSet, matchup: number): CourtDraft | undefined {
+        return this.courtDrafts.get(set.id + ':' + matchup);
+    }
+
+    changeCourt(set: GameSet, matchup: number, value: string): void {
+        const draft = this.courtDraft(set, matchup);
+        this.courtDrafts.set(set.id + ':' + matchup, {value, version: draft?.version ?? set.version, saving: false});
+    }
+
+    saveCourt(set: GameSet, matchup: number): void {
+        const draft = this.courtDraft(set, matchup);
+        if (!draft || draft.saving || !this.canManageScrambles) return;
+        const key = set.id + ':' + matchup;
+        const value = draft.value.trim();
+        const court = value === '' ? null : Number(value);
+        if (court != null && (!/^\d+$/.test(value) || court < 1 || court > 2147483647)) {
+            draft.error = 'Enter a positive whole court number.';
+            return;
+        }
+        draft.saving = true;
+        draft.error = '';
+        const session = this.currentId;
+        const endpoint = this.endpoint + '/sets/' + set.id + '/courts/' + matchup;
+        this.courtQueue = this.courtQueue.then(async () => {
+            if (session !== this.currentId) return;
+            try {
+                const saved = await firstValueFrom(this.http.put<GameSet>(endpoint, {version: draft.version, court}).pipe(timeout(12000)));
+                if (session !== this.currentId) return;
+                this.courtDrafts.delete(key);
+                for (const [otherKey, other] of this.courtDrafts) {
+                    if (otherKey.startsWith(set.id + ':') && other.version === draft.version) other.version = saved.version;
+                }
+                this.acceptCourtUpdate(saved);
+            } catch (error) {
+                if (session !== this.currentId) return;
+                draft.error = this.message(error);
+                if ([0, 409, 404].includes(error.status) || error.name === 'TimeoutError') {
+                    const latest = await this.refreshSet(set.id);
+                    if (latest) {
+                        this.acceptCourtUpdate(latest);
+                        draft.version = latest.version;
+                        const savedCourt = latest.board.courts?.[matchup - 1] ?? null;
+                        if (savedCourt === court) {
+                            this.courtDrafts.delete(key);
+                            return;
+                        }
+                        if (error.status === 409) draft.error = savedCourt == null
+                            ? 'This matchup has no saved court. Retry to apply your change.'
+                            : 'The saved court is ' + savedCourt + '. Retry to apply your change.';
+                    }
+                }
+            } finally {
+                draft.saving = false;
+            }
+        });
+    }
+
+    private acceptCourtUpdate(saved: GameSet): void {
+        if (this.tvSet?.id === saved.id && this.tvSet.version <= saved.version) this.tvSet = saved;
+        if (this.data?.sets) this.data.sets = this.data.sets.map(set => set.id === saved.id && set.version <= saved.version ? saved : set);
     }
     warnings: string[] = [];
     strictFallback = false;
@@ -227,6 +335,8 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     ngOnChanges(): void {
         if (this.currentId !== this.session.id) {
             this.dialog?.close();
+            this.priorityDialog?.close();
+            this.courtDrafts.clear();
             this.currentId = this.session.id;
             this.data = undefined;
             this.shareUrl = '';
@@ -260,6 +370,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         clearInterval(this.tvRefresh);
         this.playerBrowser?.close();
         this.requestReview?.close();
+        this.priorityDialog?.close();
         this.dialog?.close();
         this.closeTv();
     }
@@ -360,12 +471,21 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                             teamCount, maxTeamSize, balanced, history, games: last.gamesPerMatchup});
                         this.priority = Object.fromEntries([...top.map(id => [id, 'top']), ...low.map(id => [id, 'low'])]);
                     }
+                    this.priority = this.scramblePreferences?.priority ?? this.priority;
+                    try {
+                        const stored = sessionStorage.getItem(this.priorityKey);
+                        if (stored) this.priority = JSON.parse(stored);
+                    } catch { /* Use the latest saved scramble's priorities. */ }
                     if (this.scramblePreferences) {
                         this.options = this.scramblePreferences.options ??= this.options;
-                        this.priority = this.scramblePreferences.priority ??= this.priority;
+                        this.scramblePreferences.priority = this.priority;
                         this.drawExclusions = this.scramblePreferences.exclusions ??= this.drawExclusions;
                     }
                 }
+                if (result.sets) result.sets = result.sets.map(set => {
+                    const known = this.data?.sets?.find(row => row.id === set.id);
+                    return known && known.version > set.version ? known : set;
+                });
                 this.data = result;
                 if (this.tvSet) {
                     this.tvSet = result.sets?.find(set => set.id === this.tvSet.id);
@@ -850,6 +970,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         if (!set || popup.closed) { popup.close(); return; }
         const name = (p: Participant) => ({firstName: p.name, lastName: ''});
         renderLargeMatchupPrint(popup, this.session.name + ' · Game Set ' + set.number, [{
+            court: teamIndex => String(set.board.courts?.[Math.floor(teamIndex / 2)] ?? ''),
             teams: set.board.teams.map((roster, i) => ({players: roster.map(name),
                 scores: this.savedScores(set, Math.floor(i / 2) + 1).map(s => ({game: s.game, points: i % 2 ? s.second : s.first}))})),
             byes: set.board.byes.map(name), games: set.board.gamesPerMatchup

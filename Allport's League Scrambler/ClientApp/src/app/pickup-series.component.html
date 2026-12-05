@@ -17,6 +17,15 @@
       }
     </header>
     @if (item.manage) {
+      <div class="series-actions series-navigation">
+        @if (section === 'roster') {
+          <button type="button" [disabled]="busy" (click)="changeSection('')">Upcoming Sessions</button>
+        }
+        <button type="button" [disabled]="busy" [attr.aria-pressed]="section === 'roster'" (click)="changeSection('roster')">Manage Players &middot; {{ item.roster?.length }}</button>
+        <button type="button" [disabled]="busy" (click)="changeSection('history')">View Session History</button>
+        <button type="button" [disabled]="busy" (click)="changeSection('settings')">Edit Series Settings</button>
+      </div>
+      @if (section !== 'roster') {
       <section class="panel occurrence-panel" aria-labelledby="pickup-dates-heading">
         <h2 id="pickup-dates-heading">Upcoming Sessions</h2>
         <ul class="occurrence-list">
@@ -53,11 +62,7 @@
           </form>
         }
       </section>
-      <div class="series-actions">
-        <button type="button" [disabled]="busy" (click)="changeSection('roster')">Manage Players &middot; {{ item.roster?.length }}</button>
-        <button type="button" [disabled]="busy" (click)="changeSection('history')">View Session History</button>
-        <button type="button" [disabled]="busy" (click)="changeSection('settings')">Edit Series Settings</button>
-      </div>
+      }
     }
     @if (!item.manage) {
       <section class="panel player-session-card" aria-label="Pickup registration" [attr.aria-busy]="busy">
@@ -153,47 +158,95 @@
       </section>
     }
     @if (item.manage && section === 'roster') {
-      <section class="panel">
-        <h2>Recurring Roster</h2>
-        <form class="series-actions" (ngSubmit)="search()">
-          <label>Search existing players <input name="playerSearch" [(ngModel)]="query"></label>
-          <button type="submit" [disabled]="busy || query.trim().length < 2">Search Players</button>
-        </form>
-        <div class="player-list">
-          @for (player of results; track player.id) {
-            <label><input type="checkbox" [checked]="draftRoster.has(player.id)" [disabled]="busy"
-              (change)="toggle(player, $any($event.target).checked)"> {{ player.firstName }} {{ player.lastName }}</label>
-          }
-        </div>
-        <h3>{{ draftRoster.size }} roster members</h3>
-        <div class="player-list">
-          @for (player of draftRoster.values(); track player.id) {
-            <div>
-              <label><input type="checkbox" checked [disabled]="busy" (change)="toggle(player, false)"> {{ player.displayName || (player.firstName + ' ' + player.lastName) }}</label>
-              <button type="button" [disabled]="busy || rosterDirty" (click)="editPlayer(player)" [attr.aria-label]="'Edit series display name for ' + player.firstName + ' ' + player.lastName">Edit</button>
-            </div>
-          }
-        </div>
-        <button type="button" class="primary" [disabled]="busy || !rosterDirty" (click)="saveRoster()">Save Roster</button>
-        @if (editingPlayer; as player) {
-          <form class="series-actions" (ngSubmit)="savePlayer()">
-            <label>Series display name for {{ player.firstName }} {{ player.lastName }} <input name="displayName" maxlength="100" [(ngModel)]="displayName"></label>
-            <button type="submit" [disabled]="busy || rosterDirty">Save Display Name</button>
-            <button type="button" [disabled]="busy" (click)="editingPlayer = undefined">Cancel</button>
-          </form>
+      <section class="panel roster-manager">
+        <h2>Recurring Pickup Roster</h2>
+        <p class="roster-count">{{ item.roster?.length }} Members &middot; {{ visibleCount }} Default Visible &middot;
+          {{ (item.roster?.length ?? 0) - visibleCount }} Hidden</p>
+        @if (rosterNeedsRefresh) {
+          <p role="alert">The change was saved. Reload the roster to see the updated players.</p>
+          <button type="button" [disabled]="busy" (click)="refreshRoster()">Reload Roster</button>
         }
-        <details>
-          <summary>Add a player without an account</summary>
-          <form class="series-actions" (ngSubmit)="addGuest()">
-            <label>First name <input name="firstName" maxlength="45" [(ngModel)]="guest.firstName" required></label>
-            <label>Last name <input name="lastName" maxlength="45" [(ngModel)]="guest.lastName" required></label>
-            <label>Gender <select name="gender" [(ngModel)]="guest.gender"><option>Unspecified</option><option>Female</option><option>Male</option></select></label>
-            <button type="submit" [disabled]="busy || rosterDirty || !guest.firstName.trim() || !guest.lastName.trim()">Add Player</button>
-          </form>
-        </details>
+        <div class="series-actions roster-toolbar">
+          <label>Search roster members <input type="search" [(ngModel)]="rosterQuery"></label>
+          <label>Sign In Visibility
+            <select [(ngModel)]="visibilityFilter">
+              <option value="all">All Players</option>
+              <option value="visible">Visible in Sign In</option>
+              <option value="hidden">Hidden from Sign In</option>
+            </select>
+          </label>
+          <button type="button" class="primary" [disabled]="busy || rosterNeedsRefresh" (click)="browsePlayers()">Add Players</button>
+          <button type="button" [disabled]="busy || rosterNeedsRefresh" (click)="newRosterPlayer()">Create Player</button>
+        </div>
+        <div class="recurring-table-scroll" role="region" aria-label="Recurring roster" tabindex="0">
+        <table class="recurring-players">
+          <thead><tr><th scope="col">Player</th><th scope="col">Last Pickup</th><th scope="col">Sign In Visibility</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            @for (player of filteredRoster; track player.id) {
+              <tr>
+                <th scope="row">
+                  {{ player.displayName || playerName(player) }}
+                  @if (player.displayName && player.displayName !== playerName(player)) { <small>{{ playerName(player) }}</small> }
+                </th>
+                <td><span class="roster-mobile-label">Last Pickup</span>
+                  @if (player.lastPlayed) { <time [attr.datetime]="player.lastPlayed">{{ player.lastPlayed | date:'mediumDate' }}</time> }
+                  @else { Unknown }
+                </td>
+                <td><span class="roster-mobile-label">Sign In Visibility</span>
+                  <span [class.roster-hidden]="isHidden(player)">{{ player.hiddenFromDefaultSignIn ? 'Manually hidden' :
+                    player.autoInactive ? 'Hidden for inactivity' : 'Visible' }}</span>
+                  @if (player.hiddenFromDefaultSignIn && player.autoInactive) { <small>Also inactive</small> }
+                </td>
+                <td class="roster-row-actions">
+                  <button type="button" [disabled]="busy || rosterNeedsRefresh" (click)="editPlayer(player)">Edit</button>
+                  <button type="button" [disabled]="busy || rosterNeedsRefresh" (click)="setVisibility(player)">{{ player.hiddenFromDefaultSignIn ? 'Unhide' : 'Hide' }}</button>
+                  <button type="button" [disabled]="busy || rosterNeedsRefresh" (click)="removePlayer(player)">Remove from Roster</button>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="4" class="roster-empty">No roster members match.</td></tr>
+            }
+          </tbody>
+        </table>
+        </div>
       </section>
     }
   }
+  <ng-template #rosterEditor>
+    <h2 mat-dialog-title>Edit Pickup Roster Member</h2>
+    <form (ngSubmit)="savePlayer()">
+      <mat-dialog-content class="roster-dialog-fields">
+        <p><strong>{{ playerName(editingPlayer) }}</strong><br>Player ID {{ editingPlayer.id }}</p>
+        <p>Last verified Pickup @if (editingPlayer.lastPlayed) { {{ editingPlayer.lastPlayed | date:'mediumDate' }} } @else { Unknown }</p>
+        <label>Series display name <input name="displayName" maxlength="100" [(ngModel)]="displayName" [disabled]="busy"></label>
+        <label class="roster-choice"><input type="checkbox" name="hidden" [(ngModel)]="editHidden"
+          (ngModelChange)="editChangesVisibility = true" [disabled]="busy"> Hide from default Sign In</label>
+        @if (editingPlayer.autoInactive) { <small>The inactivity filter also hides this player from the default list.</small> }
+        @if (dialogError) { <p class="registration-error" role="alert">{{ dialogError }}</p> }
+      </mat-dialog-content>
+      <mat-dialog-actions align="end">
+        <button type="button" mat-dialog-close [disabled]="busy">Cancel</button>
+        <button type="submit" class="primary" [disabled]="busy">Save Changes</button>
+      </mat-dialog-actions>
+    </form>
+  </ng-template>
+  <ng-template #createRosterPlayer>
+    <h2 mat-dialog-title>Create Player</h2>
+    <form (ngSubmit)="addGuest()">
+      <mat-dialog-content class="roster-dialog-fields">
+        <label>First name <input name="firstName" maxlength="45" [(ngModel)]="guest.firstName" required [disabled]="busy"></label>
+        <label>Last name <input name="lastName" maxlength="45" [(ngModel)]="guest.lastName" required [disabled]="busy"></label>
+        <label>Gender <select name="gender" [(ngModel)]="guest.gender" [disabled]="busy">
+          <option>Unspecified</option><option>Female</option><option>Male</option>
+        </select></label>
+        @if (dialogError) { <p class="registration-error" role="alert">{{ dialogError }}</p> }
+      </mat-dialog-content>
+      <mat-dialog-actions align="end">
+        <button type="button" mat-dialog-close [disabled]="busy">Cancel</button>
+        <button type="submit" class="primary" [disabled]="busy || !guest.firstName.trim() || !guest.lastName.trim()">Add Player</button>
+      </mat-dialog-actions>
+    </form>
+  </ng-template>
   @if (section === 'settings' && (details?.manage || (!id && (signedIn | async)))) {
     <section class="panel">
       <h2>{{ id ? 'Series Settings' : 'Create Recurring Pickup' }}</h2>

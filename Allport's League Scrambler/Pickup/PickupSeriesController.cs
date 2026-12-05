@@ -28,7 +28,7 @@ public sealed partial class PickupController
         ? null : JsonSerializer.Deserialize<OccurrenceDefaults>(defaults);
     internal static bool HasScheduledStart(string defaults) => Snapshot(defaults)?.HasStartTime != false;
     public sealed record SeriesRosterInput(int Version, int[] PlayerIds);
-    public sealed record SeriesPlayerName(int Version, [StringLength(100)] string DisplayName);
+    public sealed record SeriesPlayerName(int Version, [StringLength(100)] string DisplayName, bool? HiddenFromDefaultSignIn);
     public sealed record SeriesGuestInput(int Version, [Required, StringLength(45)] string FirstName,
         [Required, StringLength(45)] string LastName, string Gender);
     public sealed record SeriesManagerInput(int Version, [Required, StringLength(256)] string Email, bool Assigned);
@@ -95,7 +95,10 @@ public sealed partial class PickupController
                                     join player in db.Players on member.PlayerId equals player.Id
                                     where member.SeriesId == id
                                     orderby player.FirstName, player.LastName, player.Id
-                                    select new { player.Id, player.FirstName, player.LastName, player.Gender, member.DisplayName }).ToListAsync() : null;
+                                    select new { player.Id, player.FirstName, player.LastName, player.Gender, member.DisplayName,
+                                        member.HiddenFromDefaultSignIn }).ToListAsync() : null;
+        var today = SeriesToday(series, now);
+        var activity = roster == null ? null : await LastPickupDates(db, roster.Select(player => player.Id).ToArray(), today);
         var legacyDates = manage && series.LegacyLeagueId is int legacyId ? await LegacyDates(db, legacyId) : null;
         var owner = CanEditSeriesManagers(series);
         var managerEmails = owner ? await (from member in db.PickupSeriesManagers
@@ -115,8 +118,13 @@ public sealed partial class PickupController
                 Open = SeriesSignupOpen(series, next) },
             Version = manage ? (int?)series.Version : null, Defaults = JsonSerializer.Deserialize<SeriesDefaults>(series.DefaultsJson),
             Manage = manage, EditManagers = owner, ManagerEmails = managerEmails,
-            Today = SeriesToday(series, now), UpcomingDates = ScheduledDates(series).Take(4),
-            Sessions = sessions.Select(row => PresentOccurrence(series, row)), Roster = roster, LegacyDates = legacyDates });
+            Today = today, UpcomingDates = ScheduledDates(series).Take(4),
+            Sessions = sessions.Select(row => PresentOccurrence(series, row)),
+            Roster = roster?.Select(player => {
+                var lastPlayed = activity.GetValueOrDefault(player.Id);
+                return new { player.Id, player.FirstName, player.LastName, player.Gender, player.DisplayName,
+                    player.HiddenFromDefaultSignIn, lastPlayed, autoInactive = IsInactive(lastPlayed, today) };
+            }), LegacyDates = legacyDates });
     }
 
     private static object PresentOccurrence(PickupSeries series, OccurrenceRow entry) => new
@@ -177,8 +185,76 @@ public sealed partial class PickupController
             var member = await db.PickupSeriesPlayers.FindAsync(id, playerId);
             if (member == null) return NotFound();
             member.DisplayName = string.IsNullOrWhiteSpace(input.DisplayName) ? null : input.DisplayName.Trim();
+            if (input.HiddenFromDefaultSignIn is bool hidden) member.HiddenFromDefaultSignIn = hidden;
             return NoContent();
         });
+
+    [Authorize, SameOrigin, HttpPut("series/{id:guid}/players/{playerId:int}/visibility")]
+    public Task<IActionResult> SetSeriesPlayerVisibility(Guid id, int playerId, SeriesVisibilityInput input) =>
+        WithSeries(id, input.Version, async (db, series) =>
+        {
+            var member = await db.PickupSeriesPlayers.FindAsync(id, playerId);
+            if (member == null) return NotFound();
+            member.HiddenFromDefaultSignIn = input.Hidden;
+            return NoContent();
+        });
+
+    [Authorize, HttpGet("series/{id:guid}/player-options")]
+    public async Task<IActionResult> SeriesPlayerOptions(Guid id)
+    {
+        if (!PickupEnvironment.Enabled) return NotFound();
+        await using var db = new DataContext();
+        var series = await db.PickupSeries.FindAsync(id);
+        if (series == null || !CanManageSeries(db, series)) return NotFound();
+        var players = await db.Players.AsNoTracking().OrderBy(player => player.LastName).ThenBy(player => player.FirstName)
+            .ThenBy(player => player.Id).Select(player => new { player.Id, player.FirstName, player.LastName, player.Gender,
+                AlreadyAdded = db.PickupSeriesPlayers.Any(member => member.SeriesId == id && member.PlayerId == player.Id) }).ToListAsync();
+        return Ok(new { players = players.Select(player => new { player.Id, player.FirstName, player.LastName, player.AlreadyAdded,
+            IsMale = player.Gender == "Male" ? (bool?)true : player.Gender == "Female" ? false : null }) });
+    }
+
+    [Authorize, SameOrigin, HttpPost("series/{id:guid}/players/{playerId:int}")]
+    public Task<IActionResult> AddSeriesMember(Guid id, int playerId, SeriesMemberVersion input) =>
+        WithSeries(id, input.Version, async (db, series) =>
+        {
+            var player = await db.Players.FindAsync(playerId);
+            if (player == null) return NotFound();
+            if (await db.PickupSeriesPlayers.FindAsync(id, playerId) != null) return NoContent();
+            if (await db.PickupSeriesPlayers.CountAsync(row => row.SeriesId == id) >= 250) return Invalid("The roster is full.");
+            db.PickupSeriesPlayers.Add(new PickupSeriesPlayer { SeriesId = id, PlayerId = playerId });
+            return await AddUpcomingCandidates(db, series, player);
+        });
+
+    [Authorize, SameOrigin, HttpDelete("series/{id:guid}/players/{playerId:int}")]
+    public Task<IActionResult> RemoveSeriesMember(Guid id, int playerId, int version) =>
+        WithSeries(id, version, async (db, series) =>
+        {
+            var member = await db.PickupSeriesPlayers.FindAsync(id, playerId);
+            if (member == null) return NotFound();
+            db.PickupSeriesPlayers.Remove(member);
+            return NoContent();
+        });
+
+    private async Task<IActionResult> AddUpcomingCandidates(DataContext db, PickupSeries series, Player player)
+    {
+        var today = SeriesToday(series, PickupEnvironment.UtcNow);
+        var dates = await db.PickupSessions.Where(row => row.SeriesId == series.Id && row.LocalDate >= today &&
+            (row.State == SessionState.Published || row.State == SessionState.InProgress)).OrderBy(row => row.LocalDate).ToListAsync();
+        foreach (var date in dates)
+        {
+            if (!await AcquirePickupLock(db, "pickup-session:" + date.Id)) return ConflictMessage("A dated session is busy. Try again.");
+            await db.Entry(date).ReloadAsync();
+            if ((date.State is SessionState.Published or SessionState.InProgress) && await SeedDatedCandidates(db, date, [player]))
+            {
+                RecordOccurrenceLifecycle(date);
+                date.AttendanceVersion++;
+            }
+        }
+        return NoContent();
+    }
+
+    public sealed record SeriesVisibilityInput(int Version, bool Hidden);
+    public sealed record SeriesMemberVersion(int Version);
 
     [Authorize, SameOrigin, HttpPost("series/{id:guid}/guest")]
     public Task<IActionResult> CreateSeriesPlayer(Guid id, SeriesGuestInput input) => WithSeries(id, input.Version, async (db, series) =>
@@ -196,7 +272,8 @@ public sealed partial class PickupController
         db.Players.Add(player);
         await db.SaveChangesAsync();
         db.PickupSeriesPlayers.Add(new PickupSeriesPlayer { SeriesId = id, PlayerId = player.Id });
-        return Ok(new { player.Id });
+        var seeded = await AddUpcomingCandidates(db, series, player);
+        return seeded is NoContentResult ? Ok(new { player.Id }) : seeded;
     });
 
     [Authorize, SameOrigin, HttpPut("series/{id:guid}/managers")]

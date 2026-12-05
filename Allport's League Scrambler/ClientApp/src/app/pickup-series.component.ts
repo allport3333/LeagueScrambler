@@ -1,9 +1,11 @@
 import { AsyncPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, TemplateRef, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, from } from 'rxjs';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { ExistingPlayerBrowserComponent, PickupBrowserPlayer, PickupPlayerBrowser } from './league-management/existing-player-browser.component';
 import { AuthService } from './auth.service';
 import { injectConfirmation } from './confirmation-dialog';
 import { protectPendingWork } from './pwa/pending-work.service';
@@ -13,7 +15,7 @@ import { pickupSessionAction, pickupState } from './pickup-session-state';
 export const pickupWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 interface Occurrence {id: string; localDate: string; state: number; gameSets: number; playing: number; registrationOpen: boolean; attendanceVersion: number;}
 export interface PickupSeriesCard { id: string; name: string; sport: string; weekday: number; status: string; nextDate?: string; current?: Occurrence; upcoming?: Occurrence[]; }
-interface Player {id: number; firstName: string; lastName: string; gender: string; displayName?: string;}
+interface Player {id: number; firstName: string; lastName: string; gender: string; displayName?: string; hiddenFromDefaultSignIn: boolean; autoInactive: boolean; lastPlayed?: string;}
 interface Facility {id: number; name: string; city: string; region: string;}
 interface SeriesSettings {
     name: string; sport: string; description: string; venueId: number | null; timeZone: string;
@@ -36,7 +38,7 @@ interface LegacyDay {
 
 @Component({
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe],
+    imports: [FormsModule, RouterLink, DatePipe, AsyncPipe, MatDialogModule],
     templateUrl: './pickup-series.component.html',
     styleUrls: ['./pickup.component.css', './pickup-series.component.css']
 })
@@ -57,19 +59,24 @@ export class PickupSeriesComponent {
     selectedDate = '';
     error = '';
     notice = '';
+    rosterNeedsRefresh = false;
     busy = false;
     pendingRegistration?: 'join-series' | 'leave-series' | 'join-week' | 'cancel-week';
     private readonly confirm = injectConfirmation();
-    query = '';
-    results: Player[] = [];
-    private searchVersion = 0;
-    draftRoster = new Map<number, Player>();
-    rosterDirty = false;
+    private readonly dialogs = inject(MatDialog);
+    @ViewChild('rosterEditor') private rosterEditor: TemplateRef<unknown>;
+    @ViewChild('createRosterPlayer') private createRosterPlayer: TemplateRef<unknown>;
+    private rosterDialog?: MatDialogRef<unknown>;
+    rosterQuery = '';
+    visibilityFilter = 'all';
     settingsDirty = false;
     guest = {firstName: '', lastName: '', gender: 'Unspecified'};
     manager = '';
     editingPlayer?: Player;
     displayName = '';
+    editHidden = false;
+    editChangesVisibility = false;
+    dialogError = '';
     facilityQuery = '';
     facilities: Facility[] = [];
     legacy?: LegacyDay;
@@ -79,7 +86,7 @@ export class PickupSeriesComponent {
         defaults: {configurationMode: 'size', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1} };
 
     constructor() {
-        protectPendingWork(() => this.rosterDirty || this.settingsDirty || this.busy);
+        protectPendingWork(() => this.settingsDirty || this.busy);
         if (this.id) void this.load(true);
         void firstValueFrom(this.http.get<string[]>('/api/pickup/catalog')).then(sports => this.sports = sports,
             error => this.error = this.message(error));
@@ -118,14 +125,14 @@ export class PickupSeriesComponent {
     }
     async canLeave(): Promise<boolean> {
         if (this.busy) return false;
-        if (!this.rosterDirty && !this.settingsDirty) return true;
+        if (!this.settingsDirty) return true;
         return this.confirm({title: 'Discard Unsaved Changes?', message: 'Your Pickup series changes have not been saved.',
             action: 'Discard Changes', dismiss: 'Keep Editing'});
     }
 
     async changeSection(section: string): Promise<void> {
         if (!await this.canLeave()) return;
-        this.rosterDirty = this.settingsDirty = false;
+        this.settingsDirty = false;
         this.resetDrafts();
         this.section = this.section === section ? '' : section;
         this.error = this.notice = '';
@@ -134,17 +141,18 @@ export class PickupSeriesComponent {
     private resetDrafts(): void {
         if (!this.details) return;
         this.form = {...this.details, startTime: wallTime(this.details.startTime) || null, defaults: {...this.details.defaults}};
-        this.draftRoster = new Map((this.details.roster ?? []).map(player => [player.id, player]));
     }
 
-    private async load(initial = false): Promise<void> {
+    private async load(initial = false): Promise<boolean> {
         try {
             const details = await firstValueFrom(this.http.get<SeriesDetails>(this.endpoint));
-            if (this.destroy.destroyed) return;
+            if (this.destroy.destroyed) return false;
             this.details = details;
+            this.rosterNeedsRefresh = false;
             this.resetDrafts();
             if (initial) this.selectedDate = this.route.snapshot.queryParamMap.get('date') ?? this.nextDate ?? '';
-        } catch (error) { this.error = this.message(error); }
+            return true;
+        } catch (error) { this.error = this.message(error); return false; }
     }
 
     private message(error: {error?: {message?: string}; status?: number}): string {
@@ -218,7 +226,7 @@ export class PickupSeriesComponent {
             const session = this.details.sessions.find(row => row.localDate === date) ??
                 await firstValueFrom(this.http.post<{id: string}>(this.endpoint + '/occurrences', {date}));
             if (this.destroy.destroyed) return;
-            this.rosterDirty = this.settingsDirty = this.busy = false;
+            this.settingsDirty = this.busy = false;
             await this.router.navigate(['/pickup', session.id]);
         });
     }
@@ -229,60 +237,146 @@ export class PickupSeriesComponent {
             await firstValueFrom(this.http.post('/api/pickup/sessions/' + session.id + '/reopen',
                 {attendanceVersion: session.attendanceVersion}));
             if (this.destroy.destroyed) return;
-            this.rosterDirty = this.settingsDirty = this.busy = false;
+            this.settingsDirty = this.busy = false;
             await this.router.navigate(['/pickup', session.id]);
         });
     }
 
-    async search(): Promise<void> {
-        const current = ++this.searchVersion;
-        if (this.query.trim().length < 2) { this.results = []; return; }
-        try {
-            const matches = await firstValueFrom(this.http.get<Player[]>(this.endpoint + '/players', {params: {q: this.query.trim()}}));
-            if (current === this.searchVersion && !this.destroy.destroyed) this.results = matches;
-        } catch (error) { if (current === this.searchVersion) this.error = this.message(error); }
+    get visibleCount(): number {
+        return (this.details?.roster ?? []).filter(player => !this.isHidden(player)).length;
     }
 
-    toggle(player: Player, selected: boolean): void {
-        if (selected) this.draftRoster.set(player.id, player);
-        else this.draftRoster.delete(player.id);
-        this.rosterDirty = true;
+    get filteredRoster(): Player[] {
+        const terms = this.rosterQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+        return (this.details?.roster ?? []).filter(player => {
+            const names = [player.firstName, player.lastName, player.displayName].join(' ').toLocaleLowerCase();
+            return terms.every(term => names.includes(term)) &&
+                (this.visibilityFilter === 'all' || (this.visibilityFilter === 'hidden') === this.isHidden(player));
+        });
     }
+
+    playerName(player: Player): string { return player.firstName + ' ' + player.lastName; }
+
+    isHidden(player: Player): boolean { return player.hiddenFromDefaultSignIn || player.autoInactive; }
 
     editPlayer(player: Player): void {
+        if (this.busy || this.rosterDialog) return;
         this.editingPlayer = player;
         this.displayName = player.displayName ?? '';
+        this.editHidden = player.hiddenFromDefaultSignIn;
+        this.editChangesVisibility = false;
+        this.openRosterDialog(this.rosterEditor, 'Edit Pickup Roster Member');
+    }
+
+    newRosterPlayer(): void {
+        if (this.busy || this.rosterDialog) return;
+        this.editingPlayer = undefined;
+        this.guest = {firstName: '', lastName: '', gender: 'Unspecified'};
+        this.openRosterDialog(this.createRosterPlayer, 'Create Player');
+    }
+
+    private openRosterDialog(template: TemplateRef<unknown>, label: string): void {
+        this.dialogError = '';
+        const dialog = this.dialogs.open(template, {ariaLabel: label, width: '30rem', maxWidth: 'calc(100vw - 24px)'});
+        this.rosterDialog = dialog;
+        dialog.afterClosed().subscribe(() => { if (this.rosterDialog === dialog) this.rosterDialog = undefined; });
+    }
+
+    private async saveRosterChange(write: () => Promise<unknown>, notice: string, dialog = false): Promise<void> {
+        if (this.busy || this.rosterNeedsRefresh) return;
+        this.busy = true;
+        this.error = this.notice = this.dialogError = '';
+        if (dialog && this.rosterDialog) this.rosterDialog.disableClose = true;
+        try {
+            await write();
+            if (this.destroy.destroyed) return;
+            await this.reloadSavedRoster();
+            this.notice = notice;
+            if (dialog) this.rosterDialog?.close();
+        } catch (error) {
+            if (this.destroy.destroyed) return;
+            if (error.status === 409) {
+                await this.load();
+                if (dialog && this.editingPlayer) {
+                    const current = this.details.roster?.find(player => player.id === this.editingPlayer.id);
+                    if (current) {
+                        this.editingPlayer = current;
+                        if (!this.editChangesVisibility) this.editHidden = current.hiddenFromDefaultSignIn;
+                    }
+                }
+            }
+            const message = this.message(error);
+            if (dialog) this.dialogError = message;
+            else this.error = message;
+        } finally {
+            if (dialog && this.rosterDialog) this.rosterDialog.disableClose = false;
+            this.busy = false;
+        }
+    }
+
+    private async reloadSavedRoster(): Promise<void> {
+        this.rosterNeedsRefresh = !await this.load();
+        if (this.rosterNeedsRefresh && !this.destroy.destroyed) this.error = '';
+    }
+
+    async refreshRoster(): Promise<void> {
+        if (this.busy) return;
+        this.busy = true;
+        try { await this.reloadSavedRoster(); }
+        finally { this.busy = false; }
     }
 
     savePlayer(): void {
-        if (!this.editingPlayer || this.rosterDirty) return;
-        void this.action(async () => {
-            await firstValueFrom(this.http.put(this.endpoint + '/players/' + this.editingPlayer.id,
-                {version: this.details.version, displayName: this.displayName}));
-            this.editingPlayer = undefined;
-            await this.load();
-            this.notice = 'Series display name saved.';
-        });
+        const player = this.editingPlayer;
+        if (!player) return;
+        void this.saveRosterChange(() => firstValueFrom(this.http.put(this.endpoint + '/players/' + player.id,
+            {version: this.details.version, displayName: this.displayName,
+                hiddenFromDefaultSignIn: this.editChangesVisibility ? this.editHidden : undefined})),
+        'Roster member updated.', true);
     }
 
-    saveRoster(): void {
-        void this.action(async () => {
-            await firstValueFrom(this.http.put(this.endpoint + '/players',
-                {version: this.details.version, playerIds: [...this.draftRoster.keys()]}));
-            this.rosterDirty = false;
-            await this.load();
-            this.notice = 'Recurring roster saved.';
-        });
+    setVisibility(player: Player): void {
+        const hidden = !player.hiddenFromDefaultSignIn;
+        void this.saveRosterChange(() => firstValueFrom(this.http.put(this.endpoint + '/players/' + player.id + '/visibility',
+            {version: this.details.version, hidden})),
+        hidden ? 'Player hidden from default Sign In.' : player.autoInactive
+            ? 'Manual hide removed. The inactivity filter still applies.' : 'Player visible in default Sign In.');
+    }
+
+    async removePlayer(player: Player): Promise<void> {
+        const version = this.details.version;
+        if (this.busy || !await this.confirm({title: 'Remove from Recurring Roster?', action: 'Remove from Roster', tone: 'danger',
+            message: this.playerName(player) + ' will be removed from this series roster. Past attendance and results will be kept.'})) return;
+        await this.saveRosterChange(() => firstValueFrom(this.http.delete(this.endpoint + '/players/' + player.id,
+            {params: {version}})), 'Player removed from the recurring roster.');
+    }
+
+    browsePlayers(): void {
+        if (this.busy || this.rosterDialog) return;
+        const pickup: PickupPlayerBrowser = {
+            load: () => this.http.get<{players: PickupBrowserPlayer[]}>(this.endpoint + '/player-options'),
+            add: id => from(this.addRosterPlayer(id))
+        };
+        const ref = this.dialogs.open(ExistingPlayerBrowserComponent, {width: 'min(1100px, calc(100vw - 16px))',
+            maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)',
+            data: {leagueName: this.details.name, pickup, onAdded: () => { this.notice = 'Player added to the recurring roster.'; }}});
+        this.rosterDialog = ref;
+        ref.afterClosed().subscribe(() => { if (this.rosterDialog === ref) this.rosterDialog = undefined; });
+    }
+
+    private async addRosterPlayer(id: number): Promise<void> {
+        try {
+            await firstValueFrom(this.http.post(this.endpoint + '/players/' + id, {version: this.details.version}));
+            await this.reloadSavedRoster();
+        } catch (error) {
+            if (error.status === 409) await this.load();
+            throw error;
+        }
     }
 
     addGuest(): void {
-        if (this.rosterDirty) return;
-        void this.action(async () => {
-            await firstValueFrom(this.http.post(this.endpoint + '/guest', {...this.guest, version: this.details.version}));
-            this.guest = {firstName: '', lastName: '', gender: 'Unspecified'};
-            await this.load();
-            this.notice = 'Player added to the recurring roster.';
-        });
+        void this.saveRosterChange(() => firstValueFrom(this.http.post(this.endpoint + '/guest',
+            {...this.guest, version: this.details.version})), 'Player added to the recurring roster.', true);
     }
 
     readonly matchesVenue = (facility: Facility) => facility.id === this.form.venueId;

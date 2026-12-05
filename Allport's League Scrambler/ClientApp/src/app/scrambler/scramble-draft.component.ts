@@ -9,6 +9,7 @@ export const scrambleDraftDialogOptions = {
 
 export interface ScrambleDraftData {
     pickup?: string;
+    pickupCourts?: readonly (number | null)[];
     tournament?: { name: string; roundNumber: number; proposed: boolean };
     draft: ScrambleDraft;
     save?: () => Promise<void>;

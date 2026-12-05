@@ -141,6 +141,7 @@ namespace Allport_s_League_Scrambler.Data
             eventFacility.HasOne<User>().WithMany().HasForeignKey(row => row.LeadAdminId).OnDelete(DeleteBehavior.SetNull);
             modelBuilder.Entity<PickupSeries>().ToTable("PickupSeries", "dbo");
             modelBuilder.Entity<PickupSeriesPlayer>().ToTable("PickupSeriesPlayer", "dbo").HasKey(row => new { row.SeriesId, row.PlayerId });
+            modelBuilder.Entity<PickupSeriesPlayer>().Property(row => row.HiddenFromDefaultSignIn).HasDefaultValue(false);
             modelBuilder.Entity<PickupScoreRevision>().ToTable("PickupScoreRevision", "dbo").HasKey(row => new { row.GameSetId, row.Version });
             modelBuilder.Entity<PickupSeriesManager>().ToTable("PickupSeriesManager", "dbo").HasKey(row => new { row.SeriesId, row.AccountId });
             modelBuilder.Entity<PickupSeries>().HasIndex(row => row.LegacyLeagueId).IsUnique().HasFilter("[LegacyLeagueId] IS NOT NULL");

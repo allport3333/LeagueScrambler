@@ -28,6 +28,8 @@
                     @if (entry) {
                         @for (player of [entry.player]; track player.id) {
                             <span class="pool-player" [class.top]="player.top" [class.in-flight]="moving?.player.id === player.id"
+                                [class.pickup-pool-male]="actions.pickup && player.gender === 'male'"
+                                [class.pickup-pool-female]="actions.pickup && player.gender === 'female'"
                                 [attr.data-pool]="player.id" [title]="player.name">
                                 @if (player.top) { <span aria-hidden="true">&#9733;</span><span class="sr-only">Top player: </span> }
                                 <span class="name">{{ player.name }}</span>
@@ -45,6 +47,7 @@
                     <article class="matchup" [class.opposing-highlight]="opposingHighlight === window.matchup.id"
                         [attr.data-matchup]="window.matchup.id">
                         <h3>{{ window.matchup.label }}
+                            @if (actions.pickupCourts?.[window.matchup.id]; as court) { <small> &middot; Court {{ court }}</small> }
                             @if (window.start || window.split) {
                                 <small> &middot; roster {{ window.start + 1 }}&ndash;{{ window.end }}</small>
                             }

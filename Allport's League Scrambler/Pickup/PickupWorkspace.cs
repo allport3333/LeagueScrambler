@@ -177,16 +177,27 @@ public sealed partial class PickupController
         if (session == null || !CanManageSignIn(session)) return NotFound();
         var roster = await Roster(db, id);
         var inactive = await InactiveSignInPlayers(db, session, roster);
+        var series = session.SeriesId.HasValue ? await db.PickupSeries.FindAsync(session.SeriesId.Value) : null;
+        var membership = series == null ? null : await db.PickupSeriesPlayers.Where(row => row.SeriesId == series.Id)
+            .ToDictionaryAsync(row => row.PlayerId, row => row.HiddenFromDefaultSignIn);
+        var upcoming = series != null && session.LocalDate >= SeriesToday(series, PickupEnvironment.UtcNow);
+        bool ManuallyHidden(RosterPlayer player) =>
+            player.PlayerId is int playerId && membership?.GetValueOrDefault(playerId) == true;
         return Ok(new { session.Name, session.LocalDate, session.SeriesId, session.State, session.AttendanceVersion, session.CheckedInOnly,
+            rosterVersion = series?.Version,
             session.StartsUtc, session.EndsUtc, session.Visibility,
             timeZone = Snapshot(session)?.TimeZone ?? await db.PickupVenues.Where(venue => venue.Id == session.VenueId)
                 .Select(venue => venue.TimeZone).FirstOrDefaultAsync() ?? "America/Detroit",
             invitationOpen = session.Visibility != SessionVisibility.Private && await SessionSignupOpen(db, session),
             Locked = session.State is not (SessionState.Published or SessionState.InProgress),
             Requests = roster.Where(row => row.State == RegistrationState.PendingApproval).Select(row => new { row.Id, row.Name }),
-            Players = roster.Where(row => row.State == RegistrationState.Confirmed).Select(row =>
+            Players = roster.Where(row => row.State == RegistrationState.Confirmed &&
+                (!upcoming || row.PlayerId is not int playerId || membership.ContainsKey(playerId) ||
+                    row.Playing != false || row.SeriesRsvp || row.AttendanceTouched)).Select(row =>
                 new { row.Id, row.Name, row.Gender, Present = Eligible(session, row),
-                    HiddenByDefault = row.PlayerId is int playerId && !row.AttendanceTouched && inactive.Contains(playerId) }) });
+                    ManuallyHidden = ManuallyHidden(row),
+                    AutoInactive = row.PlayerId is int permanentId && inactive.Contains(permanentId),
+                    HiddenByDefault = ManuallyHidden(row) || (row.PlayerId is int candidate && !row.AttendanceTouched && inactive.Contains(candidate)) }) });
     }
 
     public sealed record SignInChange(int Version, Guid? PlayerId, bool Present, bool? CheckedInOnly);
@@ -438,5 +449,5 @@ public sealed partial class PickupController
     public sealed record GameScore(int Matchup, int Game, int First, int Second);
     public sealed record Participant(Guid Id, int? PlayerId, string Name, string Gender);
     public sealed record RosterPlayer(Guid Id, int? PlayerId, string Name, RegistrationState State, bool? Playing, string Gender, bool SeriesRsvp, bool AttendanceTouched);
-    public sealed record GameBoard(Participant[][] Teams, Participant[] Byes, int GamesPerMatchup, GameOptions Options);
+    public sealed record GameBoard(Participant[][] Teams, Participant[] Byes, int GamesPerMatchup, GameOptions Options, int?[] Courts = null);
 }

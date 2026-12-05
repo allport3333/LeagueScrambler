@@ -334,6 +334,7 @@ withPickupTestHost(async origin => {
             await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
             await page.screenshot({path: path.join(output, 'series-' + width + '.png')});
         }
+        await page.getByRole('button', {name: 'Upcoming Sessions', exact: true}).click();
         await manageDate.click();
         await expect(page.getByRole('heading', {name: '0 Players'})).toBeVisible();
         assert.equal((await ok('get', session + '/player-options')).players[0].alreadyAdded, false);

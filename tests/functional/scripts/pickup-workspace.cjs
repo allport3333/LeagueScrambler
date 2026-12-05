@@ -502,8 +502,10 @@ withPickupTestHost(async origin => {
                 await checkLayout(scenario.players, 1366, 'classic');
                 await organizer.getByRole('tab', {name: 'Scramble Teams'}).click();
                 await expect(organizer.getByLabel('Maximum Team Size', {exact: true})).toHaveValue('4');
-                await organizer.getByText('Top and Low Player priorities', {exact: true}).click();
-                for (const picker of (await organizer.locator('.priority-row select').all()).slice(0, 2)) await picker.selectOption('top');
+                await organizer.getByRole('button', {name: 'Player Priorities', exact: true}).click();
+                const priorities = organizer.getByRole('dialog', {name: 'Player Priorities'});
+                for (const picker of (await priorities.getByRole('combobox').all()).slice(0, 2)) await picker.selectOption('top');
+                await priorities.getByRole('button', {name: 'Apply', exact: true}).click();
             }
             await organizer.getByRole('button', {name: /^Generate (Next )?Scramble$/}).click();
             const savedRegion = organizer.getByRole('region', {name: 'Saved scramble'});

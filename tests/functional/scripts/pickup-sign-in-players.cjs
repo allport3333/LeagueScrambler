@@ -248,8 +248,9 @@ withPickupTestHost(async origin => {
         assert.equal((await api('get', session + '/workspace')).players.filter(row => row.playerId === profileId && row.playing).length, 1);
         await page.goto(origin + '/pickup/' + series);
         await page.getByRole('button', {name: /Manage Players/}).click();
-        await expect(page.getByRole('heading', {name: '17 roster members'})).toBeVisible();
-        await expect(page.getByRole('checkbox', {name: 'Alexandria Montgomery-Wainwright ' + token})).toBeChecked();
+        await expect(page.getByRole('heading', {name: 'Recurring Pickup Roster'})).toBeVisible();
+        await expect(page.locator('.roster-count')).toContainText('17 Members');
+        await expect(page.getByRole('rowheader', {name: 'Alexandria Montgomery-Wainwright ' + token})).toBeVisible();
         await page.goto(pickupUrl + '/sign-in');
         await page.reload();
         await expect(signedNames.getByRole('listitem')).toHaveCount(8);

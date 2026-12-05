@@ -30,6 +30,7 @@ interface PickupAttendance {
     seriesId?: string;
     state: number;
     attendanceVersion: number;
+    rosterVersion?: number;
     checkedInOnly: boolean;
     locked: boolean;
     invitationOpen: boolean;
@@ -552,7 +553,8 @@ export class SignInComponent implements OnInit {
         try {
             const result = await firstValueFrom(this.http.get<PickupAttendance>(this.pickupSignInEndpoint,
                 {context: backgroundPageRequest()}).pipe(timeout(8000), takeUntilDestroyed(this.destroyRef)));
-            if (this.canPollPickup && result.attendanceVersion > this.pickupAttendance.attendanceVersion)
+            if (this.canPollPickup && (result.attendanceVersion > this.pickupAttendance.attendanceVersion ||
+                result.rosterVersion > this.pickupAttendance.rosterVersion))
                 this.applyPickupAttendance(result);
         } catch { /* The next poll or Refresh Attendance can recover. */ }
     }
