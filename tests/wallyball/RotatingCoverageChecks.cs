@@ -7,7 +7,7 @@ using static Allport_s_League_Scrambler.Services.RotatingPairsSeason;
 
 static class RotatingCoverageChecks
 {
-    public static async Task Run(DataContext db, int[] ids, DateOnly first)
+    public static async Task Run(DataContext db, int[] ids, DateOnly first, RatingWorker worker)
     {
         var league=new LeagueType { LeagueName="Coverage fixture", Format=LeagueFormat.RotatingPairs };
         db.Leagues.Add(league);
@@ -38,13 +38,16 @@ static class RotatingCoverageChecks
         historical.Games[5]=new(21,null);
         var unverified=AddCourt(first.AddDays(8),"Recorded",true);
         unverified.Games[5]=null;
+        var later=first.AddDays(9);
+        var missingIdentity=AddCourt(later,"Complete",false);
+        missingIdentity.Seats[0]=missingIdentity.Seats[0] with {First=null};
         string standings=RatingWorker.Serialize(season.Standings());
         await RotatingPairsStore.Append(db,league.ID,1,1,new PairsCommand{Action="source-import"},season);
-        var evidence=await RatingWorker.Read(db,first.AddDays(9));
+        var evidence=await RatingWorker.Read(db,later);
         var games=evidence.Games.Where(g=>g.Event.Id=="league/"+league.ID && g.Event.Format=="Rotating Pairs").ToArray();
         var eligible=games.Where(g=>g.Eligible).ToArray();
         void Check(bool ok,string message) { if(!ok) throw new Exception(message); }
-        Check(games.Length==18 && eligible.Length==11,"Expected 6 live and 5 historical scores");
+        Check(games.Length==24 && eligible.Length==11,"Expected 6 live and 5 historical scores");
         int[][] leftSeats=[[0,1,2,3],[0,1,4,5],[0,1,6,7]];
         foreach(var g in eligible)
         {
@@ -70,6 +73,38 @@ static class RotatingCoverageChecks
             "Including a verified six-game, four-win rotation must change both independent fits");
         var (_,unchanged)=await RotatingPairsStore.Read(db,league.ID);
         Check(standings==RatingWorker.Serialize(unchanged.Standings()),"Rating extraction changed official scoring");
+
+        Check(games.Where(g=>g.Date==later).All(g=>g.Issues.Contains("Unlinked player")) &&
+            season.Appearance(season.Weeks[^1],missingIdentity,ids[0],0)==null,
+            "A linked registration alone must not fill a scored seat or create an appearance");
+        void Attendance(int[] missed) => RotatingPairsOperations.Apply(season,new PairsCommand
+        {
+            Action="scores",Date=later.ToString("yyyy-MM-dd"),
+            Scores=[new(missingIdentity.Number,missingIdentity.Slot,missingIdentity.Games,
+                UnlinkedAttendance:new() { ["1/first"]=missed })]
+        },new() { [ids[0]]=true });
+        Attendance([6]);
+        Check(missingIdentity.Seats[0].First==null && missingIdentity.AttendanceMembers["1/first"]==ids[0] &&
+            season.Appearance(season.Weeks[^1],missingIdentity,ids[0],0)==true &&
+            season.Appearance(season.Weeks[^1],missingIdentity,ids[0],5)==false,
+            "Review must identify the scored seat while preserving the original assignment and distinguishing missed games");
+        await RotatingPairsStore.Append(db,league.ID,1,2,new PairsCommand{Action="scores"},season);
+        var reviewed=await RatingWorker.Read(db,later);
+        var reviewedGames=reviewed.Games.Where(g=>g.Event.Id=="league/"+league.ID && g.Date==later).ToArray();
+        Check(reviewedGames.Count(g=>g.Eligible)==5 && reviewedGames.Last().Issues.Contains("Unknown participation"),
+            "Five confirmed appearances must qualify. An unidentified replacement in game 6 must remain excluded");
+        string reviewedCourt = $"pairs/{league.ID}/{later:yyyy-MM-dd}/%";
+        async Task<int> PublishedCourt() => await db.Database.SqlQuery<int>($@"SELECT COUNT(*) AS Value FROM dbo.WsrGame g
+            JOIN dbo.WsrPublication p ON p.PublishedRun=g.RunId WHERE p.Id=1 AND g.SourceId LIKE {reviewedCourt}").SingleAsync();
+        await worker.Check(default);
+        Check(await PublishedCourt()==5,"The background worker must publish the five newly verified games automatically");
+        Attendance(null);
+        Check(season.Appearance(season.Weeks[^1],missingIdentity,ids[0],0)==null &&
+            !missingIdentity.AttendanceMembers.ContainsKey("1/first"),"Clearing the review must restore unknown participation");
+        await RotatingPairsStore.Append(db,league.ID,1,3,new PairsCommand{Action="scores"},season);
+        await worker.Check(default);
+        Check(await PublishedCourt()==0,"The background worker must remove games when confirmed attendance is cleared");
+        Check(standings==RatingWorker.Serialize(season.Standings()),"Attendance review changed official scoring");
         Console.WriteLine("PASS rotating coverage across dates, six game slots, reviewed attendance, absent seats, substitute attribution, both models and official standings");
     }
 }

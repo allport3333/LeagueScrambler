@@ -17,10 +17,16 @@ public sealed partial class RotatingPairsSeason
     public sealed record Seat(int PairId, int? First, int? Second, string Division, string Name);
     public sealed record SourceMembers(string FirstName, string SecondName, int? First, int? Second);
     public Dictionary<int, SourceMembers> ImportedRoster { get; set; } = [];
-    public (int? First, int? Second) ScheduledMembers(Court court, Seat seat)
+    public (int? First, int? Second) ScheduledMembers(Court court, Seat seat, bool includeAttendanceReview = true)
     {
         var source = court.SourceSheet != null ? ImportedRoster.GetValueOrDefault(seat.PairId) : null;
-        return (seat.First ?? source?.First, seat.Second ?? source?.Second);
+        int? Reviewed(string position)
+        {
+            var key = seat.PairId + "/" + position;
+            return includeAttendanceReview && court.UnlinkedAttendance?.ContainsKey(key) == true
+                ? court.AttendanceMembers?.GetValueOrDefault(key) : null;
+        }
+        return (seat.First ?? source?.First ?? Reviewed("first"), seat.Second ?? source?.Second ?? Reviewed("second"));
     }
     public sealed record Replacement(int Original, int? Player, int FromGame, int ThroughGame, string Reason, bool Split = false);
     public sealed class Court
@@ -35,6 +41,9 @@ public sealed partial class RotatingPairsSeason
         // Imported sheets can have a named seat whose Player identity is still unresolved.
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string,int[]> UnlinkedAttendance { get; set; }
+        // A scored seat without a saved Player ID can be identified when its attendance is reviewed.
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string,int> AttendanceMembers { get; set; }
         public List<Replacement> Replacements { get; set; } = [];
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public int? PlayoffStage { get; set; }

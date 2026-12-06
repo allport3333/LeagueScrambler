@@ -228,7 +228,9 @@ public sealed class RotatingPairsController : ControllerBase
         PlayoffRedraw redraw;
         try
         {
-            var players = command.Action is "pair" or "substitute" ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
+            bool needsRoster = command.Action is "pair" or "substitute" ||
+                command.Action == "scores" && command.Scores?.Any(score => score.UnlinkedAttendance?.Count > 0) == true;
+            var players = needsRoster ? (await Roster(db, leagueId)).ToDictionary(p => p.Id, p => p.Male) : new();
             if (command.Action is "suggest" or "capacity" or "playoff-format" or "playoff-refresh" or "playoff-sync")
                 await RotatingPairsStore.ResolveDraftOrigins(db, leagueId, version, s.Weeks.Find(w => w.Date == command.Date));
             if (command.Action is "playoff-refresh" or "playoff-sync" or "playoff-republish" or "playoff-format" or "playoff-generate" or "playoff-publish")

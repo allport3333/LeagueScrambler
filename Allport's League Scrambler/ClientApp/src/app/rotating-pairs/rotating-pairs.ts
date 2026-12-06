@@ -50,6 +50,7 @@ export interface Court {
   games: (Game | null)[];
   protected: boolean;
   unlinkedAttendance?: Record<string,number[]>;
+  attendanceMembers?: Record<string,number>;
   missedGames?: Record<number, number[]>;
   replacements: { original: number; player: number; fromGame: number; throughGame: number; reason: string; split: boolean }[];
 }

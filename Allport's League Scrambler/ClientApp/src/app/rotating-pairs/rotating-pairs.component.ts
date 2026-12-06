@@ -761,8 +761,14 @@ export class RotatingPairsComponent implements OnInit {
     const pair = court ? court.seats.find(seat => seat.pairId === pairId) : this.pairs.find(pair => pair.id === pairId);
     const imported = this.data.season.importedRoster?.[pairId];
     return (['first','second'] as const).map((pos,index) => {
-      const id = pair?.[pos] ?? (court?.sourceSheet ? imported?.[pos] : null);
-      return {id, key:id ? String(id) : pairId+'/'+pos, position:pairId+'/'+pos, name: id ? this.playerName(id) : (imported?.[index === 0 ? 'firstName':'secondName'] ?? 'Unlinked member')};
+      const position = pairId+'/'+pos;
+      const savedId = pair?.[pos] ?? (court?.sourceSheet ? imported?.[pos] : null);
+      const reviewedId = court?.unlinkedAttendance?.[position] ? court.attendanceMembers?.[position] : null;
+      const id = savedId ?? reviewedId;
+      const candidate = !id && court?.hasResults ? imported?.[pos] : null;
+      return {id, key:savedId ? String(savedId) : position, position,
+        name: id ? this.playerName(id) : (imported?.[index === 0 ? 'firstName':'secondName'] ?? 'Unlinked member'),
+        reviewName: candidate ? this.playerName(candidate) : null};
     });
   }
   missed(c: Court, id: string): number[] | null {
@@ -770,7 +776,7 @@ export class RotatingPairsComponent implements OnInit {
     if (changes && Object.hasOwn(changes,id)) return changes[id];
     const member = c.seats.flatMap(s => this.members(s.pairId,c)).find(m => m.key === id);
     return c.missedGames?.[Number(id)] ?? c.unlinkedAttendance?.[member?.position ?? id] ??
-      (c.sourceSheet || this.week?.status === 'Recorded' ? null : this.gameNumbers.filter(n => c.replacements.some(r => r.original === Number(id) && r.fromGame <= n && r.throughGame >= n)));
+      (id.includes('/') || c.sourceSheet || this.week?.status === 'Recorded' ? null : this.gameNumbers.filter(n => c.replacements.some(r => r.original === Number(id) && r.fromGame <= n && r.throughGame >= n)));
   }
   attendanceStatus(c: Court, id: string) {
     const missed = this.missed(c,id);

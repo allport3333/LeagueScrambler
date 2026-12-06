@@ -378,7 +378,7 @@ public static class RotatingPairsOperations
                     if (input.Attendance != null)
                     {
 
-                        var members = c.Seats.Select(seat => s.ScheduledMembers(c, seat))
+                        var members = c.Seats.Select(seat => s.ScheduledMembers(c, seat, includeAttendanceReview: false))
                             .SelectMany(m => new[] { m.First, m.Second }).Where(id => id.HasValue).Select(id => id.Value).ToHashSet();
 
                         foreach (var (id, missed) in input.Attendance)
@@ -400,15 +400,27 @@ public static class RotatingPairsOperations
                     {
                         var unresolved = c.Seats.SelectMany(seat =>
                         {
-                            var members = s.ScheduledMembers(c,seat);
-                            return new[] { (Key:seat.PairId+"/first",Id:members.First),(Key:seat.PairId+"/second",Id:members.Second) };
-                        }).Where(member => !member.Id.HasValue).Select(member => member.Key).ToHashSet();
+                            var members = s.ScheduledMembers(c,seat,includeAttendanceReview: false);
+                            var source = s.ImportedRoster.GetValueOrDefault(seat.PairId);
+                            return new[] { (Key:seat.PairId+"/first",Id:members.First,Candidate:source?.First),
+                                (Key:seat.PairId+"/second",Id:members.Second,Candidate:source?.Second) };
+                        }).Where(member => !member.Id.HasValue).ToDictionary(member => member.Key, member => member.Candidate);
                         foreach (var (position, missed) in input.UnlinkedAttendance)
                         {
-                            Require(unresolved.Contains(position) && (missed == null || missed.Distinct().Count()==missed.Length &&
+                            Require(unresolved.TryGetValue(position,out var candidate) && (missed == null || missed.Distinct().Count()==missed.Length &&
                                 missed.All(game => game is >=1 and <=6)), "Choose a scheduled member position and its missed games.");
-                            if (missed == null) c.UnlinkedAttendance?.Remove(position);
-                            else (c.UnlinkedAttendance ??= [])[position]=missed.Order().ToArray();
+                            if (missed == null)
+                            {
+                                c.UnlinkedAttendance?.Remove(position);
+                                c.AttendanceMembers?.Remove(position);
+                                continue;
+                            }
+                            if (c.SourceSheet == null && c.HasResults && c.AttendanceMembers?.ContainsKey(position) != true && candidate is int player)
+                            {
+                                Require(players.ContainsKey(player), "The reviewed player is no longer on the league roster.");
+                                (c.AttendanceMembers ??= [])[position] = player;
+                            }
+                            (c.UnlinkedAttendance ??= [])[position]=missed.Order().ToArray();
                         }
                     }
                     for (int i = 0; i < 6; i++)

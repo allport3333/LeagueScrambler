@@ -110,6 +110,10 @@ async function run(origin, database) {
     const endpoint = '/api/leagues/' + id + '/rotating-pairs';
     const read = async () => ok(await context.request.get(origin + endpoint));
     let revision = (await read()).revision;
+    if (process.argv.includes('--review-attendance')) {
+      assert.equal(database, 'LeagueScramblerPickupTest');
+      return await require('./rotating-pairs-attendance-review.cjs')({origin, page, id, token, name, endpoint, post, ok, read, capture, button, sql});
+    }
     if (process.argv.includes('--imported-scheduling')) {
       assert.equal(database,'LeagueScramblerPickupTest');
       return await require('./rotating-pairs-imported-scheduling.cjs')({origin,page,id,token,name,endpoint,output,post,ok,read,capture,button,sql});

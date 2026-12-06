@@ -583,13 +583,16 @@
                   </div>
                   @if (editing) {
                     <details class="court-attendance"><summary>Player Attendance / Subs</summary>
+                      @if(c.sourceSheet || week.status === 'Recorded' || week.status === 'Complete'){
+                        <p>Confirm who played before saving attendance for this court.</p>
+                      }
                       <table aria-label="Regular player attendance"><thead><tr><th>Permanent pair</th><th>Player 1</th><th>Player 2</th></tr></thead><tbody>
                         @for (seat of c.seats; track seat.pairId) {
                           <tr><th scope="row">{{seat.name}}</th>
                             @for (m of members(seat.pairId,c); track m.key) {
-                              <td><label>{{m.name}}
-                                <select [attr.aria-label]="m.name+' attendance'" [ngModel]="attendanceStatus(c,m.key)" (ngModelChange)="setAttendance(c,m.key,$event)">
-                                  @if(c.sourceSheet || week.status === 'Recorded'){<option>Unknown</option>}
+                              <td><label>{{m.reviewName || m.name}}
+                                <select [attr.aria-label]="(m.reviewName || m.name)+' attendance'" [ngModel]="attendanceStatus(c,m.key)" (ngModelChange)="setAttendance(c,m.key,$event)">
+                                  @if(m.key.includes('/') || c.sourceSheet || week.status === 'Recorded'){<option>Unknown</option>}
                                   <option>Played</option><option>Subbed Out</option><option>Some games</option>
                                 </select></label>
                                 @if(attendanceStatus(c,m.key)==='Some games'){
