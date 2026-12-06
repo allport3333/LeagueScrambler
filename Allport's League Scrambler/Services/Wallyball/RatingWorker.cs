@@ -62,6 +62,7 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
         var locked=await db.Database.SqlQuery<int>($"DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=N'LeagueHub.Wsr.Worker', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @r Value").ToListAsync(token);
         if(locked[0]<0) return;
         long run=0;
+        bool requested=false;
         var cfg=configuration.GetSection("WallyballRatings").Get<RatingParameters>()??new();
         var parameters=Serialize(cfg);
         var date=DateOnly.FromDateTime(DateTime.Today);
@@ -72,6 +73,7 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
             var queue=await db.Database.SqlQuery<Queue>($@"SELECT Enabled,Pending,ProcessedRevision,ScannedDate,
                 COALESCE(CHANGE_TRACKING_CURRENT_VERSION(),CONVERT(bigint,0)) Revision,RetryAfterUtc,PublishedRun,LastCheckedUtc FROM dbo.WsrPublication WHERE Id=1").SingleAsync(token);
             if(!queue.Enabled || queue.RetryAfterUtc>DateTime.UtcNow) return;
+            requested=queue.Pending;
             if(queue.RetryAfterUtc.HasValue)
                 await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET RetryAfterUtc=NULL WHERE Id=1",token);
             if(cfg.MinimumGames<1 || cfg.MinimumDates<1 || cfg.MinimumOpponents<1 || cfg.MaximumDeviation<=0 ||
@@ -134,7 +136,8 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
             if(run>0) await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.WsrRun SET State='Failed',Failure='Calculation failed. Review server logs and retry.',FinishedUtc=SYSUTCDATETIME() WHERE Id={run}");
             else await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrRun(Algorithm,Parameters,SourceHash,Cutoff,TriggerSource,State,Failure,FinishedUtc)
                 VALUES({SkillModels.Version},{parameters},{new string('0',64)},{date},'Source check','Failed','Source read failed. Review server logs and retry.',SYSUTCDATETIME())");
-            await db.Database.ExecuteSqlRawAsync(@"UPDATE dbo.WsrPublication SET Progress=NULL,FailureCount=FailureCount+1,ScannedDate=NULL,
+            await db.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.WsrPublication SET Pending=CASE WHEN {requested} = 1 THEN 1 ELSE Pending END,
+                Progress=NULL,FailureCount=FailureCount+1,ScannedDate=NULL,
                 RetryAfterUtc=DATEADD(second,CASE WHEN FailureCount<4 THEN 10*POWER(2,FailureCount) ELSE 180 END,SYSUTCDATETIME()) WHERE Id=1");
             throw;
         }

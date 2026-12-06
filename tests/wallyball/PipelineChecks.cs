@@ -157,6 +157,14 @@ static class PipelineChecks
             var restarted=new RatingWorker(log,new ConfigurationBuilder().Build());
             await restarted.Check(default);var restored=await Published();Test(restored>prior && await Games(restored)==4,"durable retry and exactly-once restoration after worker restart");
             await restarted.Check(default);Test(await Published()==restored,"idempotent clean checkpoint");
+            await admin.Recalculate(restored);
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE dbo.WsrGame WITH NOCHECK ADD CONSTRAINT CK_ForcedFixtureFailure CHECK(Played<'19000101')");
+            try {await Poll();throw new Exception("Expected requested recalculation to fail");}catch(SqlException){}
+            Test(await Published()==restored && await db.Database.SqlQuery<bool>($"SELECT Pending AS Value FROM dbo.WsrPublication WHERE Id=1").SingleAsync(),
+                "Failed manual recalculation preserves the current publication and keeps the request queued");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE dbo.WsrGame DROP CONSTRAINT CK_ForcedFixtureFailure;UPDATE dbo.WsrPublication SET RetryAfterUtc=DATEADD(second,-1,SYSUTCDATETIME())");
+            await restarted.Check(default);
+            Test(await Published()>restored && await Games(await Published())==4,"Manual recalculation retries and publishes even when its source evidence is unchanged");
             var fixedTeams=new[]{new LeagueTeam{LeagueID=league.ID,TeamName="Home"},new LeagueTeam{LeagueID=league.ID,TeamName="Away"}};
             db.LeagueTeam.AddRange(fixedTeams);await db.SaveChangesAsync();
             for(int side=0;side<2;side++)

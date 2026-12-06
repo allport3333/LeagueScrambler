@@ -37,3 +37,11 @@ The .NET Release and Angular production builds, 72 Angular tests, league-format 
 The organizer confirmed the two remaining surname differences. Production league 41 revision 40 already links both positions to the correct existing profiles. All 56 registration positions are now verified across the 28 pairs. The existing profile display names still use their earlier surnames. The approved mapping stays outside Git.
 
 Computer B Development league 521 revision 45 added the two links. It reused one profile and created one profile after independently confirming that neither name variation existed in Development. The full Development database backup was verified. A repeat import made no changes, and the original scores, records, and unrelated memberships matched their baseline. Production identity associations, game attendance, and the 12 published Fall 2026 WSR games remained unchanged.
+
+## WSR recalculation capacity incident
+
+Production WSR runs 5 and 6 failed on a manual recalculation. SQL Server error 1105 showed that `dbo.WsrPlayer` could not allocate a page. The primary data file had reached its configured 30 MiB maximum with zero free allocated space. The volume had over 169 GiB free. Published run 4 remained available. Computer B tested growing a synthetic file from 30 to 64 MiB with 32 MiB fixed growth and a 512 MiB maximum, while keeping the log settings intact. Approval to adjust the production file and rerun WSR is pending. No production files, records, or IIS settings were changed.
+
+The worker also dropped a failed manual request when the underlying evidence was unchanged. The recovery checkpoint now preserves the pending request through backoff and retries it even when the source fingerprint matches the current publication. The .NET Release build and isolated WSR SQL pipeline passed, including failure with unchanged source evidence, retention of the prior publication, and successful retry. No migration is needed. Computer A's chart checkpoint `6a6a07e` was reviewed and does not overlap this worker change.
+
+The organizer confirmed all eight registration positions on one December 2 court. Seven players played all six games and one position was vacant with no substitute. That attestation is staged outside Git and has not been saved in production.
