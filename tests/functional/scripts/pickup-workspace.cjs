@@ -213,9 +213,8 @@ withPickupTestHost(async origin => {
         await organizer.getByRole('tab', {name: 'Scramble Teams', exact: true}).click();
         await organizer.getByLabel('Games per matchup').fill('3');
         await organizer.getByLabel('Watch the Scramble').check();
-        await organizer.getByRole('button', {name: 'Generate Scramble', exact: true}).click();
-        await organizer.getByRole('button', {name: 'Skip Animation'}).click();
-        await organizer.getByRole('button', {name: 'Review Saved Teams'}).click();
+        await organizer.getByRole('button', {name: 'Generate and Watch', exact: true}).click();
+        await organizer.getByRole('button', {name: 'Skip to Results'}).click();
         await expect(organizer.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect(organizer.getByText('Unscored')).toBeVisible();
 
@@ -504,8 +503,10 @@ withPickupTestHost(async origin => {
                 await expect(organizer.getByLabel('Maximum Team Size', {exact: true})).toHaveValue('4');
                 await organizer.getByRole('button', {name: 'Player Priorities', exact: true}).click();
                 const priorities = organizer.getByRole('dialog', {name: 'Player Priorities'});
-                for (const picker of (await priorities.getByRole('combobox').all()).slice(0, 2)) await picker.selectOption('top');
-                await priorities.getByRole('button', {name: 'Apply', exact: true}).click();
+                const topButtons = priorities.getByRole('button', {name: /^Top priority for /});
+                await topButtons.nth(0).click();
+                await topButtons.nth(1).click();
+                await priorities.getByRole('button', {name: 'Apply Priorities', exact: true}).click();
             }
             await organizer.getByRole('button', {name: /^Generate (Next )?Scramble$/}).click();
             const savedRegion = organizer.getByRole('region', {name: 'Saved scramble'});

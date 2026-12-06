@@ -45,8 +45,9 @@ h3 { text-align: center; }
 .assignment.filled { border-radius: 4px; background: var(--hub-row-alt, #eff4fa); }
 .assignment.draft-female { background: var(--hub-female, #fce0ff); color: var(--hub-female-foreground, #49303b); }
 .assignment.draft-male { background: var(--hub-male, #dbfdff); color: var(--hub-male-foreground, #203b5c); }
-.pool-player.pickup-pool-male { background: var(--hub-male, #dbfdff); color: var(--hub-male-foreground, #203b5c); }
-.pool-player.pickup-pool-female { background: var(--hub-female, #fce0ff); color: var(--hub-female-foreground, #49303b); }
+.pickup-pool-male { background: var(--hub-male, #dbfdff); color: var(--hub-male-foreground, #203b5c); }
+.pickup-pool-female { background: var(--hub-female, #fce0ff); color: var(--hub-female-foreground, #49303b); }
+.current:is(.pickup-pool-male, .pickup-pool-female) { border-radius: 4px; padding-inline: 4px; }
 .assignment.filled .top-mark { color: inherit; }
 .assignment.filled::before { display: none; }
 .receiving, .opposing-highlight, .draft-complete .matchup { animation: team-arrival 600ms ease-out; }

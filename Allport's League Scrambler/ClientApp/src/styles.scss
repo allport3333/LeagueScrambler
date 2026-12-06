@@ -577,7 +577,7 @@ input {
   ));
 }
 .cdk-global-overlay-wrapper:has(> .cdk-overlay-pane > mat-snack-bar-container),
-.cdk-global-overlay-wrapper:has(> .cdk-overlay-pane > mat-dialog-container) {
+.cdk-global-overlay-wrapper:has(> .cdk-overlay-pane:not(.pickup-priority-keyboard) > mat-dialog-container) {
   align-items: center !important;
   justify-content: center !important;
 }
@@ -591,6 +591,9 @@ input {
 .cdk-overlay-pane.mat-mdc-dialog-panel {
   max-block-size: calc(100dvh - 24px);
 }
+.pickup-priority-keyboard .mat-mdc-dialog-title { padding-block: 0 .25rem; }
+.pickup-priority-keyboard mat-dialog-container .pickup-priority-summary { display: none; }
+.pickup-priority-keyboard .pickup-priority-footer { padding-block: .35rem; }
 .custom-dialog {
   @include mat.dialog-overrides((container-shape: 6px, subhead-color: var(--hub-heading, #293d69)));
 }

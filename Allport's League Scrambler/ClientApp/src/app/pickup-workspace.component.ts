@@ -4,6 +4,7 @@ import { DatePipe, NgClass, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom, timeout } from 'rxjs';
 import { generateScramble, pairKey, PairFrequency } from './scrambler/scramble-engine';
 import { buildScrambleDraft } from './scrambler/scramble-draft';
@@ -29,7 +30,9 @@ interface RemovedSet {
 }
 interface PendingDraw {
     teams: string[][]; byes: string[]; gamesPerMatchup: number; options: Options; requestId: string; attendanceVersion: number;
+    watch?: boolean;
 }
+type Priority = 'top' | 'low';
 interface Workspace {
     players: Registration[] | null; checkedInOnly: boolean; playing: number; gamesPlayed: number; gameSets: number;
     cancelledGuestRequests: { id: string; name: string }[] | null;
@@ -49,7 +52,7 @@ export interface PickupScramblePreferences {
 @Component({
     selector: 'app-pickup-workspace',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, DatePipe, NgClass, NgTemplateOutlet, RouterLink, MatDialogModule, PickupInvitationQrComponent],
+    imports: [FormsModule, DatePipe, NgClass, NgTemplateOutlet, RouterLink, MatDialogModule, MatIconModule, PickupInvitationQrComponent],
     templateUrl: './pickup-workspace.component.html',
     styleUrls: ['./pickup.component.css', './pickup-workspace.component.css']
 })
@@ -92,6 +95,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     options = { configurationMode: 'size' as 'size' | 'count', teamCount: 2, maxTeamSize: 4, balanced: true, history: 'none', games: 1, watch: false };
     drawExclusions = new Set<string>();
     pendingDraw?: PendingDraw;
+    watchingGeneratedDraw = false;
     selectedSetId?: string;
     scrambleSettingsOpen = true;
     private tvRefresh?: ReturnType<typeof setInterval>;
@@ -106,10 +110,13 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     private priorityDialog?: MatDialogRef<unknown>;
     priorityDraft: Record<string, string> = {};
     prioritySearch = '';
+    priorityFilter: 'all' | 'regular' | Priority = 'all';
+    readonly priorityFilters = [{value: 'all', label: 'All'}, {value: 'top', label: 'Top'},
+        {value: 'low', label: 'Low'}, {value: 'regular', label: 'Regular'}] as const;
     private courtDrafts = new Map<string, CourtDraft>();
     private courtQueue = Promise.resolve();
 
-    canLeave(): boolean { return !this.busy; }
+    canLeave(): boolean { return !this.busy && !this.watchingGeneratedDraw; }
 
     async copyAttendance(): Promise<void> {
         const id = this.currentId;
@@ -204,55 +211,115 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async watchTvDraw(): Promise<void> {
-        if (!this.tvSet) return;
+        if (!this.tvSet || !this.canLeave()) return;
         const set = await this.refreshSet(this.tvSet.id);
-        if (!set) return;
+        if (!set || !this.canLeave()) return;
         if (this.tvFullscreen) await document.exitFullscreen();
-        this.playDraw(set.board);
+        if (this.canLeave()) this.playDraw(set.board);
     }
 
     async watchSavedDraw(set: GameSet): Promise<void> {
+        if (!this.canLeave()) return;
         const saved = await this.refreshSet(set.id);
-        if (saved) this.playDraw(saved.board);
+        if (saved && this.canLeave()) this.playDraw(saved.board);
     }
 
-    private playDraw(board: Board): void {
+    private playDraw(board: Board, autoReveal = false): void {
+        if (this.dialog) return;
         const players = [...board.teams.flat(), ...board.byes];
         const ids = new Map(players.map((player, index) => [player.id, index + 1]));
         const draft = buildScrambleDraft(board.teams.map((team, i) => ({id: i + 1, playerIds: team.map(player => ids.get(player.id))})),
             board.byes.map(player => ids.get(player.id)), players.map(player => ({id: ids.get(player.id), name: player.name, gender: player.gender ?? undefined})),
             board.options.top.map(id => ids.get(id)), board.options.low.map(id => ids.get(id)));
-        this.dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions,
-            data: {draft, pickup: this.session.name, pickupCourts: board.courts}});
+        const dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions,
+            restoreFocus: !autoReveal,
+            data: {draft, pickup: this.session.name, pickupCourts: board.courts, pickupAutoReveal: autoReveal}});
+        this.dialog = dialog;
+        dialog.afterClosed().subscribe(() => {
+            if (this.dialog !== dialog) return;
+            this.dialog = undefined;
+            if (autoReveal) {
+                this.watchingGeneratedDraw = false;
+                this.showSavedScramble(true);
+            }
+        });
     }
 
     get priorityPlayers(): Registration[] {
-        const terms = this.prioritySearch.trim().toLocaleLowerCase().split(/\s+/);
-        return this.eligible.filter(player => terms.every(term => player.name.toLocaleLowerCase().includes(term)));
+        const terms = this.prioritySearch.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+        return this.eligible.filter(player => (this.priorityFilter === 'all' ||
+            (this.priorityDraft[player.id] || 'regular') === this.priorityFilter) &&
+            terms.every(term => player.name.toLocaleLowerCase().includes(term)));
     }
 
-    prioritySummary(priorities: Record<string, string>): string {
-        const top = this.eligible.filter(player => priorities[player.id] === 'top').length;
-        const low = this.eligible.filter(player => priorities[player.id] === 'low').length;
-        return top || low ? 'Top: ' + top + ' · Low: ' + low : 'All players Regular';
+    get priorityDuplicateNames(): Set<string> {
+        const seen = new Set<string>();
+        const duplicates = new Set<string>();
+        for (const player of this.eligible) {
+            const name = player.name.toLocaleLowerCase();
+            if (seen.has(name)) duplicates.add(name);
+            seen.add(name);
+        }
+        return duplicates;
     }
 
-    priorityNames(kind: 'top' | 'low'): string {
-        const names = this.eligible.filter(player => this.priorityDraft[player.id] === kind).map(player => player.name);
-        return names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '');
+    priorityCount(priorities: Record<string, string>) {
+        const players = this.eligible;
+        const top = players.filter(player => priorities[player.id] === 'top');
+        const low = players.filter(player => priorities[player.id] === 'low');
+        return {total: players.length, top, low, regular: players.length - top.length - low.length};
+    }
+
+    priorityQualifier(player: Participant, duplicates: Set<string>): string {
+        if (!duplicates.has(player.name.toLocaleLowerCase())) return '';
+        return player.playerId == null ? 'Guest ' + player.id.slice(-8) : 'Player ' + player.playerId;
+    }
+
+    priorityNames(players: Registration[], duplicates: Set<string>): string {
+        return players.slice(0, 3).map(player => [player.name, this.priorityQualifier(player, duplicates)].filter(Boolean).join(' · ')).join(', ') +
+            (players.length > 3 ? ' and ' + (players.length - 3) + ' more' : '');
+    }
+
+    togglePriority(id: string, priority: Priority): void {
+        if (this.priorityDraft[id] === priority) delete this.priorityDraft[id];
+        else this.priorityDraft[id] = priority;
     }
 
     openPriorities(): void {
-        if (this.priorityDialog || !this.prioritiesTemplate) return;
+        if (this.busy || this.priorityDialog || !this.prioritiesTemplate) return;
         this.priorityDraft = {...this.priority};
         this.prioritySearch = '';
+        this.priorityFilter = 'all';
+        const width = 'clamp(min(35rem, calc(100vw - 16px)), 90vw, 132rem)';
         const dialog = this.dialogs.open(this.prioritiesTemplate, {ariaLabel: 'Player Priorities',
-            width: '34rem', maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 24px)', autoFocus: 'first-tabbable'});
+            width,
+            maxWidth: 'calc(100vw - 16px)', maxHeight: 'min(92dvh, calc(100dvh - 16px))', autoFocus: 'first-heading'});
         this.priorityDialog = dialog;
-        dialog.afterClosed().subscribe(() => { if (this.priorityDialog === dialog) this.priorityDialog = undefined; });
+        const viewport = window.visualViewport;
+        let previousSize = '';
+        const fitKeyboard = () => {
+            // A software keyboard can shrink the visible viewport while leaving the layout viewport unchanged.
+            const keyboard = viewport?.scale === 1 && viewport.height < window.innerHeight - 80;
+            const height = keyboard ? Math.floor(viewport.height - 16) + 'px' : '';
+            const top = keyboard ? Math.round(viewport.offsetTop + 8) + 'px' : undefined;
+            const size = height + (top ?? '');
+            if (size === previousSize) return;
+            previousSize = size;
+            if (keyboard) dialog.addPanelClass('pickup-priority-keyboard');
+            else dialog.removePanelClass('pickup-priority-keyboard');
+            dialog.updateSize(width, height).updatePosition({top});
+        };
+        viewport?.addEventListener('resize', fitKeyboard);
+        viewport?.addEventListener('scroll', fitKeyboard);
+        dialog.afterClosed().subscribe(() => {
+            viewport?.removeEventListener('resize', fitKeyboard);
+            viewport?.removeEventListener('scroll', fitKeyboard);
+            if (this.priorityDialog === dialog) this.priorityDialog = undefined;
+        });
     }
 
     applyPriorities(): void {
+        for (const id of Object.keys(this.priority)) delete this.priority[id];
         Object.assign(this.priority, this.priorityDraft);
         try { sessionStorage.setItem(this.priorityKey, JSON.stringify(this.priority)); } catch { /* The open workspace retains the choices. */ }
         this.priorityDialog?.close();
@@ -334,7 +401,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
 
     ngOnChanges(): void {
         if (this.currentId !== this.session.id) {
-            this.dialog?.close();
+            this.closeDraw();
             this.priorityDialog?.close();
             this.courtDrafts.clear();
             this.currentId = this.session.id;
@@ -371,8 +438,15 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         this.playerBrowser?.close();
         this.requestReview?.close();
         this.priorityDialog?.close();
-        this.dialog?.close();
+        this.closeDraw();
         this.closeTv();
+    }
+
+    private closeDraw(): void {
+        const dialog = this.dialog;
+        this.dialog = undefined;
+        this.watchingGeneratedDraw = false;
+        dialog?.close();
     }
 
     get tabs(): string[] {
@@ -706,8 +780,9 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async generate(allowMinimumRepeats = false): Promise<void> {
-        if (this.busy || this.pendingDraw) return;
+        if (this.busy || this.dialog || this.pendingDraw) return;
         const id = this.currentId;
+        const watch = this.options.watch;
         this.busy = true;
         this.error = '';
         this.warnings = [];
@@ -723,7 +798,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                     : 'At least two playing participants are needed to scramble.';
                 return;
             }
-            const {configurationMode, teamCount, maxTeamSize, balanced, history, games, watch} = this.options;
+            const {configurationMode, teamCount, maxTeamSize, balanced, history, games} = this.options;
             const planned = this.plannedTeams;
             if (!planned || !Number.isInteger(games) || games < 1 || games > 20) {
                 this.error = !planned ? (configurationMode === 'size'
@@ -764,12 +839,12 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
                 return;
             }
             this.rememberDraw({teams: teams.map(team => team.map(player => player.id)), byes: byes.map(player => player.id),
-                gamesPerMatchup: games, requestId: crypto.randomUUID(), attendanceVersion, options: {
+                gamesPerMatchup: games, requestId: crypto.randomUUID(), attendanceVersion, watch, options: {
                     configurationMode, teamCount: configurationMode === 'count' ? teamCount : null,
                     maxTeamSize: configurationMode === 'size' ? maxTeamSize : null, balanced, history, allowMinimumRepeats,
                     top: top.map(p => p.id), low: low.map(p => p.id)
                 }});
-            await this.persistDraw(watch);
+            await this.persistDraw();
         } catch (error) {
             if (id === this.currentId) this.error = error instanceof Error ? error.message : this.message(error);
         } finally {
@@ -810,16 +885,17 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         if (this.busy || !this.pendingDraw) return;
         const id = this.currentId;
         this.busy = true;
-        try { await this.persistDraw(false); }
+        try { await this.persistDraw(); }
         finally { if (id === this.currentId) this.busy = false; }
     }
 
-    private async persistDraw(watch: boolean): Promise<void> {
+    private async persistDraw(): Promise<void> {
         const id = this.currentId;
+        const {watch, ...input} = this.pendingDraw!;
         this.error = '';
         let saved: GameSet;
         try {
-            saved = await firstValueFrom(this.http.post<GameSet>(this.endpoint + '/sets', this.pendingDraw).pipe(timeout(20000)));
+            saved = await firstValueFrom(this.http.post<GameSet>(this.endpoint + '/sets', input).pipe(timeout(20000)));
         } catch (error) {
             if (id !== this.currentId) return;
             if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
@@ -832,21 +908,37 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             return;
         }
         if (id !== this.currentId) return;
+        if (!saved.isActive) {
+            this.rememberDraw();
+            await this.load();
+            if (id === this.currentId) this.error = 'This scramble is no longer active.';
+            return;
+        }
+        // Gate the results before selecting the saved set or starting a workspace refresh.
+        this.watchingGeneratedDraw = !!watch;
         this.rememberDraw();
         this.selectedSetId = saved.id;
         this.scrambleSettingsOpen = !this.scrambleOnly;
         this.open.add(saved.id);
-        const refreshed = await this.load();
-        if (id !== this.currentId) return;
-        if (!refreshed && saved.isActive && this.data) {
-            this.data.sets = [...(this.data.sets ?? []).filter(set => set.id !== saved.id), saved].sort((a, b) => a.number - b.number);
-            this.data.gameSets = this.data.sets.length;
-        }
-        const current = this.data?.sets?.find(set => set.id === saved.id);
-        if (watch && current) this.playDraw(current.board);
-        else if (current && !this.scrambleOnly) {
-            afterNextRender(() => this.savedScrambleHeading?.nativeElement.scrollIntoView({block: 'nearest'}), {injector: this.injector});
-        }
+        this.data.sets = [...(this.data.sets ?? []).filter(set => set.id !== saved.id), saved].sort((a, b) => a.number - b.number);
+        this.data.gameSets = this.data.sets.length;
+        if (watch) {
+            try { this.playDraw(saved.board, true); }
+            catch {
+                this.watchingGeneratedDraw = false;
+                this.error = 'The scramble was saved. Open Watch the Draw to replay it.';
+                this.showSavedScramble(true);
+            }
+        } else if (!this.scrambleOnly) this.showSavedScramble();
+        void this.load();
+    }
+
+    private showSavedScramble(focus = false): void {
+        afterNextRender(() => {
+            const heading = this.savedScrambleHeading?.nativeElement;
+            heading?.scrollIntoView({block: 'nearest'});
+            if (focus) heading?.focus({preventScroll: true});
+        }, {injector: this.injector});
     }
 
     async changeScramble(set: GameSet | RemovedSet, active: boolean, andReturn = false): Promise<void> {

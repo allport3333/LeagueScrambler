@@ -69,6 +69,9 @@ withPickupTestHost(async origin => {
         const dialog = screen.getByRole('dialog', {name: title});
         const saved = dialog.getByRole('region', {name: 'Saved scramble'});
         const generate = dialog.getByRole('button', {name: /^Generate (Next )?Scramble$/});
+        const watch = dialog.getByLabel('Watch the Scramble');
+        const autoGenerate = scope => scope.getByRole('button', {name:'Generate and Watch',exact:true});
+        const animation = screen.locator('app-scramble-draft .draft-stage');
         const launch = screen.getByRole('button', {name: 'Scramble Teams', exact: true});
 
         async function verifyPrint(button, set) {
@@ -121,12 +124,17 @@ withPickupTestHost(async origin => {
             if (attempts.length === 1) await route.abort();
             else await route.fulfill({response: savedResponse});
         });
-        await generate.dblclick();
+        await watch.check();
+        await autoGenerate(dialog).dblclick();
         await expect(dialog.getByRole('button', {name: 'Retry Save'})).toBeVisible();
         await expect(dialog.getByRole('button', {name: 'Print Teams'})).toHaveCount(0);
         assert.equal((await board(saturday)).gameSets, 1);
         await screen.reload();
+        await expect(screen.locator('.saved-scramble')).toHaveCount(0);
         await dialog.getByRole('button', {name: 'Retry Save'}).click();
+        await expect(animation.getByRole('button',{name:'Skip to Results'})).toBeVisible();
+        await expect(screen.locator('.saved-scramble')).toHaveCount(0);
+        await animation.getByRole('button',{name:'Skip to Results'}).click();
         await expect(saved.getByRole('button', {name: 'Print Teams'})).toBeEnabled();
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts[0], attempts[1]);
@@ -147,7 +155,14 @@ withPickupTestHost(async origin => {
 
         await dialog.getByRole('button', {name: 'Back to Sign In'}).click();
         await expect(screen).toHaveURL(url + '/sign-in');
-        await expect(available).toBeVisible();
+        try { await expect(available).toBeVisible(); }
+        catch (error) {
+            console.error(await screen.evaluate(() => ({rootHidden:document.querySelector('app-root')?.getAttribute('aria-hidden'),
+                roster:!!document.querySelector('.roster-panel'), overlays:[...document.querySelectorAll('mat-dialog-container')].map(node => node.textContent.slice(0,100)),
+                attendanceError:document.querySelector('.player-mode [role=alert]')?.textContent, fullscreen:document.fullscreenElement?.tagName})));
+            await screen.screenshot({path:path.join(screenshots,'return-to-sign-in-failure.png')});
+            throw error;
+        }
         await screen.getByRole('button', {name: 'Fullscreen', exact: true}).click();
         await expect.poll(() => screen.evaluate(() => !!document.fullscreenElement)).toBe(true);
         await search.fill('FourYears');
@@ -155,8 +170,10 @@ withPickupTestHost(async origin => {
         await expect(signed.getByText(permanent('FourYears'), {exact: true})).toBeVisible();
         await launch.click();
         await expect(dialog.getByText(/5 playing participants/)).toBeVisible();
+        await watch.uncheck();
         await generate.click();
         await expect(saved.getByRole('heading', {name: 'Scramble 2', exact: true})).toBeVisible();
+        await expect(animation).toHaveCount(0);
         const second = (await board(saturday)).sets[1];
         assert.deepEqual((await board(saturday)).sets[0], first);
         assert.notEqual(first.id, second.id);
@@ -164,6 +181,7 @@ withPickupTestHost(async origin => {
         for (const [width, height] of [[390, 844], [430, 932], [768, 1024], [1024, 768], [1366, 768],
             [1440, 900], [1920, 1080], [2560, 1440]]) {
             await screen.setViewportSize({width, height});
+            await expect(watch).toBeInViewport();
             assert(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1 &&
                 document.documentElement.scrollWidth <= innerWidth));
             await screen.screenshot({path: path.join(screenshots, 'scramble-' + width + '.png')});
@@ -241,10 +259,34 @@ withPickupTestHost(async origin => {
                 playerId: latest.players.find(row => row.name === permanent('FourYears')).id});
             await route.continue();
         }, {times: 1});
-        await next.click();
+        await screen.getByLabel('Watch the Scramble').check();
+        await autoGenerate(screen).click();
         await expect(screen.getByRole('alert')).toContainText('attendance or results changed');
         await expect(screen.getByText(/4 playing participants/)).toBeVisible();
+        await expect(animation).toHaveCount(0);
         assert.equal((await board(saturday)).gameSets, 3);
+        await screen.goto(url + '/sign-in');
+        await screen.setViewportSize({width:390,height:844});
+        await launch.click();
+        await watch.check();
+        await autoGenerate(dialog).click();
+        await expect(animation.getByRole('button',{name:'Skip to Results'})).toBeVisible();
+        await animation.getByRole('button',{name:'Pause',exact:true}).click();
+        await expect(screen.locator('.saved-scramble')).toHaveCount(0);
+        await screen.screenshot({path:path.join(screenshots,'reveal-390.png'),animations:'disabled'});
+        const fourth = (await board(saturday)).sets[3];
+        assert(fourth.isActive);
+        await animation.getByRole('button',{name:'Exit presentation'}).click();
+        await expect(saved.getByRole('heading',{name:'Scramble 4',exact:true})).toBeVisible();
+        await saved.getByRole('button',{name:'Watch the Draw'}).click();
+        await animation.getByRole('button',{name:'Skip Animation'}).click();
+        await expect(animation.getByRole('button',{name:'Review Saved Teams'})).toBeVisible();
+        assert.deepEqual(await animation.locator('.destination ul').evaluateAll(rows => rows.map(row =>
+            [...row.querySelectorAll('.name')].map(player => player.textContent.trim()))),
+        fourth.board.teams.map(team => team.map(player => player.name)));
+        await animation.getByRole('button',{name:'Review Saved Teams'}).click();
+        assert.deepEqual((await board(saturday)).sets[3], fourth);
+        assert.equal((await board(saturday)).gameSets,4);
 
         // For four players these three draws exhaust every possible teammate pair.
         const fairness = await open('2026-12-19');
@@ -285,7 +327,7 @@ withPickupTestHost(async origin => {
         await expect(saved.getByRole('heading', {name: 'Scramble 5', exact: true})).toBeVisible();
         assert.equal((await board(fairness)).sets.at(-1).board.options.allowMinimumRepeats, true);
 
-        console.log('Pickup autosave, exact print and TV, retries, deletion/restoration, Sign In navigation and inactive roster passed. Screenshots: ' + screenshots);
+        console.log('Pickup autosave, automatic reveal and replay, exact print and TV, retries, deletion/restoration, Sign In navigation and inactive roster passed. Screenshots: ' + screenshots);
     } finally {
         await browser.close();
         sql(`

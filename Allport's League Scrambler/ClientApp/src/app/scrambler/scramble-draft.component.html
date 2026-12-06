@@ -82,7 +82,9 @@
             <span>{{ draft.matchupCount }} matchups
                 @if (pages.length > 1) { &middot; View {{ page + 1 }} / {{ pages.length }} }
             </span>
-            @if (moving; as entry) { <strong class="current" [title]="entry.player.name">{{ entry.player.name }}</strong> }
+            @if (moving; as entry) { <strong class="current" [title]="entry.player.name"
+                [class.pickup-pool-male]="actions.pickup && entry.player.gender === 'male'"
+                [class.pickup-pool-female]="actions.pickup && entry.player.gender === 'female'">{{ entry.player.name }}</strong> }
             <span role="status">{{ status }}</span>
         </div>
         <div class="controls">
@@ -110,14 +112,16 @@
                     </select>
                 </label>
                 <button type="button" data-pause (click)="pauseOrResume()">{{ paused ? 'Resume' : 'Pause' }}</button>
-                <button type="button" (click)="skip()">Skip Animation</button>
+                <button type="button" (click)="skip()">{{ actions.pickupAutoReveal ? 'Skip to Results' : 'Skip Animation' }}</button>
             }
             @if (fullscreenSupported) {
                 <button type="button" (click)="toggleFullscreen()">{{ fullscreen ? 'Exit Fullscreen' : 'Fullscreen' }}</button>
             }
         </div>
     </footer>
-    <div #ghost class="flight" [hidden]="!moving" [class.top]="moving?.player.top" aria-hidden="true">
+    <div #ghost class="flight" [hidden]="!moving" [class.top]="moving?.player.top"
+        [class.pickup-pool-male]="actions.pickup && moving?.player.gender === 'male'"
+        [class.pickup-pool-female]="actions.pickup && moving?.player.gender === 'female'" aria-hidden="true">
         @if (moving?.player.top) { <span>&#9733;</span> }
         <span class="name">{{ moving?.player.name }}</span>
     </div>

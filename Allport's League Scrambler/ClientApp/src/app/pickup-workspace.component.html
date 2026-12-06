@@ -68,28 +68,57 @@
   </section>
 </ng-template>
 <ng-template #prioritiesTemplate>
+  @let counts = priorityCount(priorityDraft);
+  @let duplicates = priorityDuplicateNames;
   <h2 mat-dialog-title>Player Priorities</h2>
-  <mat-dialog-content class="pickup-priority-content">
-    <label>Search eligible players <input type="search" [(ngModel)]="prioritySearch"></label>
-    <div class="pickup-priority-summary" role="status">
-      <p>{{ prioritySummary(priorityDraft) }}</p>
-      @if (priorityNames('top'); as top) { <small>Top &middot; {{ top }}</small> }
-      @if (priorityNames('low'); as low) { <small>Low &middot; {{ low }}</small> }
+  <div class="pickup-priority-tools">
+    <div class="pickup-priority-overview">
+      <strong>{{ session.name }}</strong>
+      <span role="status">{{ counts.total }} players &middot; {{ counts.top.length }} Top &middot; {{ counts.low.length }} Low &middot; {{ counts.regular }} Regular</span>
     </div>
-    <div class="pickup-priority-list" role="region" aria-label="Eligible players" tabindex="0">
+    <div class="pickup-priority-filters">
+      <label for="pickup-priority-search">Search eligible players</label>
+      <input id="pickup-priority-search" type="search" [(ngModel)]="prioritySearch">
+      <div class="pickup-priority-filter-buttons" role="group" aria-label="Filter by priority">
+        @for (filter of priorityFilters; track filter.value) {
+          <button type="button" [attr.aria-pressed]="priorityFilter === filter.value" (click)="priorityFilter = filter.value">{{ filter.label }}</button>
+        }
+      </div>
+    </div>
+    <div class="pickup-priority-summary" role="status">
+      @if (!counts.top.length && !counts.low.length) { <span>All players Regular</span> }
+      @if (counts.top.length) { <span><strong>Top</strong> &middot; {{ priorityNames(counts.top, duplicates) }}</span> }
+      @if (counts.low.length) { <span><strong>Low</strong> &middot; {{ priorityNames(counts.low, duplicates) }}</span> }
+    </div>
+  </div>
+  <mat-dialog-content class="pickup-priority-content" role="region" aria-label="Eligible players" tabindex="0">
+    <div class="pickup-priority-grid">
       @for (player of priorityPlayers; track player.id) {
-        <label class="priority-row"><span>{{ player.name }}</span>
-          <select [attr.aria-label]="'Priority for ' + player.name" [ngModel]="priorityDraft[player.id] || ''"
-            (ngModelChange)="priorityDraft[player.id] = $event">
-            <option value="">Regular</option><option value="top">Top</option><option value="low">Low</option>
-          </select>
-        </label>
-      } @empty { <p>No eligible players match.</p> }
+        @let selected = priorityDraft[player.id];
+        @let qualifier = priorityQualifier(player, duplicates);
+        @let name = qualifier ? player.name + ' · ' + qualifier : player.name;
+        <article class="pickup-priority-card" [ngClass]="genderClass(player)" [class.priority-top]="selected === 'top'"
+          [class.priority-low]="selected === 'low'" [attr.aria-label]="name">
+          <strong>{{ player.name }}</strong>
+          @if (qualifier) { <small>{{ qualifier }}</small> }
+          <div class="pickup-priority-actions">
+            <span>{{ selected === 'top' ? 'Top' : selected === 'low' ? 'Low' : 'Regular' }}</span>
+            <button type="button" class="top-action" title="Top priority" [attr.aria-label]="'Top priority for ' + name"
+              [attr.aria-pressed]="selected === 'top'" (click)="togglePriority(player.id, 'top')">
+              <mat-icon>{{ selected === 'top' ? 'star' : 'star_border' }}</mat-icon>
+            </button>
+            <button type="button" class="low-action" title="Low priority" [attr.aria-label]="'Low priority for ' + name"
+              [attr.aria-pressed]="selected === 'low'" (click)="togglePriority(player.id, 'low')">
+              <mat-icon>arrow_downward</mat-icon>
+            </button>
+          </div>
+        </article>
+      } @empty { <p>No eligible players match these filters.</p> }
     </div>
   </mat-dialog-content>
-  <mat-dialog-actions align="end">
+  <mat-dialog-actions class="pickup-priority-footer" align="end">
     <button type="button" mat-dialog-close>Cancel</button>
-    <button type="button" class="primary" (click)="applyPriorities()">Apply</button>
+    <button type="button" class="primary" (click)="applyPriorities()">Apply Priorities</button>
   </mat-dialog-actions>
 </ng-template>
 <ng-template #scoreRowsForSet let-set="set" let-index="index">
@@ -226,18 +255,21 @@
         @if (!scrambleOnly) { <h3>Scramble Teams</h3> }
         <p>{{ workspace.playing }} playing participants. Up to 80 can play in one draw.</p>
         <div class="workspace-actions scramble-generation">
-          @if (pendingDraw) {
-            <button type="button" class="primary" [disabled]="busy" (click)="retryDraw()">Retry Save</button>
+          @if (pendingDraw && !busy) {
+            <button type="button" class="primary" (click)="retryDraw()">Retry Save</button>
           } @else {
-            <button type="button" class="primary" [disabled]="busy" (click)="generate()">{{ workspace.gameSets ? 'Generate Next Scramble' : 'Generate Scramble' }}</button>
+            @let watch = pendingDraw?.watch ?? options.watch;
+            <button type="button" class="primary" [disabled]="!canLeave()" (click)="generate()">{{ watch ? 'Generate and Watch' : workspace.gameSets ? 'Generate Next Scramble' : 'Generate Scramble' }}</button>
+            <label class="choice workspace-watch"><input type="checkbox" [disabled]="!canLeave()" [ngModel]="watch" (ngModelChange)="options.watch = $event"> Watch the Scramble</label>
           }
           @if (options.history === 'strict' && strictFallback && !pendingDraw) {
             <button type="button" [disabled]="busy" (click)="generate(true)">Try Minimum Repeats</button>
           }
         </div>
         <div class="workspace-actions pickup-priority-control">
+          @let counts = priorityCount(priority);
           <button type="button" [disabled]="busy || !eligible.length" aria-haspopup="dialog" (click)="openPriorities()">Player Priorities</button>
-          <span>{{ prioritySummary(priority) }}</span>
+          <span>{{ counts.top.length || counts.low.length ? counts.top.length + ' Top · ' + counts.low.length + ' Low' : 'All players Regular' }}</span>
         </div>
         <details class="scramble-settings" [open]="scrambleSettingsOpen" (toggle)="scrambleSettingsOpen = $any($event.target).open">
         <summary>Scramble Settings</summary>
@@ -269,7 +301,6 @@
           <label>Previous pickup teammates<select [(ngModel)]="options.history">
             <option value="none">Ignore</option><option value="minimize">Minimize repeats</option><option value="strict">Strictly avoid repeats</option>
           </select></label>
-          <label class="choice workspace-watch"><input type="checkbox" [(ngModel)]="options.watch"> Watch the Scramble</label>
         </div>
         @if (plannedTeams; as count) {
           <p class="team-plan" role="status">{{ eligible.length }} players will be distributed across {{ count }} teams.</p>
@@ -281,7 +312,8 @@
       }
       @if (tab === 'Scramble Teams' || scrambleOnly) {
         @if (!active && scrambleOnly) { <p>This session is read only.</p> }
-        @if (selectedSet; as set) {
+        @if (watchingGeneratedDraw) { <p role="status">Revealing saved scramble…</p> }
+        @if (!watchingGeneratedDraw && !pendingDraw?.watch && selectedSet; as set) {
           @let result = set.board;
           <section class="saved-scramble" aria-label="Saved scramble">
           @if (workspace.sets?.length > 1) {
@@ -291,7 +323,7 @@
               </select>
             </label>
           }
-          <h4 #savedScrambleHeading>Scramble {{ set.number }}</h4>
+          <h4 #savedScrambleHeading tabindex="-1">Scramble {{ set.number }}</h4>
           <p role="status">Saved &middot; {{ result.teams.flat().length + result.byes.length }} players &middot;
             {{ result.teams.length }} teams &middot; {{ result.teams.length / 2 }} {{ result.teams.length === 2 ? 'matchup' : 'matchups' }}</p>
           <div class="workspace-actions">

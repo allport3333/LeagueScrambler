@@ -194,35 +194,124 @@ withPickupTestHost(async origin => {
         const scramble = screen.getByRole('dialog', {name});
         const priority = screen.getByRole('dialog', {name:'Player Priorities'});
         const priorities = scramble.getByRole('button', {name:'Player Priorities',exact:true});
-        const showPriority = i => priority.getByRole('combobox', {name:'Priority for '+fullName(i)});
+        const priorityButton = (kind, i) => priority.getByRole('button', {name:kind+' priority for '+fullName(i),exact:true});
+        const priorityCards = priority.getByRole('article');
         const savedView = scramble.getByRole('region', {name:'Saved scramble'});
         const generate = scramble.getByRole('button', {name:/^Generate (Next )?Scramble$/});
         const tv = screen.getByRole('dialog', {name:'View Scramble'});
         const assignment = i => tv.getByLabel('Court for Matchup ' + i, {exact:true});
         await expect(generate).toBeInViewport();
-        await expect(scramble.getByLabel('Priority for '+fullName(0))).toHaveCount(0);
+        await expect(scramble.getByRole('button', {name:'Top priority for '+fullName(0)})).toHaveCount(0);
+        await screen.setViewportSize({width:1920,height:1080});
         await priorities.click();
-        await expect(priority.getByRole('combobox')).toHaveCount(11);
+        await expect(priorityCards).toHaveCount(11);
         assert(await priority.evaluate(node => document.fullscreenElement?.contains(node)));
+        const list = priority.getByRole('region', {name:'Eligible players'});
+        assert(await list.evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+        assert(await priority.evaluate(node => node.getBoundingClientRect().width >= innerWidth * .85));
+        const columnCount = () => priority.locator('.pickup-priority-grid').evaluate(node =>
+            getComputedStyle(node).gridTemplateColumns.split(' ').length);
+        assert((await columnCount()) >= 4);
         await priority.getByLabel('Search eligible players').fill(people[0][1]);
-        await showPriority(0).selectOption('top');
+        await priorityButton('Top',0).press('Enter');
+        await priority.getByLabel('Search eligible players').fill(people[1][1]);
+        await priorityButton('Low',1).click();
+        await priorityButton('Top',1).click();
+        await expect(priorityButton('Low',1)).toHaveAttribute('aria-pressed','false');
         await priority.getByLabel('Search eligible players').fill(people[2][1]);
-        await showPriority(2).selectOption('low');
-        await priority.getByRole('button', {name:'Apply',exact:true}).click();
-        await expect(scramble.getByText('Top: 1 · Low: 1')).toBeVisible();
+        await priorityButton('Low',2).click();
+        await priority.getByLabel('Search eligible players').clear();
+        const filters = priority.getByRole('group', {name:'Filter by priority'});
+        await filters.getByRole('button',{name:'Top',exact:true}).click();
+        await expect(priorityCards).toHaveCount(2);
+        await filters.getByRole('button',{name:'Low',exact:true}).click();
+        await expect(priorityCards).toHaveCount(1);
+        await filters.getByRole('button',{name:'Regular',exact:true}).click();
+        await expect(priorityCards).toHaveCount(8);
+        await filters.getByRole('button',{name:'All',exact:true}).click();
+        await screen.screenshot({path:path.join(output,'priorities-11-1920.png'), animations:'disabled'});
+        await screen.evaluate(() => document.documentElement.dataset.theme = 'charcoal');
+        await screen.screenshot({path:path.join(output,'priorities-11-dark.png'), animations:'disabled'});
+        await screen.evaluate(() => delete document.documentElement.dataset.theme);
+        await priority.getByRole('button', {name:'Apply Priorities',exact:true}).click();
+        await expect(scramble.getByText('2 Top · 1 Low')).toBeVisible();
+        assert.equal((await board()).gameSets,0);
+        await expect(priorities).toBeFocused();
         await priorities.click();
-        await showPriority(0).selectOption('');
-        await priority.getByRole('button', {name:'Cancel',exact:true}).click();
+        await priorityButton('Top',0).click();
+        await priorityButton('Top',0).press('Escape');
+        await expect(priorities).toBeFocused();
         await priorities.click();
-        await expect(showPriority(0)).toHaveValue('top');
-        await expect(showPriority(2)).toHaveValue('low');
+        await expect(priorityButton('Top',0)).toHaveAttribute('aria-pressed','true');
+        await expect(priorityButton('Low',2)).toHaveAttribute('aria-pressed','true');
         await priority.getByRole('button', {name:'Cancel',exact:true}).click();
 
-        await generate.click();
+        const watch = scramble.getByLabel('Watch the Scramble');
+        const generateAndWatch = scramble.getByRole('button', {name:'Generate and Watch',exact:true});
+        await expect(watch).toBeInViewport();
+        await expect(watch).not.toBeChecked();
+        await watch.check();
+        await expect(generateAndWatch).toBeInViewport();
+        await screen.screenshot({path:path.join(output,'generate-and-watch.png'),animations:'disabled'});
+        await screen.evaluate(() => {
+            const evidence = window.pickupRevealEvidence = {opened:false, earlyResults:false, teams:{}};
+            const observer = new MutationObserver(() => {
+                const stage = document.querySelector('app-scramble-draft .draft-stage');
+                if (document.querySelector('.saved-scramble') && (!evidence.opened || stage)) evidence.earlyResults = true;
+                if (!stage) {
+                    if (evidence.opened) observer.disconnect();
+                    return;
+                }
+                evidence.opened = true;
+                for (const team of stage.querySelectorAll('[data-team]')) {
+                    const players = evidence.teams[team.dataset.team] ??= [];
+                    for (const item of team.querySelectorAll('.filled .name')) {
+                        if (!players.includes(item.textContent.trim())) players.push(item.textContent.trim());
+                    }
+                }
+            });
+            observer.observe(document.body, {subtree:true, childList:true, attributes:true});
+        });
+        let signalSave, releaseSave;
+        const committed = new Promise(resolve => { signalSave = resolve; });
+        const holdReply = new Promise(resolve => { releaseSave = resolve; });
+        await screen.route('**'+game+'/sets', async route => {
+            const response = await route.fetch();
+            signalSave(response.ok());
+            await holdReply;
+            await route.fulfill({response});
+        }, {times:1});
+        const playback = screen.locator('.draft-stage');
+        try {
+            await generateAndWatch.dblclick();
+            assert(await committed);
+            await expect(generateAndWatch).toBeDisabled();
+            await expect(playback).toHaveCount(0);
+            await expect(screen.locator('.saved-scramble')).toHaveCount(0);
+            const sets = (await board()).sets;
+            assert.equal(sets.length,1);
+            assert(sets[0].isActive);
+        } finally { releaseSave(); }
+        await expect(playback).toBeVisible();
+        await expect(screen.locator('.saved-scramble')).toHaveCount(0);
+        await playback.getByRole('combobox',{name:'Speed'}).selectOption('Fast');
+        await expect(playback.locator('.assignment.filled').first()).toBeVisible();
+        await playback.getByRole('button',{name:'Pause',exact:true}).click();
+        await screen.screenshot({path:path.join(output,'reveal-1920.png'),animations:'disabled'});
+        await playback.getByRole('button',{name:'Resume',exact:true}).click();
+        await expect(playback).toHaveCount(0,{timeout:15000});
         await expect(savedView.getByRole('heading', {name:'Scramble 1'})).toBeVisible();
         let first = (await board()).sets[0];
+        const evidence = await screen.evaluate(() => window.pickupRevealEvidence);
+        assert(evidence.opened && !evidence.earlyResults);
+        assert.deepEqual(Object.values(evidence.teams).map(team => team.sort()),
+            first.board.teams.map(team => team.map(player => player.name).sort()));
+        await expect(savedView.getByRole('button',{name:'Print Teams'})).toBeEnabled();
+        await screen.screenshot({path:path.join(output,'revealed-results-1920.png'),animations:'disabled'});
+        await watch.uncheck();
         assert.equal(first.board.teams.length,4);
-        assert.deepEqual(first.board.options.top, [first.board.teams.flat().find(player => player.playerId === ids[0]).id]);
+        assert.deepEqual(new Set(first.board.options.top), new Set(first.board.teams.flat()
+            .filter(player => ids.slice(0,2).includes(player.playerId)).map(player => player.id)));
         assert.deepEqual(first.board.options.low, [first.board.teams.flat().find(player => player.playerId === ids[2]).id]);
         await savedView.getByRole('button', {name:'View Scramble'}).click();
         await expect(assignment(1)).toHaveValue('');
@@ -258,7 +347,6 @@ withPickupTestHost(async origin => {
         }
         await tv.getByRole('button',{name:'Watch the Draw'}).click();
         await screen.getByRole('button',{name:'Skip Animation'}).click();
-        const playback = screen.locator('.draft-stage');
         await expect(playback.getByText('· Court 3')).toBeVisible();
         await expect(playback.getByText('· Court 5')).toBeVisible();
         assert.deepEqual(await playback.locator('.destination ul').evaluateAll(teams => teams.map(team =>
@@ -288,21 +376,56 @@ withPickupTestHost(async origin => {
         assert.equal((await request('put',setRoute+'/courts/1',{version:removed.version,court:9})).status(),404);
         await api('put',setRoute+'/active',{version:removed.version,active:true});
 
-        for (const count of [40,60,80]) {
+        for (const count of [24,40,60,80]) {
             const currentPlayers = (await board()).playing;
             await api('post', game + '/players', {playerIds:ids.slice(currentPlayers,count)});
+            if (count === 24) {
+                sql(`UPDATE dbo.PickupRegistration SET Name = 'Same Display Name ${token}'
+                    WHERE SessionId = '${session}' AND PlayerId IN (${ids[12]},${ids[13]});`);
+            }
             await screen.reload();
             await expect(scramble.getByText(count + ' playing participants.', {exact:false})).toBeVisible();
             await expect(generate).toBeInViewport();
             await priorities.click();
-            await expect(priority.getByRole('combobox')).toHaveCount(count);
-            const list = priority.getByRole('region', {name:'Eligible players'});
-            assert(await list.evaluate(node => node.scrollHeight > node.clientHeight));
-            for (const width of count === 80 ? [390, 430, 768, 1366, 1920, 2560] : [390, 1366, 1920]) {
-                await screen.setViewportSize({width,height:width === 1366 ? 768 : 850});
-                await expect(priority.getByRole('button', {name:'Apply',exact:true})).toBeInViewport();
+            await expect(priorityCards).toHaveCount(count);
+            await expect(priorityButton('Top',0)).toHaveAttribute('aria-pressed','true');
+            await expect(priorityButton('Top',count-1)).toHaveAttribute('aria-pressed','false');
+            if (count === 24) {
+                const duplicate = id => priority.getByRole('button', {name:'Top priority for Same Display Name '+token+' · Player '+id,exact:true});
+                await priority.getByLabel('Search eligible players').fill('same display');
+                await expect(priorityCards).toHaveCount(2);
+                await duplicate(ids[12]).click();
+                await expect(duplicate(ids[12])).toHaveAttribute('aria-pressed','true');
+                await expect(duplicate(ids[13])).toHaveAttribute('aria-pressed','false');
+                await priority.getByLabel('Search eligible players').clear();
+            }
+            for (const [width,height] of count === 80 ? sizes : [[390,844],[1366,768],[1920,1080]]) {
+                await screen.setViewportSize({width,height});
+                await expect(priority.getByRole('button', {name:'Apply Priorities',exact:true})).toBeInViewport();
                 assert(await priority.evaluate(node => node.getBoundingClientRect().right <= innerWidth));
+                assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+                if (width === 390) {
+                    assert.equal(await columnCount(),2);
+                    assert(await list.evaluate(node => node.scrollHeight > node.clientHeight));
+                } else if (width >= 1366) assert((await columnCount()) >= 4);
                 await screen.screenshot({path:path.join(output,'priorities-'+count+'-'+width+'.png'), animations:'disabled'});
+            }
+            if (count === 80) {
+                await screen.setViewportSize({width:390,height:844});
+                await screen.evaluate(() => {
+                    Object.defineProperty(window.visualViewport, 'height', {configurable:true,value:430});
+                    window.visualViewport.dispatchEvent(new Event('resize'));
+                });
+                await expect.poll(() => priority.evaluate(node => Math.round(node.getBoundingClientRect().bottom))).toBeLessThanOrEqual(430);
+                await priority.getByLabel('Search eligible players').fill(people[0][1]);
+                await screen.screenshot({path:path.join(output,'priorities-keyboard-space.png'), animations:'disabled'});
+                await expect(priorityButton('Top',0)).toBeInViewport();
+                await expect(priority.getByRole('button',{name:'Apply Priorities'})).toBeInViewport();
+                await screen.evaluate(() => {
+                    delete window.visualViewport.height;
+                    window.visualViewport.dispatchEvent(new Event('resize'));
+                });
+                await screen.setViewportSize({width:1366,height:768});
             }
             await priority.getByRole('button',{name:'Cancel',exact:true}).click();
         }

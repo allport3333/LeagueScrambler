@@ -10,6 +10,7 @@ export const scrambleDraftDialogOptions = {
 export interface ScrambleDraftData {
     pickup?: string;
     pickupCourts?: readonly (number | null)[];
+    pickupAutoReveal?: boolean;
     tournament?: { name: string; roundNumber: number; proposed: boolean };
     draft: ScrambleDraft;
     save?: () => Promise<void>;
@@ -282,6 +283,10 @@ export class ScrambleDraftComponent implements AfterViewInit, OnDestroy {
     }
 
     async skip(): Promise<void> {
+        if (this.actions.pickupAutoReveal) {
+            this.dialog.close();
+            return;
+        }
         const run = ++this.run;
         this.cancelAnimations();
         this.moving = undefined;
@@ -306,6 +311,10 @@ export class ScrambleDraftComponent implements AfterViewInit, OnDestroy {
     }
 
     private complete(): void {
+        if (this.actions.pickupAutoReveal) {
+            this.dialog.close();
+            return;
+        }
         const stage = this.stage().nativeElement;
         const focusedPlaybackControl = !!document.activeElement?.closest('.controls') && stage.contains(document.activeElement);
         this.status = 'Teams Are Ready!';
