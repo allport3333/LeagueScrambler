@@ -14,7 +14,7 @@ public sealed record SkillFit(Dictionary<int,List<SkillPoint>> Current,Dictionar
 
 public static class SkillModels
 {
-    public const string Version="WSR-1.1";
+    public const string Version="WSR-1.2";
     private static readonly double Scale=400/Math.Log(10);
     private sealed record Observation(RatingGame Game,int[] Indices,double[] Coefficients,double Weight,double Outcome)
     {

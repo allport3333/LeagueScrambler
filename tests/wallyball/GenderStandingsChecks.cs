@@ -28,10 +28,11 @@ static class GenderStandingsChecks
                     model=="Career"? (index==59?1:59-index) : index;
                 string reliability=provisional?"Provisional":"Established";
                 double rating=1800-index;
+                double conservative=rating-(index==2?180:100);
                 string name=player.FirstName+" "+player.LastName;
                 string document=new JObject {["standing"]=JObject.FromObject(new {id=player.Id, name, model, rating,rank,pool,reliability,active,games=index})}.ToString();
                 await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrPlayer(RunId,Model,PlayerId,Name,Rating,RankingValue,Pool,Rank,Reliability,Active,Games,Document)
-                    VALUES({run},{model},{player.Id},{name},{rating},{rating-100},{pool},{rank},{reliability},{active},{index},{document})");
+                    VALUES({run},{model},{player.Id},{name},{rating},{conservative},{pool},{rank},{reliability},{active},{index},{document})");
             }
         }
         async Task<JObject> Read(string model,string gender,string search="GenderFixture",string reliability="Rated",string activity="All",string sort="Rank",int page=1)
@@ -59,6 +60,11 @@ static class GenderStandingsChecks
             var searched=(await Read(model,"Female","Rank31","Established","Active","Name"))["rows"].Single();
             Check((int)searched["genderRank"]>1 && (int)searched["genderRank"]==(int)rows.Single(r=>(int)r["id"]==(int)searched["id"])["genderRank"],"Search renumbered the selected player");
             var sorted=(await Read(model,"Female",sort:"Games"))["rows"].First();
+            var conservativeRows=(await Read(model,"Female",sort:"Conservative"))["rows"];
+            var first=conservativeRows.First();
+            Check((int)first["id"]==players[2].Id && JToken.DeepEquals(first["rank"],original[players[2].Id]["rank"])
+                && JToken.DeepEquals(first["genderRank"],rows.Single(r=>(int)r["id"]==players[2].Id)["genderRank"]),
+                "Conservative sort must reorder rows without changing official ranks");
             Check((int)sorted["games"]==60 && (int)sorted["genderRank"]==1,"Alternate sort or disconnected pool");
             Check((await Read(model,"Female",reliability:"Provisional"))["rows"].Single()["genderRank"].Type==JTokenType.Null,"Provisional rank");
             var inactive=(await Read(model,"Female",activity:"Inactive"))["rows"].Single();

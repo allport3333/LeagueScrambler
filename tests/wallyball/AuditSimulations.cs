@@ -43,7 +43,7 @@ static class AuditSimulations
         Note("## A and D. Match volume at fixed performance");
         lines.Add("| Games | Wins | Sequences | Current mean (min–max) | Career mean (min–max) | Mean Current SD | Mean Career SD | Current / Career means of the eight original seeds |");
         lines.Add("|---|---|---|---|---|---|---|---|");
-        var volumes=new[]{34,100,104,200,500,1000}.Select(n=>(n,above:false))
+        var volumes=new[]{20,34,50,100,104,200,500,1000}.Select(n=>(n,above:false))
             .Concat(new[]{(34,true),(104,true)});
         foreach(var (n,above) in volumes)
         {
@@ -63,7 +63,62 @@ static class AuditSimulations
         }
         lines.Add("");
         Note("The 50% panel pairs eight randomized schedules with their outcome reversals to isolate directional bias. Ranges show the effect of schedule and outcome order. The last two rows use approximately 79.4% wins, identical margins and the same randomized pool. Additional above-average evidence can legitimately move a raw estimate farther from the prior.");
+        Note("## Players of equal skill with unequal opportunities");
+        int[] opportunities=[20,50,100,200,500,1000];
+        var trials=new List<SkillFit>();
+        for(int seed=1;seed<=64;seed++)
+        {
+            var rng=new Random(seed+7000);
+            var games=new List<RatingGame>();
+            var field=Enumerable.Range(10,12).ToArray();
+            foreach(var (gamesPlayed,player) in opportunities.Select((n,i)=>(n,i+1)))
+                for(int i=0;i<gamesPlayed;i++)
+                {
+                    rng.Shuffle(field);
+                    Game(games,i*99/(gamesPlayed-1),[player,field[0]],[field[1],field[2]],
+                        rng.Next(2)==1,rng.Next(1,21));
+                }
+            trials.Add(Fit(games));
+        }
+        Note("Six equally skilled focal players share a rotating opponent and teammate pool over 100 days. Each game has an independent fair outcome and random margin. All six play on the first and last day. SE measures variability of the trial mean across 64 independent schedules. Model SD is the average published individual uncertainty.");
+        lines.Add("| Games | Current mean | SE | Model SD | Career mean | SE | Model SD |");
+        lines.Add("|---|---|---|---|---|---|---|");
+        foreach(var (gamesPlayed,player) in opportunities.Select((n,i)=>(n,i+1)))
+        {
+            string Summary(IEnumerable<SkillPoint> values)
+            {
+                var points=values.ToArray();
+                double mean=points.Average(p=>p.Rating);
+                double se=Math.Sqrt(points.Sum(p=>Math.Pow(p.Rating-mean,2))/(points.Length*(points.Length-1)));
+                return $"{mean:F1} | {se:F1} | {points.Average(p=>p.Deviation):F1}";
+            }
+            lines.Add($"| {gamesPlayed} | {Summary(trials.Select(f=>Current(f,player)))} | {Summary(trials.Select(f=>Career(f,player)))} |");
+        }
+        lines.Add("");
         Note("## B and C. Strength of schedule");
+        var varied=new List<RatingGame>();
+        var random=new Random(1862);
+        var rotating=Enumerable.Range(3,10).ToArray();
+        for(int i=0;i<200;i++)
+        {
+            random.Shuffle(rotating);
+            Game(varied,i/4,[2,rotating[0]],[rotating[1],rotating[2]],i%2==0);
+            if(i%4==0)
+            {
+                random.Shuffle(rotating);
+                Game(varied,i/4,[1,rotating[0]],[rotating[1],rotating[2]],(i/4)%4!=3);
+            }
+        }
+        var evidence=new RatingEvidence(varied.Max(g=>g.Date));
+        foreach(var id in Enumerable.Range(1,12)) evidence.Players.Add(id,"Fixture "+id);
+        evidence.Games.AddRange(varied);
+        var published=RatingPublication.Build(evidence,new());
+        foreach(var model in new[]{"Current","Career"})
+        {
+            var rows=published.Players.Where(p=>p.Standing.Model==model).ToDictionary(p=>p.Standing.Id,p=>p.Standing);
+            Check(rows[1].Rank.HasValue && rows[2].Rank.HasValue && rows[1].Rank<rows[2].Rank,"50-game outperformer ranks above 200-game average player");
+            Note($"{model}, shared rotating 2v2 pool: 38/50 winner {rows[1].Rating:F1} (rank {rows[1].Rank}); 100/200 winner {rows[2].Rating:F1} (rank {rows[2].Rank}).");
+        }
         var schedule=new List<RatingGame>();
         for(int i=0;i<200;i++)
         {

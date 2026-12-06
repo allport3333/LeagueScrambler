@@ -32,6 +32,7 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
             mode.Value["unrated"]=Math.Max(0,status.Profiles-(int)mode.Value["rated"]);
         static DateTime? Utc(DateTime? value)=>value.HasValue?DateTime.SpecifyKind(value.Value,DateTimeKind.Utc):null;
         return Ok(new { status.PublishedRun,LastCheckedUtc=Utc(status.LastCheckedUtc),PublishedUtc=Utc(status.PublishedUtc),status.Algorithm,
+            conservativeOfficialRanks=status.Algorithm is "WSR-1.0" or "WSR-1.1",
             Failure=status.RetryAfterUtc.HasValue?status.Failure:null,status.Progress,RetryAfterUtc=Utc(status.RetryAfterUtc),status.Enabled,status.ActiveMonths,
             freshness=!status.Enabled?"Ready for initial calculation":status.RetryAfterUtc!=null?"Failed":status.State=="Calculating"||status.Progress!=null?"Calculating":
                 status.State=="Stale" && status.Dirty?"Stale":status.Pending||status.Dirty?"Recalculation pending":status.PublishedRun.HasValue?"Current":"Recalculation pending",
@@ -76,7 +77,7 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
     {
         if(run<1 || model is not ("Current" or "Career") || search?.Length>150 || page is <1 or >100000 ||
             reliability is not ("All" or "Rated" or "Established" or "Provisional" or "Unrated") || activity is not ("All" or "Active" or "Inactive") ||
-            sort is not ("Rank" or "Rating" or "Games" or "Wins" or "Name") ||
+            sort is not ("Rank" or "Rating" or "Conservative" or "Games" or "Wins" or "Name") ||
             gender is not ("All" or "Male" or "Female" or "Unspecified")) return BadRequest();
         await using var db=new DataContext();
         if(!await Published(db,run)) return NotFound();
@@ -94,8 +95,9 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         if(activity!="All") rows=rows.Where(p=>p.Active==(activity=="Active"));
         var count=await rows.CountAsync();
         var ordered=sort switch { "Rating"=>rows.OrderByDescending(p=>p.Rating),"Games"=>rows.OrderByDescending(p=>p.Games),
+            "Conservative"=>rows.OrderByDescending(p=>p.RankingValue),
             "Wins"=>rows.OrderByDescending(p=>p.WinPercent),"Name"=>rows.OrderBy(p=>p.Name),
-            _=>rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.RankingValue) };
+            _=>rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.Rating) };
         var data=await ordered.ThenBy(p=>p.PlayerId).Skip((page-1)*50).Take(50).ToListAsync();
         return Ok(new { count, gender, rows=data.Select(p=> {
             var row=p.Document==null?Unrated(p.PlayerId,p.Name,model):JObject.Parse(p.Document);

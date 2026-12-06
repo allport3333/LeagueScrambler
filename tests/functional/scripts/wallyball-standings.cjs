@@ -79,6 +79,9 @@ withPickupTestHost(async (origin,restart)=>{
                 for(const name of expected) await expect(table.getByRole('link',{name:name+' WSR '+tag,exact:true})).toBeVisible();
             }
         }
+        await page.getByLabel('Sort by').selectOption('Conservative');
+        await expect(page.getByRole('columnheader',{name:'Conservative score'})).toBeVisible();
+        await expect(page.getByRole('columnheader',{name:'Estimated WSR'})).toBeVisible();
         await page.getByLabel('Sort by').selectOption('Name');
         await page.getByLabel('Activity').selectOption('Inactive');
         await expect(page.getByText('No players match these filters.')).toBeVisible();

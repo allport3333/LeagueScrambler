@@ -22,8 +22,8 @@
     @else if (!playerId && summary) {
       <p class="summary">Database totals · <b>{{summary.rated}} rated players</b> · {{summary.established}} established · {{summary.provisional}} provisional · {{summary.unrated}} unrated · {{summary.eligible}} eligible games · {{summary.excluded}} excluded</p>
       <section><h2>{{model==='Current'?'Current Skill':'All Time Career'}} rankings</h2>
-        <p>WSR is the estimated skill. Official rank uses WSR minus one standard deviation within each connected pool.
-          {{model==='Current'?'Established players active within '+status.activeMonths+' months qualify.':'Established players qualify across their entire careers.'}}</p>
+        <p>{{status.conservativeOfficialRanks?'This publication ranks eligible players by conservative score.':'Official rank orders eligible players by estimated WSR within each connected pool.'}}
+          {{model==='Current'?'Established players active within '+status.activeMonths+' months qualify.':'Established players qualify across their entire careers.'}} Conservative score subtracts one standard deviation (SD) from estimated WSR.</p>
         <div class="filters ranking-filters">
           <label>Player search<input type="search" [(ngModel)]="search" (ngModelChange)="find()"></label>
           <label><span id="standings-gender-label">Gender</span><select aria-labelledby="standings-gender-label" [(ngModel)]="gender" (change)="filter()">
@@ -32,18 +32,18 @@
           </select></label>
           <label>Reliability<select [(ngModel)]="reliability" (change)="filter()">@for(v of ['Rated','Established','Provisional','Unrated','All'];track v){<option>{{v}}</option>}</select></label>
           <label>Activity<select [(ngModel)]="activity" (change)="filter()">@for(v of ['All','Active','Inactive'];track v){<option>{{v}}</option>}</select></label>
-          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option>Rank</option><option>Rating</option><option>Games</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
+          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option value="Rank">Official rank</option><option value="Rating">Estimated WSR</option><option value="Conservative">Conservative score</option><option>Games</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
         </div>
         @let grouped = rows && rows.gender !== 'All';
         <p role="status">{{rows?.count}} matching {{rows?.count===1?'player':'players'}}</p>
-        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{grouped?'Gender rank':'Overall rank'}}</th><th scope="col">Player</th><th scope="col">WSR</th><th scope="col">Reliability</th><th scope="col">Games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
+        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{grouped?'Gender rank':'Overall rank'}}</th><th scope="col">Player</th><th scope="col">Estimated WSR</th><th scope="col">Conservative score</th><th scope="col">Reliability</th><th scope="col">Games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
           <tbody>@for(p of rows?.rows;track p.id){<tr><td>{{(grouped?p.genderRank:p.rank)??'—'}}
             @if(grouped && p.rank!==null){<small>Overall #{{p.rank}}</small>}
             @if(summary.pools>1 && p.pool){<small>Pool {{p.pool}}</small>}</td>
-            <td><a [routerLink]="[base,p.id]">{{p.name}}</a></td><td><strong>{{(p.rating|number:'1.0-0')??'—'}}</strong></td>
+            <td><a [routerLink]="[base,p.id]">{{p.name}}</a></td><td><strong>{{(p.rating|number:'1.0-0')??'—'}}</strong></td><td>{{(p.rankingValue|number:'1.0-0')??'—'}}</td>
             <td>{{p.reliability}} @if(p.rating!==null){<small>SD {{p.deviation|number:'1.0-0'}} · {{p.active?'Active':'Inactive'}}</small>@if(p.limitedComparison){<small>Limited comparison</small>}}</td>
             <td>{{p.games}}</td><td>{{p.winPercent|number:'1.0-1'}}</td><td>{{p.margin|number:'1.0-1'}}</td><td>{{p.lastPlayed??'—'}}</td><td>{{p.trend|number:'1.0-1'}}</td></tr>}
-            @empty {<tr><td colspan="9">No players match these filters.</td></tr>}</tbody></table></div>
+            @empty {<tr><td colspan="10">No players match these filters.</td></tr>}</tbody></table></div>
         <div class="pager"><button [disabled]="page===1" (click)="page=page-1;load()">Previous</button>Page {{page}}
           <button [disabled]="page*50 >= (rows?.count??0)" (click)="page=page+1;load()">Next</button></div>
       </section>
@@ -61,8 +61,8 @@
     }
     @else if(selected;as d){
       <div class="comparison">@for(item of details;track item.standing.model){<section><h2>{{item.standing.model==='Current'?'Current Skill':'All Time Career'}}</h2>
-        <strong>{{(item.standing.rating|number:'1.0-0')??'Unrated'}}</strong> · {{item.standing.reliability}}
-        @if(item.standing.rating!==null){<p>SD {{item.standing.deviation|number:'1.0-1'}} · Ranking value {{item.standing.rankingValue|number:'1.0-1'}} · Pool {{item.standing.pool}} · Rank {{item.standing.rank??'—'}}</p>}
+        Estimated WSR <strong>{{(item.standing.rating|number:'1.0-0')??'Unrated'}}</strong> · {{item.standing.reliability}}
+        @if(item.standing.rating!==null){<p>SD {{item.standing.deviation|number:'1.0-1'}} · Conservative score {{item.standing.rankingValue|number:'1.0-1'}} · Pool {{item.standing.pool}} · Official rank {{item.standing.rank??'—'}}</p>}
         @if(item.standing.limitedComparison){<p>Limited comparison. A single connecting player links parts of this pool.</p>}
         @if(item.standing.reasons.length){<small>{{item.standing.reasons.join(' · ')}}</small>}</section>}</div>
       <section><h2>Verified performance</h2><p>{{d.standing.games}} games · {{d.standing.wins}} wins · {{d.standing.losses}} losses · {{d.standing.ties}} ties · {{d.standing.winPercent|number:'1.0-1'}}% wins</p>

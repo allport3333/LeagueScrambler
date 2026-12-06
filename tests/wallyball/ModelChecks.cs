@@ -52,6 +52,24 @@ static class ModelChecks
         for(int k=0;k<12;k++)
             rotations.Record(pool,$"rotation/{k}",start.AddDays(k),"court/"+k,[1,2+k%4],[2+(k+1)%4,2+(k+2)%4],15,8,15);
         var mixed=SkillModels.Fit(rotations.Games,rotations.Cutoff,c);
+        // Isolate publication from fitting: both eligible estimates clear the SD gate,
+        // but a conservative sort reverses them. A still higher provisional cannot rank.
+        var rankFit=SkillModels.Fit(rotations.Games,rotations.Cutoff,c);
+        foreach(var history in new[]{rankFit.Current,rankFit.Career})
+        {
+            foreach(var id in history.Keys)
+                history[id][^1]=new(rotations.Cutoff,id switch {1=>1800,2=>1790,3=>2000,_=>1550},
+                    id switch {1=>195,3=>210,_=>85});
+        }
+        var rankConfig=c with {MinimumGames=3,MinimumOpponents=1};
+        var ranked=RatingPublication.Build(rotations,rankConfig,rankFit).Players;
+        foreach(var group in ranked.GroupBy(p=>p.Standing.Model))
+        {
+            var rows=group.ToDictionary(p=>p.Standing.Id,p=>p.Standing);
+            Require(rows[1].Rank==1 && rows[2].Rank==2 && rows[1].RankingValue<rows[2].RankingValue &&
+                rows[3].Rank==null && rows[3].Reliability=="Provisional" && rows[4].Rank<rows[5].Rank,
+                group.Key+" official ranks use eligible estimates, with stable ties and separate conservative scores");
+        }
         Require(Enumerable.Range(2,4).All(id=>mixed.Career[1][^1].Rating>mixed.Career[id][^1].Rating),
             "consistent wins with changing teammates identify individual career strength");
         var source=rotations.Games[0];

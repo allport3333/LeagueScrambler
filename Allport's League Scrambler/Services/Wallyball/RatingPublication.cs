@@ -96,7 +96,7 @@ public static class RatingPublication
             .GroupBy(p=>(p.Standing.Model,p.Standing.Pool)).ToArray())
         {
             int rank=1;
-            foreach(var p in pool.OrderByDescending(p=>p.Standing.RankingValue).ThenBy(p=>p.Standing.Id))
+            foreach(var p in pool.OrderByDescending(p=>p.Standing.Rating).ThenBy(p=>p.Standing.Id))
                 output[output.IndexOf(p)]=p with {Standing=p.Standing with {Rank=rank++}};
         }
         var issues=evidence.Issues.Select(i=>new EvidenceIssue(i.Source,i.Event.Name,i.Event.Format,i.Reason))

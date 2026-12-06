@@ -23,7 +23,7 @@ interface Page<T> { count: number; rows: T[]; }
 interface Rankings extends Page<Standing & { genderRank: number | null }> { gender: string; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
 interface Issue { source: string; event: string; format: string; reason: string; }
-interface Status { activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
+interface Status { conservativeOfficialRanks: boolean; activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
     summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
 
 @Component({
