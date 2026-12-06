@@ -125,7 +125,15 @@ withPickupTestHost(async (origin,restart)=>{
         await expect(page.getByRole('heading',{name:'All Time Career rankings'})).toBeVisible();
         await page.getByRole('button',{name:/Rating Data Coverage/}).click();
         await expect(page.getByRole('heading',{name:'Source issues'})).toBeVisible();
+        await expect(page.getByRole('columnheader',{name:'Rated games',exact:true})).toBeVisible();
         await page.getByRole('link',{name:'Sam WSR '+tag}).click();
+        await expect(page.getByRole('heading',{name:'Rated performance'})).toBeVisible();
+        await expect(page.getByText(/^30 rated games/)).toBeVisible();
+        const profileLink=page.getByRole('link',{name:'View the Player Profile'});
+        await expect(profileLink).toHaveAttribute('href','/profile/'+ids[0]);
+        await profileLink.click();
+        await expect(page).toHaveURL(origin+'/profile/'+ids[0]);
+        await page.goBack();
         await expect(page.getByRole('heading',{name:'Game evidence'})).toBeVisible();
         await expect(page.getByRole('img',{name:'Rating history'})).toBeVisible();
         await page.reload();await expect(page.getByRole('heading',{name:'Sam WSR '+tag})).toBeVisible();

@@ -59,3 +59,11 @@ The existing WSR worker published run 7 automatically after the audited revision
 Computer B reviewed and incorporated Computer A's published chart update at `6a6a07e`. The combined release also carries the scored-seat attendance review, the failed-recalculation retry fix, and the audited attendance command. The merge consolidated the two coordination sections in `AGENTS.md` while preserving both authorized collaboration branches and the post-commit peer checks. These changes require no schema migration or additional production attendance records.
 
 The pre-release production baseline is league 41 revision 41, with 462 scored games and 18 included in WSR publication 7. The release verification compares the same saved source records, season results, and memberships after IIS restarts.
+
+## Rated games and recorded pair results
+
+Production master and IIS were verified at `d071f57`. Computer B reviewed Computer A's published tip `6a6a07e` before the WSR display follow-up. For the reported pair, production holds 66 scored games across 11 dates. WSR publication 7 contains six games for each registered member on December 2. The publication records unknown participation for the other 60 scores, which remain available in the pair's season history.
+
+The WSR standings and player detail now label their counts as rated games. The detail links to the matching Player Profile, which provides separate access to the pair's recorded results. The Angular change and the browser regression leave the rating adapter, publication, scores, and attendance records intact. There is no migration. The follow-up is scoped to the Computer B collaboration branch.
+
+Angular production compilation, .NET Release, all 77 Angular tests, and the isolated WSR Chrome regression passed. The browser regression verifies the label, player link, and Back navigation. A read-only replay through the deployed scoring service reproduced all 66 games and both personal attendance counts.

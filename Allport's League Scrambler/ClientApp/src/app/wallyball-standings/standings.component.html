@@ -38,10 +38,10 @@
           </select></label>
           <label>Reliability<select [(ngModel)]="reliability" (change)="filter()">@for(v of ['Rated','Established','Provisional','Unrated','All'];track v){<option>{{v}}</option>}</select></label>
           <label>Activity<select [(ngModel)]="activity" (change)="filter()">@for(v of ['All','Active','Inactive'];track v){<option>{{v}}</option>}</select></label>
-          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option value="Rank">Official rank</option><option value="Rating">Estimated WSR</option><option value="Conservative">Conservative score</option><option value="Games">Games played</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
+          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option value="Rank">Official rank</option><option value="Rating">Estimated WSR</option><option value="Conservative">Conservative score</option><option value="Games">Rated games</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
         </div>
         <p role="status">{{rows?.count}} matching {{rows?.count===1?'player':'players'}}</p>
-        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{positionHeading}}</th><th scope="col">Player</th><th scope="col">Estimated WSR</th><th scope="col">Conservative score</th><th scope="col">Reliability</th><th scope="col">Games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
+        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{positionHeading}}</th><th scope="col">Player</th><th scope="col">Estimated WSR</th><th scope="col">Conservative score</th><th scope="col">Reliability</th><th scope="col">Rated games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
           <tbody>@for(p of rows?.rows;track p.id){<tr><td>{{p.position ?? (p.reliability==='Established' && !p.active?'Inactive':p.reliability)}}</td>
             <td><a [routerLink]="[base,p.id]">{{p.name}}</a></td><td><strong>{{(p.rating|number:'1.0-0')??'—'}}</strong></td><td>{{(p.rankingValue|number:'1.0-0')??'—'}}</td>
             <td>{{p.reliability}} @if(p.rating!==null){<small>SD {{p.deviation|number:'1.0-0'}} · {{p.active?'Active':'Inactive'}}</small>@if(summary.pools>1 && p.pool){<small>Pool {{p.pool}}</small>}@if(p.limitedComparison){<small>Limited comparison</small>}}</td>
@@ -80,9 +80,10 @@
           } @else {<p>No verified Current Skill history.</p>}
         </section>
       </div>
-      <section><h2>Verified performance</h2><p>{{d.standing.games}} games · {{d.standing.wins}} wins · {{d.standing.losses}} losses · {{d.standing.ties}} ties · {{d.standing.winPercent|number:'1.0-1'}}% wins</p>
+      <section><h2>Rated performance</h2><p>{{d.standing.games}} rated games · {{d.standing.wins}} wins · {{d.standing.losses}} losses · {{d.standing.ties}} ties · {{d.standing.winPercent|number:'1.0-1'}}% wins</p>
         <p>Team points {{d.standing.pointsFor}} for / {{d.standing.pointsAgainst}} against · Average margin {{d.standing.margin|number:'1.0-1'}} · Last played {{d.standing.lastPlayed??'—'}}</p>
-        @if(d.formats.length){<div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Games</th><th>W–L–T</th><th>Win %</th><th>Points for / against</th><th>Avg margin</th></tr></thead><tbody>
+        <p>For recorded league results, including permanent pair scorecards, <a [routerLink]="['/profile',d.standing.id]">view the Player Profile</a>.</p>
+        @if(d.formats.length){<div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Rated games</th><th>W–L–T</th><th>Win %</th><th>Points for / against</th><th>Avg margin</th></tr></thead><tbody>
           @for(f of d.formats;track f.format){<tr><td>{{f.format}}</td><td>{{f.events}}</td><td>{{f.games}}</td><td>{{f.wins}}–{{f.losses}}–{{f.ties}}</td><td>{{100*f.wins/f.games|number:'1.0-1'}}</td><td>{{f.pointsFor}} / {{f.pointsAgainst}}</td><td>{{(f.pointsFor-f.pointsAgainst)/f.games|number:'1.0-1'}}</td></tr>}</tbody></table></div>}
       </section>
       @if(d.history.length){
