@@ -67,3 +67,13 @@ Production master and IIS were verified at `d071f57`. Computer B reviewed Comput
 The WSR standings and player detail now label their counts as rated games. The detail links to the matching Player Profile, which provides separate access to the pair's recorded results. The Angular change and the browser regression leave the rating adapter, publication, scores, and attendance records intact. There is no migration. The follow-up is scoped to the Computer B collaboration branch.
 
 Angular production compilation, .NET Release, all 77 Angular tests, and the isolated WSR Chrome regression passed. The browser regression verifies the label, player link, and Back navigation. A read-only replay through the deployed scoring service reproduced all 66 games and both personal attendance counts.
+
+## Historical Rotating Pairs participation policy
+
+Computer B reviewed Computer A's published tip `6a6a07e`. The implementation extends the existing WSR adapter and its publication JSON. There is no schema migration. The source policy version is WSR sources 2 and the rating model stays WSR 1.2. The version change causes the existing worker to refit both models. The scorecard, scheduling, and official standings services retain their original attendance and scoring behavior.
+
+Production league 41, revision 41, still runs the previous policy. The read-only replay against publication 9 reproduced all 462 scored games, including the 18 already rated. The proposed source supplies 444 games through registration inference, 12 through recorded lineups, and six through verified attendance. It reaches 54 distinct players and preserves the one confirmed vacant position on all six applicable games. Source, schedule, score, and membership checksums matched the production release checkpoints. Raw identities and replay data stay outside Git.
+
+Computer B Development league 521 is revision 45. Its 420 completed games resolve participation in the read-only inspection. This review league has no confirmed Wallyball classification or enabled publication on Computer B, so its WSR eligibility remains zero there. The isolated SQL pipeline verifies model updates for eligible games, attendance corrections, substitutions, overlaps, and automatic publication after a source version change.
+
+The .NET Release build, Angular production build, all 77 Angular tests, WSR model and SQL tests, league-format regression checks, and isolated Chrome regression passed. Chrome verified the source policy, coverage totals at seven widths, and the recorded inference label on six individual rating events. Production deployment and publication require release authorization.

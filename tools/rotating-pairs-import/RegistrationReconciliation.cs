@@ -33,7 +33,8 @@ internal static class RegistrationReconciliation
         Environment.SetEnvironmentVariable("LEAGUESCRAMBLER_DB_CONNECTION", new SqlConnectionStringBuilder
         {
             DataSource = "lpc:localhost", InitialCatalog = catalog, IntegratedSecurity = true,
-            TrustServerCertificate = true, ApplicationName = "Fall2026RegistrationReconciliation"
+            TrustServerCertificate = true, ApplicationName = "Fall2026RegistrationReconciliation",
+            ApplicationIntent = coverage ? ApplicationIntent.ReadOnly : ApplicationIntent.ReadWrite
         }.ConnectionString);
         await using var db = new DataContext();
         var target = await db.Database.SqlQuery<string>($"SELECT CONVERT(nvarchar(128),SERVERPROPERTY('MachineName'))+'/'+DB_NAME() AS Value").SingleAsync();
@@ -227,17 +228,40 @@ internal static class RegistrationReconciliation
         var savedDetails = publication.RunId is long currentRun ? await db.Database.SqlQuery<string>($@"SELECT Document AS Value
             FROM dbo.WsrPlayer WHERE RunId={currentRun}").ToListAsync() : [];
         var saved = savedDetails.Select(d => JsonSerializer.Deserialize<PlayerResult>(d, RatingWorker.Json)!.Standing)
-            .Where(p => subjectIds.Contains(p.Id)).ToDictionary(p => (p.Id, p.Model));
+            .ToDictionary(p => (p.Id, p.Model));
         var replay = publication.Algorithm == SkillModels.Version && publication.Parameters != null
             ? RatingPublication.Build(evidence, JsonSerializer.Deserialize<RatingParameters>(publication.Parameters, RatingWorker.Json)!) : null;
         var replayed = replay?.Players.Select(p => p.Standing).Where(p => subjectIds.Contains(p.Id)).ToDictionary(p => (p.Id, p.Model));
+        var priorIds = savedGames.Select(g => g.SourceId).ToHashSet();
+        var subjectGames = games.ToDictionary(g => g.Id);
+        var publishedIssues = publication.RunId is long issueRun
+            ? await db.Database.SqlQuery<string>($@"SELECT Source AS Value FROM dbo.WsrIssue
+                WHERE RunId={issueRun} AND Source LIKE {prefix + "%"} AND Reason IN ('Unknown participation','Unlinked player')").ToListAsync()
+            : [];
 
         var report = new
         {
             leagueId, revision, publication.RunId, publication.Algorithm, publication.Cutoff,
+            pairs = season.Pairs.Count,
             recordedGames = games.Length, eligibleGames = eligible.Length,
-            publishedGames = savedGames.Select(g => g.SourceId).Distinct().Count(),
+            publishedGames = priorIds.Count, newlyEligible = eligible.Count(g => !priorIds.Contains(g.Id)),
+            previouslyUnresolved = publishedIssues.Distinct().Count(source => subjectGames.TryGetValue(source,out var game) &&
+                game.ScoreA.HasValue && game.ScoreB.HasValue),
+            unresolved = games.Where(g => !g.Eligible && g.ScoreA.HasValue && g.ScoreB.HasValue)
+                .Select(g => new {g.Id,g.Date,g.Issues}),
+            participation = eligible.GroupBy(g => g.Participation?.Source).Select(g => new {source=g.Key,games=g.Count()}),
+            verifiedSubstituteGames = eligible.Count(g => g.Participation?.VerifiedSubstitute==true),
+            vacantPositionGames = eligible.Count(g => g.Participation?.VacantPositions>0),
+            uniquePlayers = eligible.SelectMany(g=>g.A.Concat(g.B)).Distinct().Count(),
             replayedGamePredictions = replay?.Fit.Predictions.Keys.Count(key => key.StartsWith(prefix, StringComparison.Ordinal)),
+            affected = replay?.Players.Select(p => p.Standing).GroupBy(p => p.Model).Select(model => new
+            {
+                model=model.Key,
+                changedRatings=model.Count(p => saved.GetValueOrDefault((p.Id,p.Model))?.Rating is double before &&
+                    p.Rating is double after && Math.Abs(before-after)>1e-7),
+                newlyRated=model.Count(p => p.Rating.HasValue && saved.GetValueOrDefault((p.Id,p.Model))?.Rating==null),
+                changedRanks=model.Count(p => p.Rank!=saved.GetValueOrDefault((p.Id,p.Model))?.Rank)
+            }),
             exclusions = games.Where(g => !g.Eligible).GroupBy(g => string.Join(" + ", g.Issues)).Select(g => new { issue = g.Key, games = g.Count() }),
             dates = season.Weeks.OrderBy(w => w.Date).Select(w => new
             {
@@ -249,6 +273,8 @@ internal static class RegistrationReconciliation
             {
                 id, name = evidence.Players.GetValueOrDefault(id),
                 published = savedGames.Count(g => g.PlayerId == id), eligible = eligible.Count(g => g.A.Contains(id) || g.B.Contains(id)),
+                replayedRecord = replay?.Players.SingleOrDefault(p => p.Standing.Id==id && p.Standing.Model=="Current")
+                    ?.Formats.SingleOrDefault(f=>f.Format=="Rotating Pairs"),
                 currentRating = saved.GetValueOrDefault((id, "Current"))?.Rating, currentRank = saved.GetValueOrDefault((id, "Current"))?.Rank,
                 careerRating = saved.GetValueOrDefault((id, "Career"))?.Rating, careerRank = saved.GetValueOrDefault((id, "Career"))?.Rank,
                 replayCurrentRating = replayed?.GetValueOrDefault((id, "Current"))?.Rating, replayCurrentRank = replayed?.GetValueOrDefault((id, "Current"))?.Rank,

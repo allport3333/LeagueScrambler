@@ -21,15 +21,17 @@ interface PeakEstimate { rating: number; date: string | null; reliability: strin
 interface CurrentSkillPeak { highest: PeakEstimate; established: PeakEstimate | null; difference: number; }
 interface Detail { standing: Standing; history: SkillSnapshot[]; formats: FormatLine[]; peak?: CurrentSkillPeak; playingDates?: string[]; }
 interface Coverage { format: string; events: number; games: number; bothScores: number; opponents: number; participants: number;
-    sport: number; eligible: number; excluded: number; players: number; first: string; last: string; unpairedSources: number; reasons: Record<string,number>; }
+    sport: number; eligible: number; excluded: number; players: number; first: string; last: string; unpairedSources: number; reasons: Record<string,number>;
+    participation?: { recordedLineups: number; verifiedAttendance: number; inferred: number; verifiedSubstitutes: number; unresolved: number }; }
 interface Game { id: string; date: string; event: {name: string; format: string}; a: number[]; b: number[]; scoreA: number; scoreB: number;
-    prediction: { expected: number; actual: number; weight: number }; }
+    prediction: { expected: number; actual: number; weight: number };
+    participation?: { source: string; verifiedSubstitute: boolean; vacantPositions: number }; }
 interface Page<T> { count: number; rows: T[]; }
 interface Rankings extends Page<Standing & { position: number | null }> { gender: string; sort: string; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
 interface Issue { source: string; event: string; format: string; reason: string; }
 interface Status { conservativeOfficialRanks: boolean; activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
-    summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
+    sourceVersion?: string; summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
 
 @Component({
     imports: [CommonModule, FormsModule, RouterLink, HistoryChartPipe],

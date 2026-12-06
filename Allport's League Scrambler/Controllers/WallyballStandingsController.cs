@@ -17,7 +17,7 @@ namespace Allport_s_League_Scrambler.Controllers;
 public sealed class WallyballStandingsController(RatingWorker worker):ControllerBase
 {
     public sealed record StatusRow(long? PublishedRun,bool Pending,DateTime? LastCheckedUtc,string State,string Failure,
-        DateTime? PublishedUtc,string Algorithm,string Summary,string Coverage,bool Enabled,bool Dirty,string Progress,DateTime? RetryAfterUtc,int Profiles,int ActiveMonths);
+        DateTime? PublishedUtc,string Algorithm,string Summary,string Coverage,bool Enabled,bool Dirty,string Progress,DateTime? RetryAfterUtc,int Profiles,int ActiveMonths,string SourceVersion);
     [HttpGet("status")]
     public async Task<IActionResult> Status()
     {
@@ -25,13 +25,14 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         var status=await db.Database.SqlQuery<StatusRow>($@"SELECT p.PublishedRun,p.Pending,p.LastCheckedUtc,
             latest.State,latest.Failure,r.FinishedUtc PublishedUtc,r.Algorithm,r.Summary,r.Coverage,p.Enabled,p.Progress,p.RetryAfterUtc,
             CAST(CASE WHEN p.ProcessedRevision<>COALESCE(CHANGE_TRACKING_CURRENT_VERSION(),0) THEN 1 ELSE 0 END AS bit) Dirty,
-            COALESCE(TRY_CONVERT(int,JSON_VALUE(r.Parameters,'$.activeMonths')),24) ActiveMonths, (SELECT COUNT(*) FROM dbo.Player) Profiles FROM dbo.WsrPublication p
+            COALESCE(TRY_CONVERT(int,JSON_VALUE(r.Parameters,'$.activeMonths')),24) ActiveMonths, (SELECT COUNT(*) FROM dbo.Player) Profiles,
+            JSON_VALUE(r.Parameters,'$.sourceVersion') SourceVersion FROM dbo.WsrPublication p
             LEFT JOIN dbo.WsrRun r ON r.Id=p.PublishedRun OUTER APPLY(SELECT TOP(1) State,Failure FROM dbo.WsrRun ORDER BY Id DESC) latest WHERE p.Id=1").SingleAsync();
         var summary=status.Summary==null?null:JObject.Parse(status.Summary);
         if(summary!=null) foreach(var mode in summary.Properties())
             mode.Value["unrated"]=Math.Max(0,status.Profiles-(int)mode.Value["rated"]);
         static DateTime? Utc(DateTime? value)=>value.HasValue?DateTime.SpecifyKind(value.Value,DateTimeKind.Utc):null;
-        return Ok(new { status.PublishedRun,LastCheckedUtc=Utc(status.LastCheckedUtc),PublishedUtc=Utc(status.PublishedUtc),status.Algorithm,
+        return Ok(new { status.PublishedRun,LastCheckedUtc=Utc(status.LastCheckedUtc),PublishedUtc=Utc(status.PublishedUtc),status.Algorithm,status.SourceVersion,
             conservativeOfficialRanks=status.Algorithm is "WSR-1.0" or "WSR-1.1",
             Failure=status.RetryAfterUtc.HasValue?status.Failure:null,status.Progress,RetryAfterUtc=Utc(status.RetryAfterUtc),status.Enabled,status.ActiveMonths,
             freshness=!status.Enabled?"Ready for initial calculation":status.RetryAfterUtc!=null?"Failed":status.State=="Calculating"||status.Progress!=null?"Calculating":

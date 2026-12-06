@@ -16,7 +16,7 @@ const sql = q => execFileSync('sqlcmd.exe',[...dbArgs,'-W','-h','-1','-Q',
 const shots = mkdtempSync(path.join(os.tmpdir(),'wsr-'));
 withPickupTestHost(async (origin,restart)=>{
     const browser=await chromium.launch({channel:'chrome'});
-    let league=0;
+    let league=0,rotatingLeague=0;
     try {
         for (const file of ['tools/pickup/015-HistoricalSeason.sql','tools/wallyball-standings/001-rating-publication.sql','tools/wallyball-standings/002-rating-source-revisions.sql'])
             execFileSync('sqlcmd.exe',[...dbArgs,'-i',path.resolve(__dirname,'../../..',file)]);
@@ -236,12 +236,45 @@ withPickupTestHost(async (origin,restart)=>{
         await countGames(25);
         sql(`UPDATE dbo.KingQueenTeam SET ScrambleWithScoresToBeSaved=1 WHERE LeagueID=${league} AND ScrambleNumber=2`);
         await countGames(30);
-        console.log('PASS initial/manual queue, permissions, searches, two themes at eight widths, live source correction, unplayed profile, restart, removal and restoration. Screenshots '+shots);
+        rotatingLeague=Number(sql(`INSERT dbo.LeagueType(LeagueName,Format,IsActive,EventTypeId) OUTPUT inserted.ID
+            VALUES ('${title} pairs',5,1,1)`));
+        const pairs=Array.from({length:4},(_,i)=>({Id:i+1,Name:'Fixture pair '+(i+1),First:ids[2*i],Second:ids[2*i+1],Active:true}));
+        const season=JSON.stringify({Pairs:pairs,Weeks:[{Date:playingDates[0],Status:'Recorded',Target:21,
+            Courts:[{Number:1,Slot:'19:00',SourceSheet:'Fixture scorecard',Seats:pairs.map(p=>({PairId:p.Id,Name:p.Name})),
+                Games:Array.from({length:6},()=>({Left:21,Right:12,Kind:'Ordinary'}))}]}]});
+        const seasonUtf16Hex=Buffer.from(season,'utf16le').toString('hex');
+        sql(`INSERT dbo.WsrSportReview(LeagueId,Sport,Evidence) VALUES(${rotatingLeague},'Wallyball','Synthetic verification');
+            INSERT dbo.RotatingPairsRevision(LeagueId,Revision,ActorId,Action,Reason,Season)
+            VALUES(${rotatingLeague},1,0,'source-import','Browser fixture',COMPRESS(CONVERT(nvarchar(max),0x${seasonUtf16Hex})))`);
+        await expect.poll(async ()=>{
+            const s=await get(api+'/status');
+            return s.coverage.find(row=>row.format==='Rotating Pairs')?.participation?.inferred;
+        },{timeout:45000}).toBe(6);
+        await page.goto(origin+'/overall-wallyball-standings');
+        await page.getByRole('button',{name:/Rating Data Coverage/}).click();
+        await expect(page.getByText('WSR sources 2',{exact:false})).toBeVisible();
+        const participationHeading=page.getByRole('heading',{name:'Rotating Pairs participation'});
+        await expect(participationHeading).toBeVisible();
+        await expect(page.getByText(/6 inferred from registered pairs/)).toBeVisible();
+        for(const width of [390,430,768,1024,1440,1920,2560]){
+            await page.setViewportSize({width,height:880});
+            await participationHeading.scrollIntoViewIfNeeded();
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+            await page.screenshot({path:path.join(shots,'participation-'+width+'.png')});
+        }
+        await page.goto(origin+'/overall-wallyball-standings/'+ids[0]);
+        const ratedGames=page.locator('section').filter({has:page.getByRole('heading',{name:'Game evidence'})});
+        await expect(ratedGames).toBeVisible();
+        await ratedGames.getByRole('combobox').selectOption({label:'Rotating Pairs'});
+        await expect(ratedGames.getByText('Inferred from registered pair',{exact:true})).toHaveCount(6);
+        console.log('PASS queue, permissions, searches, game evidence, score corrections, restart, and Rotating Pairs inference coverage. Screenshots '+shots);
     } finally {
         await browser.close();
         sql(`SET XACT_ABORT ON;BEGIN TRAN; DELETE r FROM KingQueenRoundScores r JOIN KingQueenTeam t ON t.Id=r.KingQueenTeamId WHERE t.LeagueID=${league};
         DELETE p FROM KingQueenPlayer p JOIN KingQueenTeam t ON t.Id=p.KingQueenTeamId WHERE t.LeagueID=${league};
         DELETE FROM KingQueenTeam WHERE LeagueID=${league}; DELETE FROM WsrSportReview WHERE LeagueId=${league};
+        DELETE FROM RotatingPairsRevision WHERE LeagueId=${rotatingLeague};DELETE FROM WsrSportReview WHERE LeagueId=${rotatingLeague};
+        DELETE FROM LeagueType WHERE ID=${rotatingLeague} AND LeagueName='${title} pairs';
         DELETE FROM LeagueType WHERE ID=${league} AND LeagueName='${title}';DELETE FROM Player WHERE LastName='WSR ${tag}';
         DELETE FROM dbo.[User] WHERE Email='${email}';COMMIT`);
         assert.equal(sql(`SELECT COUNT(*) FROM Player WHERE LastName='WSR ${tag}'`),'0');

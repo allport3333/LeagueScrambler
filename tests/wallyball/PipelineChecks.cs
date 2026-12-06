@@ -106,6 +106,7 @@ static class PipelineChecks
 
             // A committed import is represented by its latest revision. Scheduled pair members are separate from actual players.
             var season=new RotatingPairsSeason();
+            season.Pairs.AddRange(Enumerable.Range(0,4).Select(i=>new Pair(i+1,"Pair "+i,ids[i*2],ids[i*2+1],true)));
             var court=new Court{Number=1,Slot="18:00",Seats=Enumerable.Range(0,4).Select(i=>new Seat(i+1,ids[i*2],ids[i*2+1],"","Pair")).ToArray(),
                 Games=[new Game(21,12),null,null,null,null,null],Replacements=[new(ids[0],ids[8],1,1,"Verified substitute")]};
             var week=new Week{Date=day.ToString("yyyy-MM-dd"),Purpose="Seeding",Status="Complete",Target=21,Courts=[court]};
@@ -201,6 +202,14 @@ static class PipelineChecks
             await Poll();Test(await Published()==checkpoint,"unrelated account change does not schedule a fit");
             await GenderStandingsChecks.Run(db,admin);
             await RotatingCoverageChecks.Run(db,ids,day,worker);
+            await Poll();
+            var current=await Published();
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE WsrRun SET Parameters=JSON_MODIFY(Parameters,'$.sourceVersion',NULL) WHERE Id={current}");
+            await Poll();
+            var refreshed=await Published();
+            Test(refreshed>current && await db.Database.SqlQuery<string>($@"SELECT JSON_VALUE(Parameters,'$.sourceVersion') Value
+                FROM WsrRun WHERE Id={refreshed}").SingleAsync()==RatingWorker.SourceVersion,
+                "A source policy change republishes both models without a score edit or manual recalculation");
 
         }
         finally

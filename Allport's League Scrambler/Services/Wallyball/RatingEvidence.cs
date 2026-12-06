@@ -8,10 +8,20 @@ using Allport_s_League_Scrambler.Models;
 namespace Allport_s_League_Scrambler.Services.Wallyball;
 
 public sealed record RatingEvent(string Id, string Name, string Format, string Sport, bool Combined = false);
+public sealed record RatingParticipation(string Source, bool VerifiedSubstitute, int VacantPositions)
+{
+    public const string Lineup = "Recorded lineup";
+    public const string Attendance = "Verified attendance";
+    public const string Inferred = "Inferred from registered pair";
+    public const string Unresolved = "Unresolved participation";
+}
+
 public sealed record RatingGame(string Id, RatingEvent Event, DateOnly Date, string Session, int[] A, int[] B,
     int? ScoreA, int? ScoreB, int? Target, bool Opponents, string[] Issues)
 {
     public bool Eligible => Issues.Length == 0;
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RatingParticipation Participation { get; init; }
 }
 
 public sealed class RatingEvidence
@@ -34,6 +44,10 @@ public sealed class RatingEvidence
 
     public void Record(RatingEvent item, string source, DateOnly date, string session, int[] a, int[] b,
         int? first, int? second, int? target = null, bool opponents = true, params string[] reasons)
+        => RecordWithParticipation(item,source,date,session,a,b,first,second,target,opponents,null,reasons);
+
+    internal void RecordWithParticipation(RatingEvent item, string source, DateOnly date, string session, int[] a, int[] b,
+        int? first, int? second, int? target, bool opponents, RatingParticipation participation, params string[] reasons)
     {
         var issues = reasons.Where(x => x != null).ToList();
         if (string.IsNullOrWhiteSpace(item.Sport)) issues.Add("Sport unconfirmed");
@@ -46,8 +60,10 @@ public sealed class RatingEvidence
         var ids = a.Concat(b).ToArray();
         if (ids.Any(id => !Players.ContainsKey(id))) issues.Add("Unlinked player");
         if (ids.Where(id=>id>0).Distinct().Count() != ids.Count(id=>id>0)) issues.Add("Conflicting assignments");
+        if (participation != null && issues.Any(IsParticipationIssue))
+            participation = participation with { Source=RatingParticipation.Unresolved };
         var candidate=new RatingGame(source,item,date,session,a.Order().ToArray(),b.Order().ToArray(),first,second,target,
-            opponents,issues.Distinct().Order(StringComparer.Ordinal).ToArray());
+            opponents,issues.Distinct().Order(StringComparer.Ordinal).ToArray()) { Participation=participation };
         if (identities.TryAdd(source,Games.Count))
         {
             Games.Add(candidate);
@@ -68,6 +84,10 @@ public sealed class RatingEvidence
             Games[index]=representative with { Issues=representative.Issues.Append(conflict).Order(StringComparer.Ordinal).ToArray() };
         }
     }
+
+    internal static bool IsParticipationIssue(string reason) => reason is "Unlinked player" or "Unknown participation" or
+        "Conflicting assignments" or "Substitute identity unverified" or "Conflicting Rotating Pairs attendance" or
+        "Historical pair membership unresolved" or "Overlapping Rotating Pairs appearances";
 
     public string SkillFingerprint()
     {

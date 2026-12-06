@@ -15,6 +15,7 @@ namespace Allport_s_League_Scrambler.Services.Wallyball;
 
 public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration configuration) : BackgroundService
 {
+    public const string SourceVersion = "WSR sources 2";
     private readonly SemaphoreSlim wake=new(0,1);
     public void Wake() { if(wake.CurrentCount==0) try { wake.Release(); } catch(SemaphoreFullException) {} }
     public static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -64,7 +65,9 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
         long run=0;
         bool requested=false;
         var cfg=configuration.GetSection("WallyballRatings").Get<RatingParameters>()??new();
-        var parameters=Serialize(cfg);
+        var configurationDocument=JsonSerializer.SerializeToNode(cfg,Json).AsObject();
+        configurationDocument["sourceVersion"]=SourceVersion;
+        var parameters=configurationDocument.ToJsonString(Json);
         var date=DateOnly.FromDateTime(DateTime.Today);
         try
         {
@@ -155,7 +158,7 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
             WITH(Model varchar(8) '$.standing.model',Id int '$.standing.id',Name nvarchar(300) '$.standing.name',Rating float '$.standing.rating',
             RankingValue float '$.standing.rankingValue',Pool int '$.standing.pool',Rank int '$.standing.rank',Reliability varchar(16) '$.standing.reliability',
             Active bit '$.standing.active',Games int '$.standing.games',WinPercent float '$.standing.winPercent',Document nvarchar(max) '$' AS JSON)",token);
-        var games=evidence.Games.Where(g=>g.Eligible).Select(g=>new {g.Id,g.Date,g.Event,g.A,g.B,g.ScoreA,g.ScoreB,g.Target,
+        var games=evidence.Games.Where(g=>g.Eligible).Select(g=>new {g.Id,g.Date,g.Event,g.A,g.B,g.ScoreA,g.ScoreB,g.Target,g.Participation,
             Prediction=result.Fit.Predictions[g.Id]}).ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrGame SELECT {run},Id,Played,Format,Document FROM OPENJSON({Serialize(games)})
             WITH(Id varchar(240) '$.id',Played date '$.date',Format varchar(40) '$.event.format',Document nvarchar(max) '$' AS JSON);

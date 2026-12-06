@@ -1,4 +1,14 @@
-# Rotating Pairs coverage in WSR 1.2
+# Rotating Pairs coverage
+
+## Registered-pair participation
+
+WSR sources 2 reads scored courts from the latest season revision. It preserves game-specific replacements and the saved rotation. A scorecard's reviewed attendance supplies presence or absence for the specific games it covers. Dated sign-ins can corroborate the scheduled player. Whenever attendance is unavailable, a player can be inferred from the dated assignment, linked historical roster, or unchanged registered pair. Explicit absences and substitutions take precedence. The coverage report and rated game list identify the evidence source. Ratings inference leaves official attendance, pair results, and standings unchanged.
+
+A documented vacancy leaves that seat empty. An absence with an unidentified replacement, a missing Player ID, a conflicting recorded lineup, or an ambiguous historical membership keeps the affected game out of WSR. Overlapping appearances require evidence that distinguishes the courts. A stronger saved court lineup can resolve an overlap with a registration-based inference. A later correction changes the input under the same game identifier, and the background worker republishes both rating models.
+
+## Earlier Development audit
+
+The following audit records the behavior before registered-pair inference was introduced.
 
 **Development has 413 completed Rotating Pairs game scores and zero games with verified individual lineups.** Every scored date reached the adapter. The limiting evidence is who played each game.
 

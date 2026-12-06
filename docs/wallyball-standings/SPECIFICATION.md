@@ -402,6 +402,8 @@ Do not assume league scoring adjustments such as half points represent actual in
 
 Use actual game participation, not accounting adjustments.
 
+When actual participation is unavailable, a completed scorecard can use the resolved registered pair members as inferred rating evidence. The saved historical assignment takes precedence over a later roster change. Known absences, identified substitutions, and conflicting records take precedence over inference. Keep inferred games distinguishable from recorded lineups and verified attendance in WSR coverage.
+
 If the actual participant cannot be identified reliably, exclude the affected game from individual rating calculations.
 
 ---

@@ -9,8 +9,10 @@ public sealed record PlayerStanding(int Id,string Name,string Model,double? Rati
     long PointsFor,long PointsAgainst,double? WinPercent,double? Margin,DateOnly? LastPlayed,int Days,int Opponents,int Teammates,double? Trend,bool LimitedComparison);
 public sealed record FormatLine(string Format,int Games,int Wins,int Losses,int Ties,long PointsFor,long PointsAgainst,int Events);
 public sealed record PlayerResult(PlayerStanding Standing,SkillPoint[] History,FormatLine[] Formats);
+public sealed record ParticipationCoverage(int RecordedLineups,int VerifiedAttendance,int Inferred,int VerifiedSubstitutes,int Unresolved);
 public sealed record CoverageLine(string Format,int Events,int Games,int BothScores,int Opponents,int Participants,int Sport,
-    int Eligible,int Excluded,int Players,DateOnly? First,DateOnly? Last,int UnpairedSources,Dictionary<string,int> Reasons);
+    int Eligible,int Excluded,int Players,DateOnly? First,DateOnly? Last,int UnpairedSources,Dictionary<string,int> Reasons,
+    ParticipationCoverage Participation=null);
 public sealed record EvidenceIssue(string Source,string Event,string Format,string Reason);
 public sealed record Publication(List<PlayerResult> Players,CoverageLine[] Coverage,EvidenceIssue[] Issues,SkillFit Fit);
 
@@ -113,11 +115,17 @@ public static class RatingPublication
             var eligible=rows.Where(g=>g.Eligible).ToArray();
             var sourceIssues=evidence.Issues.Where(i=>include(i.Event)).ToArray();
             var reasons=rows.SelectMany(g=>g.Issues).Concat(sourceIssues.Select(i=>i.Reason)).CountBy(x=>x).ToDictionary();
+            var participation=format!="Rotating Pairs" ? null : new ParticipationCoverage(
+                eligible.Count(g=>g.Participation?.Source==RatingParticipation.Lineup),
+                eligible.Count(g=>g.Participation?.Source==RatingParticipation.Attendance),
+                eligible.Count(g=>g.Participation?.Source==RatingParticipation.Inferred),
+                eligible.Count(g=>g.Participation?.VerifiedSubstitute==true),
+                rows.Count(g=>g.Participation?.Source==RatingParticipation.Unresolved));
             return new(format,evidence.Events.Values.Where(include).Select(e=>e.Id).Distinct().Count(),rows.Length,
                 rows.Count(g=>g.ScoreA.HasValue&&g.ScoreB.HasValue),rows.Count(g=>g.Opponents),
-                rows.Count(g=>g.A.Length>0 && g.B.Length>0 && !g.Issues.Intersect(new[]{"Unlinked player","Unknown participation","Conflicting assignments","Substitute identity unverified"}).Any()),
+                rows.Count(g=>g.A.Length>0 && g.B.Length>0 && !g.Issues.Any(RatingEvidence.IsParticipationIssue)),
                 rows.Count(g=>string.Equals(g.Event.Sport,"Wallyball",StringComparison.OrdinalIgnoreCase)),eligible.Length,rows.Length-eligible.Length,
-                eligible.SelectMany(g=>g.A.Concat(g.B)).Distinct().Count(),eligible.Min(g=>(DateOnly?)g.Date),eligible.Max(g=>(DateOnly?)g.Date),sourceIssues.Length,reasons);
+                eligible.SelectMany(g=>g.A.Concat(g.B)).Distinct().Count(),eligible.Min(g=>(DateOnly?)g.Date),eligible.Max(g=>(DateOnly?)g.Date),sourceIssues.Length,reasons,participation);
         }
         var coverage=evidence.Events.Values.Select(e=>e.Format).Distinct().Order().Select(f=>Coverage(f,e=>e.Format==f))
             .Append(Coverage("Combined leagues (subset)",e=>e.Combined)).ToArray();
