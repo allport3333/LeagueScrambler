@@ -751,7 +751,7 @@ namespace Allport_s_League_Scrambler.Controllers
             {
                 var ids = roundTeamIds;
                 var teams = context.KingQueenTeam.Where(row => row.LeagueID == league.ID && ids.Contains(row.Id))
-                    .Select(team => new { team.Id, team.ScrambleNumber }).ToList();
+                    .Select(team => new { team.Id, team.ScrambleNumber, team.ScrambleWithScoresToBeSaved }).ToList();
                 if (teams.Count != ids.Length || teams.Select(team => team.ScrambleNumber).Distinct().Count() != 1 ||
                     teams.Count == 0)
                     return BadRequest(new { message = "Select one saved nightly scramble." });
@@ -760,6 +760,8 @@ namespace Allport_s_League_Scrambler.Controllers
                 if (nightly == null || request.RoundScores.Any(row => row.RoundId < 1 ||
                     row.RoundId > nightly.ExpectedRounds || row.RoundScore < 0))
                     return BadRequest(new { message = "Score the configured rounds of one saved nightly scramble." });
+                if (teams.Any(team => !team.ScrambleWithScoresToBeSaved))
+                    return Conflict(new { message = "This scramble was removed. Select an active scramble to score." });
                 if (context.LeagueNightWorkflows.Find(nightly.LeagueId, nightly.Activity, nightly.Date)?.CompletedUtc != null)
                     return Conflict(new { message = "The night is complete. Review the saved scramble through King Queen Management." });
                 var expected = request.ExpectedNightScores;
@@ -868,10 +870,12 @@ namespace Allport_s_League_Scrambler.Controllers
             context.Database.ExecuteSqlRaw(
                 "DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={0}, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; IF @r<0 THROW 51000, 'King Queen scoring is busy.', 1;",
                 "LeagueScrambler:KingQueenNight:" + leagueId);
-            var scrambleNumber = await context.KingQueenTeam.Where(team => team.Id == dto.KingQueenTeamId)
-                .Select(team => team.ScrambleNumber).SingleAsync();
+            var scramble = await context.KingQueenTeam.Where(team => team.Id == dto.KingQueenTeamId)
+                .Select(team => new { team.ScrambleNumber, team.ScrambleWithScoresToBeSaved }).SingleAsync();
             var nightly = await context.LeagueNightScrambles.AsNoTracking()
-                .SingleOrDefaultAsync(row => row.LeagueId == leagueId && row.ScrambleNumber == scrambleNumber);
+                .SingleOrDefaultAsync(row => row.LeagueId == leagueId && row.ScrambleNumber == scramble.ScrambleNumber);
+            if (nightly != null && !scramble.ScrambleWithScoresToBeSaved)
+                return Conflict(new { message = "This scramble was removed. Select an active scramble." });
             if (nightly != null && context.LeagueNightWorkflows.Find(nightly.LeagueId, nightly.Activity, nightly.Date)?.CompletedUtc != null)
                 return Conflict(new { message = "This league night is complete. Its substitute scores are protected." });
             kingQueenPlayer.isSubScore = dto.IsSubScore;
@@ -1073,8 +1077,9 @@ namespace Allport_s_League_Scrambler.Controllers
                 }
 
                 // 1) Find the highest ScrambleNumber for unscrambled teams:
-                var latestScrambleNumber = context.KingQueenTeam
-                    .Where(kt => kt.LeagueID == leagueId && kt.ScrambleWithScoresToBeSaved == false)
+                var pendingTeams = context.KingQueenTeam.Where(team => team.LeagueID == leagueId && !team.ScrambleWithScoresToBeSaved &&
+                    !context.LeagueNightScrambles.Any(link => link.LeagueId == leagueId && link.ScrambleNumber == team.ScrambleNumber));
+                var latestScrambleNumber = pendingTeams
                     .Select(kt => (int?)kt.ScrambleNumber)
                     .Max() ?? 0;
 
@@ -1085,10 +1090,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 }
 
                 // 2) Get all teams for that scramble number
-                var teamsToFinalize = context.KingQueenTeam
-                    .Where(kt => kt.LeagueID == leagueId
-                              && kt.ScrambleWithScoresToBeSaved == false
-                              && kt.ScrambleNumber == latestScrambleNumber)
+                var teamsToFinalize = pendingTeams.Where(team => team.ScrambleNumber == latestScrambleNumber)
                     .OrderBy(kt => kt.Id) // or some order
                     .ToList();
 
@@ -2241,7 +2243,9 @@ namespace Allport_s_League_Scrambler.Controllers
             var byeRounds = context.ByeRounds
                 .Where(t =>
                     t.LeagueID == leagueId &&
-                    scrambleNumbers.Contains(t.ScrambleNumber))
+                    scrambleNumbers.Contains(t.ScrambleNumber) &&
+                    (!context.LeagueNightScrambles.Any(link => link.LeagueId == leagueId && link.ScrambleNumber == t.ScrambleNumber) ||
+                        context.KingQueenTeam.Any(team => team.LeagueID == leagueId && team.ScrambleNumber == t.ScrambleNumber && team.ScrambleWithScoresToBeSaved)))
                 .ToList();
 
             var byePlayers = new List<Player>();

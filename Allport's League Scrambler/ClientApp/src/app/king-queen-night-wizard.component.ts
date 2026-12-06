@@ -22,6 +22,7 @@ interface SavedNightScramble {
     expectedRounds: number;
     expectedGames: number;
     scoredGames: number;
+    hasScores: boolean;
     playerIds: number[];
 }
 
@@ -71,6 +72,7 @@ export class KingQueenNightWizardComponent implements OnInit {
     error = '';
     initialSettings?: NightScramblerSettings;
     scrambles: SavedNightScramble[] = [];
+    notice = '';
     @ViewChild(ScramblerComponent) scrambler?: ScramblerComponent;
 
     constructor() {
@@ -358,9 +360,30 @@ export class KingQueenNightWizardComponent implements OnInit {
     }
     private async loadScrambles(): Promise<void> { this.scrambles = await this.readScrambles(this.date); }
     async drawSaved(version: string): Promise<void> {
+        this.notice = '';
         if (version && this.saved) this.saved.version = version;
         await this.refreshScrambles();
         if (this.scrambler?.savedNightDraw) this.rememberReviewedDraw(this.scrambler.savedNightDraw.scrambleNumber);
+    }
+
+    async removeDraw(number: number): Promise<void> {
+        const night = this.saved;
+        if (this.busy || !night || night.completedUtc || this.step !== 8 ||
+            this.scrambler?.removableNightDraw !== number || this.scrambler.scoreSaveBusy || this.scrambler.scoreSubBusy) return;
+        await this.run(async () => {
+            if (!await this.confirm({title: 'Remove Scramble ' + number + '?', tone: 'danger', action: 'Remove Scramble',
+                message: 'The saved assignments will be archived. You’ll return to the draw step with this night’s roster and settings.' +
+                    (this.scrambler?.scoreEditsPending ? ' Unsaved score entries will be discarded.' : '')})) return;
+            const {night: updated, scrambles} = await firstValueFrom(this.http.delete<{night: KingQueenNight; scrambles: SavedNightScramble[]}>(
+                this.drawContext.url + '/scrambles/' + number, {params: {version: night.version}}));
+            this.nights = [updated, ...this.nights.filter(row => row.date.slice(0,10) !== this.date)];
+            this.initialSettings = updated.configuration ? JSON.parse(updated.configuration) : undefined;
+            this.scrambles = scrambles;
+            this.rememberReviewedDraw();
+            this.scrambler?.prepareNightRedraw(number, scrambles.at(-1)?.scrambleNumber);
+            this.step = updated.step;
+            this.notice = 'Scramble ' + number + ' removed. Generate a new draw when ready.';
+        }, 'Could not remove this scramble. Reload the night and try again.');
     }
     async refreshScrambles(): Promise<void> {
         if (!this.busy) await this.run(() => this.loadScrambles());

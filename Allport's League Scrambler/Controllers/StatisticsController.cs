@@ -619,7 +619,9 @@ namespace Allport_s_League_Scrambler.Controllers
             var _context = new DataContext();
             var byeRounds = await (from bp in _context.ByePlayer
                                    join br in _context.ByeRounds on bp.ByeRoundId equals br.Id
-                                   where bp.PlayerId == playerId
+                                   where bp.PlayerId == playerId &&
+                                       (!_context.LeagueNightScrambles.Any(link => link.LeagueId == br.LeagueID && link.ScrambleNumber == br.ScrambleNumber) ||
+                                           _context.KingQueenTeam.Any(team => team.LeagueID == br.LeagueID && team.ScrambleNumber == br.ScrambleNumber && team.ScrambleWithScoresToBeSaved))
                                    select new
                                    {
                                        br.DateOfRound

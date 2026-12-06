@@ -1012,7 +1012,11 @@ Apply Top Players (Male Standings)
                     <h5 class="mb-2">Select Scramble to Retrieve</h5>
                     @if (usesNightWorkflow && scoringScramble) {
                       <div class="night-saved-actions"><button mat-stroked-button (click)="playSavedNightDraw()">Replay Saved Draw</button>
-                      <button mat-stroked-button (click)="loadSavedNightDraw()" [disabled]="scoreEditsPending">Load Saved Teams for Printing</button></div>
+                      <button mat-stroked-button (click)="loadSavedNightDraw()" [disabled]="scoreEditsPending">Load Saved Teams for Printing</button>
+                      @if (removableNightDraw; as number) {
+                        <button mat-stroked-button type="button" color="warn" [disabled]="nightSaving || scoreSaveBusy || scoreSubBusy"
+                          (click)="nightDrawRemoveRequested.emit(number)">Remove Scramble</button>
+                      }</div>
                     }
                     <mat-form-field appearance="outline" style="width: 250px;">
                       <mat-label>Select Scramble</mat-label>

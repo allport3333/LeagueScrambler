@@ -14,11 +14,12 @@ const sql = statement => execFileSync('sqlcmd.exe', ['-S', 'lpc:localhost', '-d'
 
 withPickupTestHost(async origin => {
     const browser = await chromium.launch({channel: 'chrome'});
+    const token = randomUUID().slice(0, 8);
+    const login = {email: 'fixed-teams-' + token + '@example.invalid', password: randomUUID() + 'Aa1!'};
+    let fixtureLeagueId;
     try {
         const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: 'block',
             viewport: {width: 1440, height: 940}, extraHTTPHeaders: {Origin: origin}});
-        const token = randomUUID().slice(0, 8);
-        const login = {email: 'fixed-teams-' + token + '@example.invalid', password: randomUUID() + 'Aa1!'};
         const request = (method, url, data) => context.request[method](origin + url, {data});
         const json = async (method, url, data) => {
             const response = await request(method, url, data);
@@ -29,6 +30,7 @@ withPickupTestHost(async origin => {
         sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='" + login.email + "';");
         await json('post', '/api/login/login', login);
         const league = await json('post', '/api/ScrambleData/AddNewLeague/Fixed-Teams-' + token + '?format=2');
+        fixtureLeagueId = league.id;
         const date = new Intl.DateTimeFormat('sv-SE', {timeZone: 'America/New_York'}).format(new Date());
         const ids = sql(`
             DECLARE @roster table (Id int);
@@ -134,6 +136,87 @@ withPickupTestHost(async origin => {
         const stale = await request('post', night + '/scrambles', payload(teamsFor(16)));
         assert.equal(stale.status(), 409);
         assert.deepEqual(await json('get', night + '/scrambles'), snapshot);
-        console.log('Fixed 16 teams, capacity, mode restoration, backend validation and screenshots passed:', evidence);
-    } finally { await browser.close(); }
+
+        const original = snapshot[0].scrambleNumber;
+        const versionForNight = async () => (await json('get', night.slice(0, -(date.length + 1)))).find(row => row.date.startsWith(date)).version;
+        const removeUrl = version => night + '/scrambles/' + original + '?version=' + version;
+        const history = () => json('get', '/api/ScrambleData/TeammateHistory/' + league.id);
+        const teams = () => sql(`SELECT Id,ScrambleWithScoresToBeSaved FROM dbo.KingQueenTeam
+            WHERE LeagueID=${league.id} AND ScrambleNumber=${original} ORDER BY Id;`).split(/\r?\n/).map(row => row.trim().split(/\s+/));
+        const originalTeams = teams();
+        const currentVersion = await versionForNight();
+        assert((await history()).pairs.length > 0);
+        const guest = await browser.newContext({ignoreHTTPSErrors:true, extraHTTPHeaders:{Origin:origin}});
+        assert([401,403].includes((await guest.request.delete(origin + removeUrl(currentVersion))).status()));
+        await guest.close();
+        assert.equal((await request('delete', removeUrl(randomUUID()))).status(),409);
+
+        await page.setViewportSize({width:1440,height:900});
+        await page.getByRole('button',{name:'Continue to Scores',exact:true}).click();
+        await expect(page.getByRole('heading',{name:/Step 8.*Manage Scores/})).toBeVisible();
+        const remove = page.getByRole('button',{name:'Remove Scramble',exact:true});
+        await expect(remove).toBeVisible();
+        await remove.scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(evidence,'wizard-remove-scramble-1440.png')});
+        await page.setViewportSize({width:390,height:844});
+        await remove.scrollIntoViewIfNeeded();
+        await expect(remove).toBeInViewport();
+        await page.screenshot({path:path.join(evidence,'wizard-remove-scramble-390.png')});
+        await remove.click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Cancel',exact:true}).click();
+        assert.deepEqual(teams(),originalTeams);
+        await remove.click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Remove Scramble',exact:true}).click();
+        await expect(page.getByRole('heading',{name:/Step 7.*Generate Teams/})).toBeVisible();
+        await expect(page.getByRole('heading',{name:'Ready to Draw'})).toBeVisible();
+        assert.deepEqual(await json('get', night + '/scrambles'), []);
+        assert.deepEqual(teams(),originalTeams.map(([id]) => [id,'0']));
+        assert.deepEqual((await history()).pairs,[]);
+        assert.equal((await request('delete',removeUrl(currentVersion))).status(),409);
+
+        await page.reload();
+        await page.getByRole('button',{name:'Generate Teams',exact:true}).click();
+        await saveDraw.click();
+        await expect(print).toBeEnabled();
+        const replacement = (await json('get', night + '/scrambles'))[0];
+        assert.equal(replacement.scrambleNumber,original + 1);
+        assert.equal(replacement.playerIds.length,76);
+        await page.getByRole('button',{name:'Continue to Scores',exact:true}).click();
+        await expect(remove).toBeVisible();
+        sql(`INSERT dbo.KingQueenRoundScores(KingQueenTeamId,RoundId,RoundScore,RoundWon)
+            SELECT TOP(1) Id,1,0,0 FROM dbo.KingQueenTeam WHERE LeagueID=${league.id} AND ScrambleNumber=${replacement.scrambleNumber}`);
+        const scored = (await json('get',night+'/scrambles'))[0];
+        assert(scored.hasScores && scored.scoredGames === 0);
+        const blocked = await request('delete',night+'/scrambles/'+replacement.scrambleNumber+'?version='+await versionForNight());
+        assert.equal(blocked.status(),409);
+        assert.match(await blocked.text(), /saved round scores/);
+        await page.reload();
+        await expect(page.getByRole('heading',{name:/Step 8.*Manage Scores/})).toBeVisible();
+        await expect(page.getByRole('combobox',{name:'Select Scramble'})).toContainText('Scramble ' + replacement.scrambleNumber);
+        await expect(remove).toHaveCount(0);
+        console.log('Fixed 16 teams, capacity, mode restoration, Wizard removal and redraw, score protection and screenshots passed:', evidence);
+    } finally {
+        await browser.close();
+        const id = fixtureLeagueId ?? 0;
+        sql(`SET XACT_ABORT ON; BEGIN TRAN;
+            DECLARE @league int=(SELECT ID FROM dbo.LeagueType WHERE ID=${id} AND LeagueName='Fixed-Teams-${token}');
+            DELETE score FROM dbo.KingQueenRoundScores score JOIN dbo.KingQueenTeam team ON team.Id=score.KingQueenTeamId WHERE team.LeagueID=@league;
+            DELETE member FROM dbo.KingQueenPlayer member JOIN dbo.KingQueenTeam team ON team.Id=member.KingQueenTeamId WHERE team.LeagueID=@league;
+            DELETE dbo.KingQueenTeam WHERE LeagueID=@league;
+            DELETE member FROM dbo.ByePlayer member JOIN dbo.ByeRounds bye ON bye.Id=member.ByeRoundId WHERE bye.LeagueID=@league;
+            DELETE dbo.ByeRounds WHERE LeagueID=@league;
+            DELETE dbo.LeagueNightScramble WHERE LeagueId=@league;
+            DELETE dbo.LeagueNightWorkflow WHERE LeagueId=@league;
+            DELETE dbo.PlayerSignIn WHERE LeagueId=@league;
+            DELETE dbo.PlayersLeague WHERE LeagueID=@league;
+            DELETE dbo.LeagueSettings WHERE LeagueId=@league;
+            DELETE dbo.UserLeague WHERE LeagueTypeId=@league;
+            DELETE dbo.LeagueType WHERE ID=@league;
+            DELETE dbo.Player WHERE LastName='Fixture ${token}';
+            DELETE dbo.[User] WHERE Email='${login.email}';
+            IF EXISTS(SELECT 1 FROM dbo.LeagueType WHERE LeagueName='Fixed-Teams-${token}') OR
+                EXISTS(SELECT 1 FROM dbo.Player WHERE LastName='Fixture ${token}') OR
+                EXISTS(SELECT 1 FROM dbo.[User] WHERE Email='${login.email}') THROW 51000,'King Queen fixture cleanup failed',1;
+            COMMIT;`);
+    }
 }).catch(error => { console.error(error); process.exitCode = 1; });

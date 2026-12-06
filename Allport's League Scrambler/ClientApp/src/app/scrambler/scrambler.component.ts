@@ -110,8 +110,9 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     @Input() nightSaving = false;
     @Input() nightReviewNumber?: number;
     @Output() nightDrawViewed = new EventEmitter<number>();
-    @Input() nightSavedScrambles: { scrambleNumber: number; expectedRounds: number; expectedGames: number; scoredGames: number }[] = [];
+    @Input() nightSavedScrambles: { scrambleNumber: number; expectedRounds: number; expectedGames: number; scoredGames: number; hasScores?: boolean }[] = [];
     @Output() nightDrawSaved = new EventEmitter<string>();
+    @Output() nightDrawRemoveRequested = new EventEmitter<number>();
     @Output() nightScoresSaved = new EventEmitter<void>();
     nightAttendance: Player[] = [];
     nightAttendanceLoaded = false;
@@ -812,6 +813,24 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.nightDrawExclusions.clear();
         this.nightAttendanceChanges.clear();
         void this.reviewNightAttendance(this.nightDate);
+        this.clearNightDrawResult();
+    }
+
+    get removableNightDraw(): number | undefined {
+        if (this.nightStep !== 8 || this.nightDrawContext?.completed || this.scoreEditorLoading) return;
+        const draw = this.nightSavedScrambles.find(row => row.scrambleNumber === this.scoringScramble?.scrambleNumber);
+        if (draw && !draw.hasScores && draw.scoredGames === 0) return draw.scrambleNumber;
+    }
+
+    prepareNightRedraw(removed: number, latest?: number): void {
+        this.nightAdditionalDrawAfter = latest;
+        this.listOfScrambleNumbers = this.listOfScrambleNumbers.filter(number => number !== removed);
+        this.nightDrawRequestId = undefined;
+        this.clearNightDrawResult();
+        this.loadLeagueScrambles();
+    }
+
+    private clearNightDrawResult(): void {
         this.clearScoreEditor();
         this.listOfTeams = [];
         this.savedPrintSignature = null;

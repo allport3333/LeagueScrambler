@@ -7,6 +7,7 @@
     </div>
   </header>
   @if (error) { <p role="alert">{{ error }}</p> }
+  @if (notice) { <p role="status">{{ notice }}</p> }
   @if (!date) {
     @if (sessionLoading) {
       <p class="night-dashboard-status" role="status">Loading King Queen nights…</p>
@@ -99,7 +100,8 @@
           <div [hidden]="step === 1 || step === 9">
             <app-scrambler-component [nightDate]="nightDate" [nightStep]="step" [nightSaving]="busy" [nightDrawContext]="drawContext"
                 [nightInitialSettings]="initialSettings" [saveNightTopPlayers]="persistTopPlayers" [nightReviewNumber]="reviewScrambleNumber" [nightSavedScrambles]="scrambles"
-                (nightDrawSaved)="drawSaved($event)" (nightDrawViewed)="rememberReviewedDraw($event)" (nightScoresSaved)="refreshScrambles()" />
+                (nightDrawSaved)="drawSaved($event)" (nightDrawViewed)="rememberReviewedDraw($event)" (nightScoresSaved)="refreshScrambles()"
+                (nightDrawRemoveRequested)="removeDraw($event)" />
           </div>
         }
         @if (step === 8) {

@@ -4,6 +4,7 @@ using System.Data;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Allport_s_League_Scrambler.Hubs;
 using Microsoft.Extensions.Logging;
@@ -163,7 +164,12 @@ namespace Allport_s_League_Scrambler.Controllers
             LockKingQueen(db, leagueId);
             if (!IsKingQueenLeague(db, leagueId)) return NotFound();
             var duplicate = db.LeagueNightScrambles.Find(leagueId, KingQueen, day, draw.RequestId);
-            if (duplicate != null) return Ok(DrawResponse(db, leagueId, duplicate.ScrambleNumber, duplicate.VersionAfterSave));
+            if (duplicate != null)
+            {
+                if (!db.KingQueenTeam.Any(team => team.LeagueID == leagueId && team.ScrambleNumber == duplicate.ScrambleNumber && team.ScrambleWithScoresToBeSaved))
+                    return Conflict(new { message = "This draw was removed. Generate a new scramble." });
+                return Ok(DrawResponse(db, leagueId, duplicate.ScrambleNumber, duplicate.VersionAfterSave));
+            }
             var night = db.LeagueNightWorkflows.Find(leagueId, KingQueen, day);
             if (night == null || night.Version != draw.Version || night.CompletedUtc != null)
                 return Conflict(new { message = "The nightly record changed or is complete. Reload before saving a draw." });
@@ -222,6 +228,51 @@ namespace Allport_s_League_Scrambler.Controllers
             db.SaveChanges();
             transaction.Commit();
             return Ok(DrawResponse(db, leagueId, number, night.Version));
+        }
+
+        [HttpDelete(KingQueenUrl + "/{date}/scrambles/{scrambleNumber:int}")]
+        [SameOrigin]
+        public IActionResult RemoveKingQueenDraw(int leagueId, string date, int scrambleNumber, Guid version,
+            [FromServices] ILogger<LeagueNightWorkflowController> logger)
+        {
+            if (!TryNightDate(date, out var day) || scrambleNumber <= 0 || version == Guid.Empty) return BadRequest();
+            using var db = new DataContext();
+            if (!LeagueAccess.CanManage(User, db, leagueId)) return Forbid();
+            using var transaction = db.Database.BeginTransaction(IsolationLevel.Serializable);
+            LockKingQueen(db, leagueId);
+            if (!IsKingQueenLeague(db, leagueId)) return NotFound();
+            var night = db.LeagueNightWorkflows.Find(leagueId, KingQueen, day);
+            if (night == null || !db.LeagueNightScrambles.Any(link => link.LeagueId == leagueId && link.Activity == KingQueen &&
+                link.Date == day && link.ScrambleNumber == scrambleNumber)) return NotFound();
+            if (night.CompletedUtc != null) return Conflict(new { message = "A completed night’s scrambles are protected." });
+            if (night.Version != version) return Conflict(new { message = "This night changed. Reload it before removing the scramble." });
+            var teams = db.KingQueenTeam.Where(team => team.LeagueID == leagueId && team.ScrambleNumber == scrambleNumber).ToList();
+            if (teams.Count == 0 || teams.Any(team => !team.ScrambleWithScoresToBeSaved))
+                return Conflict(new { message = "This scramble is no longer available for removal." });
+            var ids = teams.Select(team => team.Id).ToArray();
+            if (db.KingQueenRoundScores.Any(score => ids.Contains(score.KingQueenTeamId)))
+                return Conflict(new { message = "This scramble has saved round scores and cannot be removed for a redraw." });
+
+            // Keep the nightly link as a permanent record and to keep legacy draft finalization away from these teams.
+            var remaining = KingQueenScrambles(db, leagueId, day).Where(draw => draw.ScrambleNumber != scrambleNumber).ToList();
+            foreach (var team in teams) team.ScrambleWithScoresToBeSaved = false;
+            night.Step = 7;
+            night.Version = Guid.NewGuid();
+            if (night.Configuration != null && JsonNode.Parse(night.Configuration) is JsonObject settings)
+            {
+                if (settings["history"] is JsonArray history)
+                    for (var i = history.Count - 1; i >= 0; i--)
+                        if (history[i] is JsonValue value && value.TryGetValue<int>(out var number) && number == scrambleNumber)
+                            history.RemoveAt(i);
+                if (remaining.Count > 0) settings["additionalDrawAfter"] = remaining[^1].ScrambleNumber;
+                else settings.Remove("additionalDrawAfter");
+                night.Configuration = settings.ToJsonString();
+            }
+            db.SaveChanges();
+            transaction.Commit();
+            logger.LogInformation("Organizer {Organizer} removed King Queen scramble {ScrambleNumber} for league {LeagueId} on {Date}",
+                User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, scrambleNumber, leagueId, day);
+            return Ok(new { Night = night, Scrambles = remaining });
         }
 
         private static IQueryable<PlayerSignIn> NightAttendance(DataContext db, int leagueId, DateTime date)
@@ -337,7 +388,7 @@ namespace Allport_s_League_Scrambler.Controllers
                 .OrderBy(team => team.Id).Select(team => team.Id).ToList()
         };
 
-        private record ScoreProgress(int ScrambleNumber, int ExpectedRounds, int ExpectedGames, int ScoredGames, int[] PlayerIds);
+        private record ScoreProgress(int ScrambleNumber, int ExpectedRounds, int ExpectedGames, int ScoredGames, bool HasScores, int[] PlayerIds);
 
         private static List<ScoreProgress> KingQueenScrambles(DataContext db, int leagueId, DateTime date)
         {
@@ -350,14 +401,15 @@ namespace Allport_s_League_Scrambler.Controllers
                 .Select(team => new { team.ScrambleNumber,
                     Players = team.KingQueenPlayers.Select(player => player.PlayerId).ToList(),
                     Rounds = team.KingQueenRoundScores.Select(score => score.RoundId).ToList() }).ToList();
-            return links.Select(link => {
-                var group = teams.Where(team => team.ScrambleNumber == link.ScrambleNumber).ToList();
+            var groups = teams.ToLookup(team => team.ScrambleNumber);
+            return links.Where(link => groups.Contains(link.ScrambleNumber)).Select(link => {
+                var group = groups[link.ScrambleNumber].ToList();
                 var scored = 0;
                 for (var i = 1; i < group.Count; i += 2)
                     scored += Enumerable.Range(1, link.ExpectedRounds).Count(round =>
                         group[i-1].Rounds.Count(value => value == round) == 1 && group[i].Rounds.Count(value => value == round) == 1);
                 return new ScoreProgress(link.ScrambleNumber, link.ExpectedRounds, group.Count / 2 * link.ExpectedRounds,
-                    scored, group.SelectMany(team => team.Players).Distinct().ToArray());
+                    scored, group.Any(team => team.Rounds.Count != 0), group.SelectMany(team => team.Players).Distinct().ToArray());
             }).ToList();
         }
 
