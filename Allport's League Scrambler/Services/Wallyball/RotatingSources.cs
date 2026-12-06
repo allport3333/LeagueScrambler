@@ -29,6 +29,7 @@ public sealed partial class RatingSources
                 {
                     var g=court.Games[i];
                     var sides=i/2<rotations.Length?rotations[i/2]:null;
+                    var changes=court.Replacements.Where(r=>r.FromGame<=i+1 && r.ThroughGame>=i+1).ToArray();
                     bool unknownAttendance=false;
                     int[] Players(int[] pairs)
                     {
@@ -39,9 +40,12 @@ public sealed partial class RatingSources
                             foreach (var member in new[]{m.First,m.Second})
                             {
                                 if (!member.HasValue) { ids.Add(0); continue; }
-                                var changes=court.Replacements.Where(r=>r.FromGame<=i+1 && r.ThroughGame>=i+1).ToArray();
                                 var replacement=changes.SingleOrDefault(r=>r.Original==member);
-                                if (replacement!=null) ids.Add(replacement.Player??0);
+                                if (replacement!=null)
+                                {
+                                    // An approved absence with no replacement leaves this seat empty.
+                                    if (replacement.Player is int substitute) ids.Add(substitute);
+                                }
                                 else if (changes.Any(r=>r.Split && r.Player==member)) continue;
                                 else if (season.Appearance(w,court,member.Value,i)==true) ids.Add(member.Value);
                                 else { unknownAttendance=true; ids.Add(member.Value); } // Known profile, unverified appearance. Exclude the game.

@@ -192,6 +192,7 @@ static class PipelineChecks
             organizer.Email="changed@example.invalid";await db.SaveChangesAsync();var checkpoint=await Published();
             await Poll();Test(await Published()==checkpoint,"unrelated account change does not schedule a fit");
             await GenderStandingsChecks.Run(db,admin);
+            await RotatingCoverageChecks.Run(db,ids,day);
 
         }
         finally
