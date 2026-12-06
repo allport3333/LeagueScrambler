@@ -1,5 +1,7 @@
 # Development rating validation
 
+This is the original WSR-1.0 baseline. The [December 5 audit](audit/README.md) compares it with the corrected WSR-1.1 publication.
+
 Cutoff 2026-12-05. Algorithm WSR-1.0. Fingerprint `9D1CE5119E764B8CAE7A3EFD8667C422280CD336967CF9989DA12B4170F5C799`.
 
 | Source | Events | Games | Both scores | Sides | Identities | Sport | Eligible | Excluded | Players | Eligible dates | Other source issues |

@@ -34,8 +34,21 @@ public sealed partial class RatingSources
             var round=rounds.GetValueOrDefault(group.Key);
             var night=nights[group.Key].ToArray();
             var slots=group.OrderBy(t=>t.Id).ToArray();
-            var sequence=HistoricalTournamentDrawOrder.VerifiedSequence(slots,allIds);
             var source=$"draw/{league}/{number}";
+            // Some legacy K/Q draws retained empty team shells on another date under the
+            // same number. Keep the complete dated lineup, including its unscored teams.
+            if (format=="King Queen" && slots.Select(t=>t.DateOfTeam.Date).Distinct().Count()>1)
+            {
+                var usedDates=slots.Where(t=>t.KingQueenPlayers.Count>0 || t.KingQueenRoundScores.Any(r=>r.RoundScore>0))
+                    .Select(t=>t.DateOfTeam.Date).Distinct().ToArray();
+                if (usedDates.Length==1)
+                {
+                    foreach(var shell in slots.Where(t=>t.DateOfTeam.Date!=usedDates[0]))
+                        evidence.Issues.Add((item,$"{source}/team/{shell.Id}","Empty draw on another date"));
+                    slots=slots.Where(t=>t.DateOfTeam.Date==usedDates[0]).ToArray();
+                }
+            }
+            var sequence=HistoricalTournamentDrawOrder.VerifiedSequence(slots,allIds);
             foreach (var team in slots.Skip(sequence.Length/2*2))
                 evidence.Issues.Add((item,$"{source}/team/{team.Id}","Original opponent slot unverified"));
             foreach (var (first,second,match) in TournamentMatchupResults.Pairs(sequence))
@@ -44,7 +57,10 @@ public sealed partial class RatingSources
                     night.Length==1?DateOnly.FromDateTime(night[0].Date):DateOnly.FromDateTime(first.DateOfTeam);
                 var a=first.KingQueenPlayers.Select(p=>p.PlayerId).ToArray();
                 var b=second.KingQueenPlayers.Select(p=>p.PlayerId).ToArray();
-                var substituted=first.KingQueenPlayers.Concat(second.KingQueenPlayers).Any(p=>p.isSubScore==true);
+                // Sub Score changes standings credit on a named assignment. Require an
+                // independent dated sign-in before using a flagged K/Q seat as played.
+                var substituted=first.KingQueenPlayers.Concat(second.KingQueenPlayers).Any(p=>p.isSubScore==true &&
+                    (format!="King Queen" || !attendance.Contains((league,day,p.PlayerId))));
                 var left=first.KingQueenRoundScores.ToLookup(r=>r.RoundId);
                 var right=second.KingQueenRoundScores.ToLookup(r=>r.RoundId);
                 var expected=round?.GamesPerMatchup ?? (night.Length==1?night[0].ExpectedRounds:0);

@@ -86,8 +86,21 @@ static class PipelineChecks
             long first=await Published(); Test(first>0 && await Games(first)==2,"initial calculation includes Pickup and KQ, excludes ambiguous zero");
             int reviews=await db.Database.SqlQuery<int>($"SELECT COUNT(*) Value FROM WsrSportReview").SingleAsync();
             Test(reviews==2,"initial sport confirmation limited to existing events");
+            teams[0].KingQueenPlayers[0].isSubScore=true;
+            var otherDate=new KingQueenTeam{LeagueID=league.ID,ScrambleNumber=1,DateOfTeam=day.AddDays(-1).ToDateTime(TimeOnly.MinValue),
+                ScrambleWithScoresToBeSaved=false};
+            db.KingQueenTeam.Add(otherDate);
+            await db.SaveChangesAsync();await Poll();Test(await Games(await Published())==1,"uncorroborated substitute seat is excluded");
             foreach(int id in ids.Take(4)) db.PlayerSignIn.Add(new(){PlayerId=id,LeagueId=league.ID,DateTime=day.ToDateTime(TimeOnly.MinValue)});
-            await db.SaveChangesAsync();await Poll();Test(await Games(await Published())==3,"verified King Queen 21–0 with actual attendance");
+            await db.SaveChangesAsync();await Poll();Test(await Games(await Published())==3,"verified K/Q substitute and 21–0 survive an empty draw on another date");
+            await using(var conflictingDate=await db.Database.BeginTransactionAsync())
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO KingQueenPlayer(KingQueenTeamId,PlayerId,isSubScore) VALUES({otherDate.Id},{ids[0]},0)");
+                var check=await RatingWorker.Read(db,now);
+                Test(!check.Games.Any(g=>g.Eligible && g.Event.Format=="King Queen"),
+                    "two populated dates sharing a draw number cannot establish a single lineup");
+                await conflictingDate.RollbackAsync();
+            }
             var stable=await Published();db.Players.Add(new(){FirstName="New",LastName="Unplayed",Gender="Unspecified"});await db.SaveChangesAsync();await Poll();
             Test(await Published()==stable,"new unplayed identity leaves publication and model fits intact");
 

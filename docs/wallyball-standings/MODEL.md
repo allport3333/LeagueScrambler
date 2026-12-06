@@ -1,4 +1,6 @@
-# Wallyball Skill Rating 1.0
+# Wallyball Skill Rating
+
+WSR-1.1 retains the 1.0 mathematics and corrects historical King Queen game extraction. The [independent audit](audit/README.md) documents the formulas, controlled trials, real-game forecasts and resulting leaderboard changes.
 
 Skill is expressed as 1500 + (400 / ln 10) × latent skill. Each verified game's design vector x assigns positive equal weights summing to one to one side, and negative equal weights summing to minus one to the other. This estimates the ability of an average participating player. Unequal sides do not earn a size bonus. A size advantage is not separately identifiable in small samples. The win likelihood is logistic(x·skill). A win supplies outcome 1, a loss 0. Only a supported recorded tie can supply 0.5.
 

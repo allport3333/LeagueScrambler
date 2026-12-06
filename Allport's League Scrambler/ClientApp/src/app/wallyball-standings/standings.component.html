@@ -22,7 +22,7 @@
     @else if (!playerId && summary) {
       <p class="summary">Database totals · <b>{{summary.rated}} rated players</b> · {{summary.established}} established · {{summary.provisional}} provisional · {{summary.unrated}} unrated · {{summary.eligible}} eligible games · {{summary.excluded}} excluded</p>
       <section><h2>{{model==='Current'?'Current Skill':'All Time Career'}} rankings</h2>
-        <p>Official rank uses rating minus one standard deviation within each connected pool.
+        <p>WSR is the estimated skill. Official rank uses WSR minus one standard deviation within each connected pool.
           {{model==='Current'?'Established players active within '+status.activeMonths+' months qualify.':'Established players qualify across their entire careers.'}}</p>
         <div class="filters ranking-filters">
           <label>Player search<input type="search" [(ngModel)]="search" (ngModelChange)="find()"></label>
