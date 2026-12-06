@@ -28,6 +28,7 @@ withPickupTestHost(async (origin,restart)=>{
             assert.equal((await ctx.request.get(origin+api+url)).status(),401);
         await post('/api/login/register',{email,password,firstName:'Standings',lastName:tag});
         assert.equal((await ctx.request.get(origin+api+'/status')).status(),403);
+        assert.equal((await ctx.request.get(origin+api+'/players?run=1&gender=Female')).status(),403);
         assert.equal((await ctx.request.post(origin+api+'/initial',{data:{}})).status(),403);
         sql("UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='"+email+"'");
         await post('/api/login/login',{email,password});
@@ -36,8 +37,9 @@ withPickupTestHost(async (origin,restart)=>{
         await post('/api/login/login',{email,password});
         league=Number(sql(`INSERT dbo.LeagueType(LeagueName,Format,IsActive,EventTypeId) OUTPUT inserted.ID VALUES ('${title}',0,1,1)`));
         const names=['Sam','Jordan','Morgan','Avery','Cameron','Riley','Alex','Robin'];
+        const genders=['Male','Female','Unspecified','Male','Female',null,'Male','Female'];
         const ids=sql(`INSERT dbo.Player(FirstName,LastName,IsMale,Gender) OUTPUT inserted.Id VALUES `+
-            names.map(name=>"('"+name+"','WSR "+tag+"',1,'Male')").join(',')).split(/\s+/).map(Number);
+            names.map((name,i)=>`('${name}','WSR ${tag}',${genders[i]==='Male'?1:0},${genders[i]===null?'NULL':"'"+genders[i]+"'"})`).join(',')).split(/\s+/).map(Number);
         sql(`INSERT dbo.WsrSportReview(LeagueId,Sport,Evidence) VALUES(${league},'Wallyball','Synthetic verification')`);
         for(let night=0;night<6;night++){
             const day='2026-01-'+String(2+night).padStart(2,'0');
@@ -63,6 +65,25 @@ withPickupTestHost(async (origin,restart)=>{
         await page.getByRole('link',{name:'Open Overall Wallyball Standings'}).click();
         await page.getByLabel('Player search').fill('WSR '+tag);
         await expect(page.getByRole('link',{name:'Sam WSR '+tag})).toBeVisible();
+        const gender=page.getByLabel('Gender',{exact:true});
+        await expect(gender).toHaveValue('All');
+        for(const mode of ['Current Skill','All Time Career']){
+            await page.getByRole('button',{name:mode,exact:true}).click();
+            for(const choice of ['All','Male','Unspecified','Female']){
+                await gender.selectOption(choice);
+                const expected=names.filter((_,i)=>choice==='All'||(genders[i]??'Unspecified')===choice);
+                await expect(page.getByText(expected.length+' matching players',{exact:true})).toBeVisible();
+                const table=page.locator('section').filter({has:gender}).getByRole('table');
+                await expect(table.locator('thead th').first()).toHaveText(choice==='All'?'Overall rank':'Gender rank');
+                await expect(table.getByRole('link')).toHaveCount(expected.length);
+                for(const name of expected) await expect(table.getByRole('link',{name:name+' WSR '+tag,exact:true})).toBeVisible();
+            }
+        }
+        await page.getByLabel('Sort by').selectOption('Name');
+        await page.getByLabel('Activity').selectOption('Inactive');
+        await expect(page.getByText('No players match these filters.')).toBeVisible();
+        await page.getByLabel('Activity').selectOption('Active');
+        await expect(page.getByText('3 matching players',{exact:true})).toBeVisible();
         for(const theme of ['soft-light','navy']){
             await page.evaluate(t=>{document.documentElement.dataset.theme=t;localStorage.setItem('league-hub-appearance',t);},theme);
             for(const width of [390,430,768,1024,1366,1440,1920,2560]){
@@ -71,7 +92,7 @@ withPickupTestHost(async (origin,restart)=>{
                 await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:shots+' width '+width}).toBeLessThanOrEqual(width);
             }
         }
-        await page.getByRole('button',{name:'All Time Career',exact:true}).click();
+        await gender.selectOption('All');
         await expect(page.getByRole('heading',{name:'All Time Career rankings'})).toBeVisible();
         await page.getByRole('button',{name:/Rating Data Coverage/}).click();
         await expect(page.getByRole('heading',{name:'Source issues'})).toBeVisible();

@@ -20,6 +20,7 @@ interface Coverage { format: string; events: number; games: number; bothScores: 
 interface Game { id: string; date: string; event: {name: string; format: string}; a: number[]; b: number[]; scoreA: number; scoreB: number;
     prediction: { expected: number; actual: number; weight: number }; }
 interface Page<T> { count: number; rows: T[]; }
+interface Rankings extends Page<Standing & { genderRank: number | null }> { gender: string; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
 interface Issue { source: string; event: string; format: string; reason: string; }
 interface Status { activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
@@ -40,9 +41,9 @@ export class StandingsComponent implements OnInit, OnDestroy {
     private timer?: ReturnType<typeof setInterval>;
     private debounce?: ReturnType<typeof setTimeout>;
     private sequence=0;
-    playerId=0; model: Model='Current'; search=''; reliability='Rated'; activity='All'; sort='Rank';
+    playerId=0; model: Model='Current'; search=''; gender='All'; reliability='Rated'; activity='All'; sort='Rank';
     page=1; gamePage=1; issuePage=1; format=''; from=''; to='';
-    status?: Status; rows?: Page<Standing>; details: Detail[]=[]; games?: EvidencePage; issues?: Page<Issue>;
+    status?: Status; rows?: Rankings; details: Detail[]=[]; games?: EvidencePage; issues?: Page<Issue>;
     coverage=false; issueFormat=''; loading=true; updating=false; error=''; requesting=false; confirmExistingWallyball=false;
     get selected() { return this.details.find(d=>d.standing.model===this.model); }
     get summary() { return this.status?.summary?.[this.model]; }
@@ -87,7 +88,7 @@ export class StandingsComponent implements OnInit, OnDestroy {
             const status=await this.get<Status>('/status');
             const run=status.publishedRun;
             const [rows,details,games,issues]=await Promise.all([
-                run&&!this.playerId?this.get<Page<Standing>>('/players',{run,model:this.model,search:this.search,reliability:this.reliability,activity:this.activity,sort:this.sort,page:this.page}):undefined,
+                run&&!this.playerId?this.get<Rankings>('/players',{run,model:this.model,search:this.search,gender:this.gender,reliability:this.reliability,activity:this.activity,sort:this.sort,page:this.page}):undefined,
                 run&&this.playerId?this.get<Detail[]>('/players/'+this.playerId,{run}):undefined,
                 run&&this.playerId?this.get<EvidencePage>('/players/'+this.playerId+'/games',{run,format:this.format,page:this.gamePage,...(this.from?{from:this.from}:{}),...(this.to?{to:this.to}:{})}):undefined,
                 run&&this.coverage?this.get<Page<Issue>>('/issues',{run,format:this.issueFormat,page:this.issuePage}):undefined

@@ -66,22 +66,28 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         return Accepted();
     }
 
-    public sealed record Row(string Document,string Name,int PlayerId,double? Rating,double? RankingValue,int? Pool,int? Rank,
+    public sealed record Row(string Document,string Name,int PlayerId,double? Rating,double? RankingValue,int? Pool,int? Rank,int? GenderRank,
         string Reliability,bool Active,int Games,double? WinPercent);
     private static Task<bool> Published(DataContext db,long run)=>db.Database.SqlQuery<int>(
         $"SELECT 1 Value FROM dbo.WsrRun WHERE Id={run} AND State='Published'").AnyAsync();
     [HttpGet("players")]
     public async Task<IActionResult> Players(long run,string model="Current",string search="",string reliability="Rated",string activity="All",
-        string sort="Rank",int page=1)
+        string sort="Rank",int page=1,string gender="All")
     {
         if(run<1 || model is not ("Current" or "Career") || search?.Length>150 || page is <1 or >100000 ||
             reliability is not ("All" or "Rated" or "Established" or "Provisional" or "Unrated") || activity is not ("All" or "Active" or "Inactive") ||
-            sort is not ("Rank" or "Rating" or "Games" or "Wins" or "Name")) return BadRequest();
+            sort is not ("Rank" or "Rating" or "Games" or "Wins" or "Name") ||
+            gender is not ("All" or "Male" or "Female" or "Unspecified")) return BadRequest();
         await using var db=new DataContext();
         if(!await Published(db,run)) return NotFound();
+        // Rank the complete selected gender within each published pool, before search, other filters and pagination.
         var rows=db.Database.SqlQuery<Row>($@"SELECT JSON_QUERY(w.Document,'$.standing') Document,CONCAT(p.FirstName,' ',p.LastName) Name,p.Id PlayerId,w.Rating,w.RankingValue,
+            CASE WHEN {gender}<>'All' AND w.Rank IS NOT NULL THEN
+                COUNT(w.Rank) OVER (PARTITION BY w.Pool ORDER BY w.Rank ROWS UNBOUNDED PRECEDING) END GenderRank,
             w.Pool,w.Rank,COALESCE(w.Reliability,'Unrated') Reliability,COALESCE(w.Active,CAST(0 AS bit)) Active,COALESCE(w.Games,0) Games,w.WinPercent
-            FROM dbo.Player p LEFT JOIN dbo.WsrPlayer w ON w.RunId={run} AND w.Model={model} AND w.PlayerId=p.Id");
+            FROM dbo.Player p LEFT JOIN dbo.WsrPlayer w ON w.RunId={run} AND w.Model={model} AND w.PlayerId=p.Id
+            WHERE {gender}='All' OR {gender}=CASE LTRIM(RTRIM(p.Gender))
+                WHEN 'Male' THEN 'Male' WHEN 'Female' THEN 'Female' ELSE 'Unspecified' END");
         if(!string.IsNullOrWhiteSpace(search)) rows=rows.Where(p=>p.Name.Contains(search.Trim()));
         if(reliability=="Rated") rows=rows.Where(p=>p.Games>0);
         else if(reliability!="All") rows=rows.Where(p=>p.Reliability==reliability);
@@ -91,9 +97,11 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
             "Wins"=>rows.OrderByDescending(p=>p.WinPercent),"Name"=>rows.OrderBy(p=>p.Name),
             _=>rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.RankingValue) };
         var data=await ordered.ThenBy(p=>p.PlayerId).Skip((page-1)*50).Take(50).ToListAsync();
-        return Ok(new { count, rows=data.Select(p=> {
+        return Ok(new { count, gender, rows=data.Select(p=> {
             var row=p.Document==null?Unrated(p.PlayerId,p.Name,model):JObject.Parse(p.Document);
-            row["name"]=p.Name;return row;
+            row["name"]=p.Name;
+            row["genderRank"]=p.GenderRank;
+            return row;
         }) });
     }
 

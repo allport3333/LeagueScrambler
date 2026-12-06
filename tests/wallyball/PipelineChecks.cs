@@ -178,6 +178,7 @@ static class PipelineChecks
             set.BoardJson=originalBoard;await db.SaveChangesAsync();await Poll();
             organizer.Email="changed@example.invalid";await db.SaveChangesAsync();var checkpoint=await Published();
             await Poll();Test(await Published()==checkpoint,"unrelated account change does not schedule a fit");
+            await GenderStandingsChecks.Run(db,admin);
 
         }
         finally
