@@ -5,10 +5,12 @@
 | Item | Status |
 |---|---|
 | Working branch | `feature/computer-a-wsr-coordination`, local |
-| Latest implementation commit | `937c4e6`. A fetch and remote ref check confirmed it was the tip of `origin/master` at this checkpoint. |
-| Current scope | WSR standings presentation and Rotating Pairs game extraction are complete on A. This checkpoint establishes coordination and transfers the outstanding verification questions. |
+| Latest local work | Previous local handoff `966fbfc`. The commit containing this update records the mandatory post-commit review. Resolve its hash with `git log -1 --format=%H -- docs/agentcoordination/computerA.md` on this branch. |
+| Latest published implementation | `937c4e6` on `origin/master`. The Computer A coordination branch is local. |
+| Last reviewed Computer B commit | None identifiable on the published refs. Record the verified peer hash here when a Computer B branch, bundle or handoff becomes available. |
+| Current scope | WSR standings presentation and Rotating Pairs game extraction are complete on A. Apply the post-commit review procedure at every checkpoint. |
 | Files touched at this checkpoint | `AGENTS.md` and this status file. No application edits or migration in progress. |
-| Integration | No Computer B commits incorporated in this checkpoint. No Computer B status file found on the fetched branches. Unpublished work on B is unknown. |
+| Integration and conflicts | No Computer B commits incorporated. No incoming conflicts or migration dependencies identified on the fetched branches. The Production coverage question below remains open. |
 | Transfer and approvals | Local Git bundle for the coordination commit, based on `937c4e6`. Receipt on B is unconfirmed. A remote push requires owner authorization for a specific branch and verification of its deployment behavior. |
 
 ## Completed and verified on A
