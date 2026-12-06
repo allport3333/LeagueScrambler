@@ -197,7 +197,7 @@ internal static class RegistrationReconciliation
         return current ?? position.ResolvedId;
     }
 
-    private static async Task VerifyBackup(DataContext db, string backup)
+    internal static async Task VerifyBackup(DataContext db, string backup)
     {
         int matches = await db.Database.SqlQuery<int>($@"SELECT COUNT(*) AS Value FROM msdb.dbo.backupset b
             JOIN msdb.dbo.backupmediafamily f ON f.media_set_id=b.media_set_id

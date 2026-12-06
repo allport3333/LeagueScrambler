@@ -1,6 +1,12 @@
 using System.Text.Json;
 using Season = Allport_s_League_Scrambler.Services.RotatingPairsSeason;
 
+if (args.FirstOrDefault() is "--court-attendance-preview" or "--court-attendance-apply")
+{
+    await CourtAttendanceReview.Run(args);
+    return;
+}
+
 if (args.FirstOrDefault()?.StartsWith("--registration-", StringComparison.Ordinal) == true)
 {
     await RegistrationReconciliation.Run(args);

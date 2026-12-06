@@ -45,3 +45,11 @@ Production WSR runs 5 and 6 failed on a manual recalculation. SQL Server error 1
 The worker also dropped a failed manual request when the underlying evidence was unchanged. The recovery checkpoint now preserves the pending request through backoff and retries it even when the source fingerprint matches the current publication. The .NET Release build and isolated WSR SQL pipeline passed, including failure with unchanged source evidence, retention of the prior publication, and successful retry. No migration is needed. Computer A's chart checkpoint `6a6a07e` was reviewed and does not overlap this worker change.
 
 The organizer confirmed all eight registration positions on one December 2 court. Seven players played all six games and one position was vacant with no substitute. That attestation is staged outside Git and has not been saved in production.
+
+### Production recovery completed
+
+The owner approved the production capacity change, confirmed attendance, and rating rerun. Computer B made and verified a copy-only full database backup with checksums and a backup of the deployed IIS application. The primary data file grew to 64 MiB, with 32 MiB fixed growth up to a 512 MiB maximum. The log file settings were preserved.
+
+Production league 41 revision 41 records the approved December 2 Court 1 attendance, including a vacant position. The scoped attendance command fills only blank seat identities backed by the reviewed roster and actual lineup. It used the existing scoring service and appended one audited revision. The preview and a repeated apply verified idempotency. Scores, standings, schedule positions, memberships, and prior revisions were preserved. The confirmed CSV and backups remain outside Git.
+
+The existing WSR worker published run 7 automatically after the audited revision. The season increased from 12 to 18 eligible games. All six Court 1 games appear in the new publication with seven verified participants per game. The absent player's ID is absent from all six, and the prior publication matched its checksums. The currently deployed IIS build completed this recovery without an application release or schema migration.
