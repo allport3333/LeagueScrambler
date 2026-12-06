@@ -1,17 +1,13 @@
 # Computer A handoff
 
-**Checkpoint, December 5, 2026.** Computer A is the Development-only session on BeastAllport. SQL sessions from the running Debug app confirmed `LeagueScramblerDev`. Computer B owns the separate Production investigation described by the owner.
+**December 6, 2026.** BeastAllport, verified Visual Studio Debug catalog `LeagueScramblerDev`. Branch `feature/computer-a-wsr-coordination`. The last previously published A commit was `6a6a07e`. Use `git log -1 --format=%H -- docs/agentcoordination/computerA.md` to identify this checkpoint.
 
-| Item | Status |
-|---|---|
-| Working branch | `feature/computer-a-wsr-coordination` on Computer A and its designated remote, `origin`. |
-| Latest local work | WSR player history chart. Use `git log -1 --format=%H -- docs/agentcoordination/computerA.md` for this handoff's commit. |
-| Published work | Prior verified A tip `4938aea`. Check the current published tip with `git ls-remote --heads origin refs/heads/feature/computer-a-wsr-coordination`. |
-| Last reviewed Computer B commit | `ee74649` on `feature/computer-b-rotating-pairs-registration`. It adds explicit attendance review for scored seats with missing player IDs. |
-| Current scope | Player detail exposes distinct verified game dates from the same WSR publication. The Angular chart offers playing-date and elapsed-time axes for both models. |
-| Files touched at this checkpoint | Standings controller, Angular standings component, chart projection and tests, WSR browser regression and model documentation. No migration. |
-| Integration and conflicts | B's changes affect Rotating Pairs scoring, attendance review and its tests. Future verified games flow through the existing WSR publication. No chart conflict or integration dependency. |
-| Transfer and approvals | Publish completed commits to the named collaboration branch and verify the hash. Computer B can fetch that branch. Deployment requires separate approval. |
+- Reviewed and incorporated Computer B's branch through `13de642` by fast-forward before the audit. Its Rotating Pairs source-policy changes are included. No conflicting migration was found.
+- Completed the King Queen designation audit, generation-time recording in Management and the nightly wizard, and administrator inspection from WSR game evidence. WSR mathematics remain at 1.2. [Results and reproduction](../wallyball-standings/audit/TOP-PLAYER-DESIGNATIONS.md)
+- Migration `tools/pickup/024-KingQueenPriorityHistory.sql` was applied after a verified full backup on A. B should run the normal backup and deployment procedure on its own target when authorized. The single historical reconstruction on A depends on matching local workflow versions and is no guarantee about B's data. No Production investigation or deployment by A.
+- Angular production compilation, 77 Angular tests, .NET Release, WSR model and isolated SQL checks, standings Chrome and the combined nightly wizard Chrome tests passed. The Scrambler V2 timer test passed with Node's interpreter and failed at its real-time yield assertion with default Node. The separate tournament deletion browser test has stale theme and round navigation expectations. The reviewed event-owned FK allowlist now handles the priority and facility links. All Development tournament test fixtures were cleaned up.
+- Development's 64 MB data file cap interrupted rating republication during test runs. Increased the Development cap to 128 MB. Publication 29 succeeded with the identical source and skill fingerprints and identical player documents for both models as audited publication 19. Team, player association and score checksums match the pre-test baseline.
+- Publish to the authorized A collaboration branch and verify its remote hash. For Production-specific historical evidence B can run the read-only inventory with a separately verified catalog and report aggregates. No Production operations are required by this change.
 
 ## Completed and verified on A
 

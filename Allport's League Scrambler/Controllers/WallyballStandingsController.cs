@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Text.Json;
 using Allport_s_League_Scrambler.Data;
@@ -161,6 +162,37 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
             return new(Played,a.Contains(id)?JsonSerializer.Deserialize<int[]>(SideB):a);
         }
     }
+    [HttpGet("king-queen/{leagueId:int}/{number:int}/priorities")]
+    public async Task<IActionResult> DrawPriorities(int leagueId,int number)
+    {
+        if (leagueId <= 0 || number <= 0) return BadRequest();
+        using var db = new DataContext();
+        var teams = await db.KingQueenTeam.AsNoTracking()
+            .Where(t => t.LeagueID == leagueId && t.ScrambleNumber == number).OrderBy(t => t.Id)
+            .Select(t => new { teamId = t.Id, t.DateOfTeam, saved = t.ScrambleWithScoresToBeSaved,
+                membersByAssociationId = t.KingQueenPlayers.OrderBy(p => p.Id).Select(p => p.PlayerId).ToArray() })
+            .ToListAsync();
+        if (teams.Count == 0) return NotFound();
+        var record = await db.Set<Models.KingQueenPriorityHistory>().FindAsync(leagueId, number);
+        var snapshot = record == null ? null : JObject.Parse(record.Document);
+        var retained = snapshot?["retainedTop"]?.Values<int>().ToHashSet();
+        var generated = snapshot?["teams"]?.SelectMany(t => t["players"].Values<int>()
+            .Select((id,index) => new { id, teamId=(int)t["teamId"], position=index+1 })).ToDictionary(p=>p.id);
+        var currentList = await db.KingQueenTopPlayer.AsNoTracking().Where(p => p.LeagueId == leagueId)
+            .Select(p => new { p.PlayerId,p.Rank }).ToListAsync();
+        var ranks = currentList.GroupBy(p=>p.PlayerId).ToDictionary(g=>g.Key,g=>g.Min(p=>p.Rank));
+        return Ok(new { leagueId, scrambleNumber = number, evidence = record?.Evidence ?? "Unresolved",
+            generation = snapshot, teams = teams.Select(t => new { t.teamId,t.DateOfTeam,t.saved,
+                seats = t.membersByAssociationId.Select((id,index) => {
+                    var original = generated?.GetValueOrDefault(id);
+                    return new { playerId=id, associationPosition=index+1, originalTeamId=original?.teamId,
+                        originalPosition=original?.position, designatedTop=original==null?(bool?)null:retained?.Contains(id),
+                        firstSeatMatchesCurrentList=index==0 && ranks.ContainsKey(id),
+                        currentLeagueListRank=ranks.TryGetValue(id,out var rank)?rank:(int?)null };
+                })
+            }) });
+    }
+
     [HttpGet("players/{id:int}/games")]
     public async Task<IActionResult> Games(long run,int id,string format="",DateOnly? from=null, DateOnly? to=null,int page=1)
     {

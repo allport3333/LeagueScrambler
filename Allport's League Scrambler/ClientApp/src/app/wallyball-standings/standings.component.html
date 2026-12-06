@@ -144,7 +144,17 @@
         @for(g of games?.rows;track g.id){<article><b>{{g.event.name}}</b> · {{g.date}} · {{g.event.format}}
           <p>{{people(g.a)}} <b>{{g.scoreA}} – {{g.scoreB}}</b> {{people(g.b)}}</p>
           @if(g.participation; as p){<small>{{p.source}}@if(p.verifiedSubstitute){ · Verified substitute }@if(p.vacantPositions){ · {{p.vacantPositions}} confirmed vacant positions }</small>}
-          <small>First side pregame win expectation {{100*g.prediction.expected|number:'1.0-1'}}% · {{g.prediction.actual===1?'Won':g.prediction.actual===0?'Lost':'Tied'}} · Evidence weight {{g.prediction.weight|number:'1.2-2'}} · {{g.id}}</small></article>}
+          <small>First side pregame win expectation {{100*g.prediction.expected|number:'1.0-1'}}% · {{g.prediction.actual===1?'Won':g.prediction.actual===0?'Lost':'Tied'}} · Evidence weight {{g.prediction.weight|number:'1.2-2'}} · {{g.id}}</small>
+          @if(drawPath(g); as path){
+            <details #review (toggle)="review.open && reviewDraw(path)"><summary>Draw priorities</summary>
+              @if(drawReviews.get(path); as result){
+                @if(result==='loading'){<small>Loading priorities…</small>}
+                @else if(result==='error'){<small>Could not load priorities.</small> <button (click)="reviewDraw(path)">Retry</button>}
+                @else if(result.generation; as configuration){<small>{{result.evidence}} · {{configuration.mode}} · {{configuration.source}}<br>Retained Top players in this matchup: {{matchupTops(result,g)}}</small>}
+                @else {<small>Unresolved. This scramble has no verified record of its Top selections.</small>}
+              }
+            </details>
+          }</article>}
         @empty {<p>No games match these filters.</p>}
         <div class="pager"><button [disabled]="gamePage===1" (click)="gamePage=gamePage-1;load()">Previous games</button>{{games?.count}} games · Page {{gamePage}}<button [disabled]="gamePage*25 >= (games?.count??0)" (click)="gamePage=gamePage+1;load()">Next games</button></div>
       </section>}

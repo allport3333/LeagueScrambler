@@ -26,7 +26,8 @@ namespace Allport_s_League_Scrambler.Controllers
         public record KingQueenProgress(Guid? Version, int Step, string Configuration, bool Complete, KingQueenAttendanceEdit Attendance);
         public record NightRoster(int[] Selected, int[] ReviewedAttendance);
         public record KingQueenDraw(Guid RequestId, Guid Version, int ExpectedRounds, int[][] Teams, int[] Byes,
-            int[] AvoidScrambles, bool AllowRepeats, bool FromManagement = false);
+            int[] AvoidScrambles, bool AllowRepeats, bool FromManagement = false, KingQueenDrawPriorities Priorities = null,
+            int[][] OriginalTeams = null);
 
         [HttpGet(KingQueenUrl)]
         public IActionResult GetKingQueen(int leagueId)
@@ -154,6 +155,13 @@ namespace Allport_s_League_Scrambler.Controllers
                 draw.Teams.Any(team => team == null || team.Length < 2 || team.Length > 10))
                 return BadRequest(new { message = "Supply a full draw with paired teams and one to ten rounds." });
             var byes = draw.Byes ?? Array.Empty<int>();
+            var original = draw.OriginalTeams ?? draw.Teams;
+            if (draw.OriginalTeams != null && (draw.Priorities == null || original.Length != draw.Teams.Length ||
+                original.Any(t=>t == null || t.Length < 2 || t.Length > 10) ||
+                !original.SelectMany(t=>t).Order().SequenceEqual(draw.Teams.SelectMany(t=>t).Order())))
+                return BadRequest("Edited teams must preserve the generated participants.");
+            if (draw.Priorities != null && !draw.Priorities.Valid(original, byes))
+                return BadRequest("Generation priorities do not match this draw.");
             var participants = draw.Teams.SelectMany(team => team).Concat(byes).ToArray();
             if (participants.Length > 400 || participants.Distinct().Count() != participants.Length)
                 return BadRequest(new { message = "A player can occupy only one team or bye position." });
@@ -206,15 +214,18 @@ namespace Allport_s_League_Scrambler.Controllers
             }
 
             var number = (db.KingQueenTeam.Where(team => team.LeagueID == leagueId).Max(team => (int?)team.ScrambleNumber) ?? 0) + 1;
+            var savedTeamIds = new List<int>();
             foreach (var teamRoster in draw.Teams)
             {
-                db.KingQueenTeam.Add(new KingQueenTeam {
+                var saved = db.KingQueenTeam.Add(new KingQueenTeam {
                     LeagueID = leagueId, DateOfTeam = day, ScrambleNumber = number, ScrambleWithScoresToBeSaved = true,
                     KingQueenPlayers = teamRoster.Select(playerId => new KingQueenPlayer { PlayerId = playerId }).ToList()
                 });
                 // The existing score editor pairs teams by saved ID order.
                 db.SaveChanges();
+                savedTeamIds.Add(saved.Entity.Id);
             }
+            draw.Priorities?.Record(db, leagueId, day, number, savedTeamIds, original);
             var byeRound = new ByeRounds { LeagueID = leagueId, DateOfRound = day, ScrambleNumber = number };
             db.ByeRounds.Add(byeRound);
             db.SaveChanges();

@@ -101,6 +101,12 @@ namespace Allport_s_League_Scrambler.Data
             nightly.Property(row => row.Version).IsConcurrencyToken();
             nightly.HasOne<LeagueType>().WithMany().HasForeignKey(row => row.LeagueId).OnDelete(DeleteBehavior.Restrict);
             var nightScramble = modelBuilder.Entity<LeagueNightScramble>().ToTable("LeagueNightScramble", "dbo");
+            var priorities = modelBuilder.Entity<KingQueenPriorityHistory>().ToTable("KingQueenPriorityHistory", "dbo");
+            priorities.HasKey(row => new { row.LeagueId, row.ScrambleNumber });
+            priorities.Property(row => row.Played).HasColumnType("date");
+            priorities.Property(row => row.Evidence).HasMaxLength(64).IsRequired();
+            priorities.Property(row => row.Document).IsRequired();
+            priorities.HasOne<LeagueType>().WithMany().HasForeignKey(row => row.LeagueId).OnDelete(DeleteBehavior.Cascade);
             nightScramble.HasKey(row => new { row.LeagueId, row.Activity, row.Date, row.RequestId });
             nightScramble.Property(row => row.Activity).HasMaxLength(16);
             nightScramble.Property(row => row.Date).HasColumnType("date");

@@ -953,6 +953,18 @@ namespace Allport_s_League_Scrambler.Controllers
 
                 // 3) Prepare a list to hold the newly created teams
                 var createdTeams = new List<KingQueenTeam>();
+                if (request?.KingQueenTeams == null || request.KingQueenTeams.Count == 0)
+                    return BadRequest("Supply the generated teams.");
+                var members = request.KingQueenTeams.Select(t => t?.Players?.Select(p => p?.Id ?? 0).ToArray()).ToArray();
+                if (request.Priorities != null)
+                {
+                    var byes = request.ByePlayers?.Select(p => p?.Id ?? 0).ToArray() ?? Array.Empty<int>();
+                    if (!request.Priorities.Valid(members, byes)) return BadRequest("Generation priorities do not match this draw.");
+                    var ids = members.SelectMany(t => t).Concat(byes).ToArray();
+                    if (context.PlayersLeagues.Where(p=>p.LeagueID==leagueId && ids.Contains(p.PlayerID))
+                        .Select(p=>p.PlayerID).Distinct().Count() != ids.Length)
+                        return BadRequest("Every generated participant must belong to this league.");
+                }
 
                 // 4) Loop through each KingQueenTeamWithPlayers in the request
                 foreach (var teamWithPlayers in request.KingQueenTeams)
@@ -972,6 +984,11 @@ namespace Allport_s_League_Scrambler.Controllers
 
                     // Keep track of all created teams
                     createdTeams.Add(newTeam);
+                }
+                if (request.Priorities != null) {
+                    request.Priorities.Record(context, leagueId, createdTeams[0].DateOfTeam, scrambleNumber,
+                        createdTeams.Select(t => t.Id), members);
+                    context.SaveChanges();
                 }
                 transaction.Commit();
                 return Ok(createdTeams);

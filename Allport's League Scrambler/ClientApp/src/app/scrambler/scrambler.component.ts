@@ -39,7 +39,7 @@ import { KingQueenPlayer } from '../data-models/kingQueenPlayer.model';
 import { LeagueService } from '../services/league.service';
 import { ExistingPlayerBrowserComponent } from '../league-management/existing-player-browser.component';
 import { PlayerImportComponent } from '../league-management/player-import.component';
-import { KingQueenTeamsResponse } from '../data-models/kingQueenTeamsResponse';
+import { DrawPriorities, KingQueenTeamsResponse } from '../data-models/kingQueenTeamsResponse';
 import { Subject, Observable, firstValueFrom, forkJoin, of, Subscription, combineLatest, switchMap } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { timeout } from 'rxjs/operators';
@@ -67,6 +67,7 @@ export interface NightScramblerSettings {
     managedDirect?: boolean;
     additionalDrawAfter?: number;
     appliedTopSource?: 'stored' | 'standings';
+    appliedTopIds?: number[];
     topSource?: 'stored' | 'standings';
 }
 
@@ -100,6 +101,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     private generationVersion = 0;
     private generatedInput: ScrambleInput = null;
     private generatedLeagueId: number = null;
+    private generatedPriorities?: DrawPriorities;
+    private directPrioritySelection?: { league: number; source: 'stored' | 'standings'; ids: number[] };
     @Input() nightStep = 0;
     @Input() nightDate = '';
     private readonly nightHttp = inject(HttpClient);
@@ -126,6 +129,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
     nightTopSource: 'stored' | 'standings' = 'stored';
     nightPrioritiesBusy = false;
     nightAppliedTopSource?: 'stored' | 'standings';
+    private nightAppliedTopIds?: number[];
     nightPrioritiesFeedback = '';
     private nightParticipantsEstablished = false;
     private nightReviewedAttendance?: number[];
@@ -432,6 +436,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
                 low: !!player.isLowPlayer, bye: !!player.isByePlayer})).filter(player =>
                     this.selectedList.some(selected => selected.id === player.id)),
             top: this.displayTopPlayers.map(player => player.id), low: this.displayLowPlayers.map(player => player.id),
+            appliedTopIds: this.nightAppliedTopIds,
             history: this.listOfScrambleNumbers.slice(), prioritize: this.prioritizePreviousTeammates,
             fallback: this.allowMinimumRepeats, random: this.completeRandom, lockResults: this.lockedResults, rounds: this.selectedRounds, topSource: this.nightAppliedTopSource ?? 'stored', maximumCourts: this.nightMaximumCourts, targetPlaying: this.nightTargetPlaying, noByes: this.nightNoByes, participantsEstablished: this.nightParticipantsEstablished, appliedTopSource: this.nightAppliedTopSource, reviewedAttendance: this.nightReviewedAttendance, excludedFromDraw: [...this.nightDrawExclusions].sort((a,b) => a-b), managedDirect: this.nightManagedDirect || undefined, additionalDrawAfter: this.nightAdditionalDrawAfter };
     }
@@ -444,6 +449,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.nightDrawExclusions = new Set(settings.excludedFromDraw ?? settings.reviewedAttendance?.filter(id => !selectedIds.has(id)));
         this.nightParticipantsEstablished = settings.participantsEstablished ?? settings.players.length > 0;
         this.nightAppliedTopSource = settings.appliedTopSource;
+        this.nightAppliedTopIds = settings.appliedTopIds;
         this.nightTopSource = settings.appliedTopSource ?? settings.topSource ?? 'stored';
         this.nightMaximumCourts = settings.maximumCourts ?? null;
         this.teamConfigurationMode = settings.mode;
@@ -772,6 +778,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.displayLowPlayers = this.displayLowPlayers.filter(player => !ids.has(player.id));
             this.totalLowPlayers = this.totalLowPlayers.filter(player => !ids.has(player.id));
             this.nightAppliedTopSource = source;
+            this.nightAppliedTopIds = top.map(player => player.id);
             this.updateSelectedList();
             if (!await this.saveNightTopPlayers()) {
                 this.restoreNightSettings(previous);
@@ -1046,8 +1053,26 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             const draft = watch ? buildScrambleDraft(teams.map(team => ({id: team.sortingId, playerIds: team.players.map(p => p.id)})),
                 result.byes.map(player => player.id), selected.map(player => ({ id: player.id, name: this.generationPlayerName(player.id), gender: player.gender, isMale: player.isMale })), topIds, lowIds) : undefined;
             let number=0;
+            const roster = new Set(selected.map(p => p.id));
+            const selectedTop = topIds.filter(id => roster.has(id));
+            const direct = this.directPrioritySelection;
+            const applied = this.usesNightWorkflow && this.nightAppliedTopSource
+                ? { source: this.nightAppliedTopSource, ids: this.nightAppliedTopIds }
+                : direct?.league === leagueId ? direct : undefined;
+            let source: DrawPriorities['source'] = 'manual';
+            if (applied) {
+                if (!applied.ids) source = 'unknown';
+                else if (applied.ids.length === selectedTop.length && applied.ids.every((id,i)=>id===selectedTop[i]))
+                    source = applied.source;
+                else source = applied.source === 'stored' ? 'stored with edits' : 'standings with edits';
+            }
+            const priorities: DrawPriorities = { mode: input.mode, source,
+                selectedTop, selectedLow: lowIds.filter(id => roster.has(id)),
+                retainedTop: result.retainedTopIds.slice(), demotedTop: result.demotedTopIds.slice() };
             if(this.isActionAllowed && !this.usesNightWorkflow){
                 const body:KingQueenTeamsResponse={kingQueenTeams:teams.map(team=>({kingQueenTeam:{id:0,leagueID:0,dateOfTeam:new Date(),kingQueenPlayers:[],scrambleNumber:0,scrambleWithScoresToBeSaved:false,kingQueenRoundScores:[]},players:team.players})),byePlayers:[]};
+                body.priorities = priorities;
+                body.byePlayers = selected.filter(player => player.isByePlayer);
                 const created=await this.playerService.generateScramble(leagueName,body).toPromise();
                 if(!created||created.length!==teams.length||created.some(t=>!t||!(t.id>0))||new Set(created.map(t=>t.id)).size!==teams.length||created.some(t=>t.scrambleNumber!==created[0].scrambleNumber))throw new Error('The server did not confirm the complete scramble. Previous results are unchanged.');
                 if(version!==this.generationVersion||this.leagueId!==leagueId)return;
@@ -1061,6 +1086,7 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.listOfTeams=teams;this.byePlayers=result.byes.map(p=>selected.find(original=>original.id===p.id));this.teamCount=teams.length;this.scrambleNumber=number;
             this.topPlayerCount=result.retainedTopIds.length;this.lowPlayerCount=lowIds.filter(id=>topIds.indexOf(id)<0).length;this.generationResult=result;this.generatedInput=input;this.generatedLeagueId=leagueId;
             this.generatedConfiguration = this.updateConfigurationSignature();
+            this.generatedPriorities = priorities;
             this.locked=this.lockedResults;this.resultsCollapsed=false;this.generationFeedback='';
             if(!this.isActionAllowed)this.generationFeedback='Preview only. Saving requires management access to this league.';
             this.announceGeneratedScramble();
@@ -2854,6 +2880,8 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
             this.selectedList.concat(this.malePlayers1,this.femalePlayers1).forEach(p=>p.isTopPlayer=false);
             this.totalTopPlayers=[];this.displayTopPlayers=[];
             retained.forEach(p=>this.addPlayerToTopPlayerList(this.selectedList.find(player=>player.id===p.id)));
+            this.directPrioritySelection = { league, source: maleStandingsOnly ? 'standings' : 'stored',
+                ids: retained.map(player => player.id) };
             this.applyClicked=true;
         }catch(error){this.showSnackBar('Top player priorities could not be applied. Selections are unchanged.',true);}
     }
@@ -4355,9 +4383,14 @@ export class ScramblerComponent implements OnInit, OnChanges, OnDestroy {
         this.teamSaveFeedback = 'Saving teams...';
         try {
             if (this.usesNightWorkflow) {
+                const teams = submittedTeams.map(team=>team.players.map(player=>player.id));
+                const originalTeams = this.generationResult && submittedTeams.map(team =>
+                    this.generationResult.teams[team.sortingId-1].map(player=>player.id));
                 const response = await firstValueFrom(this.nightHttp.post<{scrambleNumber:number; teamIds:number[]; version:string}>(
                     this.nightDrawContext.url + '/scrambles', {requestId:this.nightDrawRequestId, version:this.nightDrawContext.version,
-                    expectedRounds:this.selectedRounds, teams:submittedTeams.map(team=>team.players.map(player=>player.id)),
+                    priorities:this.generationResult ? this.generatedPriorities : undefined,
+                    expectedRounds:this.selectedRounds, teams,
+                    originalTeams:originalTeams && JSON.stringify(originalTeams)!==JSON.stringify(teams) ? originalTeams : undefined,
                     byes:this.byePlayers.map(player=>player.id), avoidScrambles:this.listOfScrambleNumbers,
                     allowRepeats:!!this.generationResult?.repeatedPairs.length, fromManagement:!!this.managementNight}));
                 this.scrambleNumber = response.scrambleNumber;

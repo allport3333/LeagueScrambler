@@ -202,6 +202,7 @@ static class PipelineChecks
             await Poll();Test(await Published()==checkpoint,"unrelated account change does not schedule a fit");
             await GenderStandingsChecks.Run(db,admin);
             await RotatingCoverageChecks.Run(db,ids,day,worker);
+            await KingQueenPriorityChecks.Run(db,ids);
             await Poll();
             var current=await Published();
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE WsrRun SET Parameters=JSON_MODIFY(Parameters,'$.sourceVersion',NULL) WHERE Id={current}");

@@ -122,7 +122,9 @@ namespace Allport_s_League_Scrambler.Controllers
                       AND NOT EXISTS (
                           SELECT 1 FROM (VALUES
                               (N'LeagueType',N'ByeRounds',N'LeagueID'),
+                              (N'LeagueType',N'EventFacility',N'LeagueId'),
                               (N'LeagueType',N'KingQueenTopPlayer',N'LeagueId'),
+                              (N'LeagueType',N'KingQueenPriorityHistory',N'LeagueId'),
                               (N'LeagueType',N'LeagueSettings',N'LeagueId'),
                               (N'LeagueType',N'PlayerSignIn',N'LeagueId'),
                               (N'LeagueType',N'UserLeague',N'LeagueTypeId'),

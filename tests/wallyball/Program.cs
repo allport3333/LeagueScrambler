@@ -2,7 +2,8 @@ using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Services.Wallyball;
 using Microsoft.EntityFrameworkCore;
 
-if(args.Length==2 && args[0]=="--audit-input") await AuditInput.Write(args[1]);
+if(args.Contains("--top-balancing")) TopBalancingChecks.Run();
+else if(args.Length==2 && args[0]=="--audit-input") await AuditInput.Write(args[1]);
 else if(args.Length==2 && args[0]=="--rotating-coverage") await RotatingDevelopmentAudit.Run(int.Parse(args[1]));
 else if(args.Length==2 && args[0]=="--audit-simulations") AuditSimulations.Write(args[1]);
 else if(args.Contains("--initial-browser")) await PipelineChecks.Run(true);

@@ -24,10 +24,11 @@ withPickupTestHost(async (origin,restart)=>{
         const api='/api/wallyball-standings';
         const get=async u=>{const r=await ctx.request.get(origin+u);assert(r.ok(),(await r.text()).slice(0,800));return r.json();};
         const post=async (u,data)=>{const r=await ctx.request.post(origin+u,{data});assert(r.ok(),(await r.text()).slice(0,800));return r;};
-        for(const url of ['/status','/players?run=1','/players/1?run=1','/players/1/games?run=1','/issues?run=1'])
+        for(const url of ['/status','/players?run=1','/players/1?run=1','/players/1/games?run=1','/issues?run=1','/king-queen/1/1/priorities'])
             assert.equal((await ctx.request.get(origin+api+url)).status(),401);
         await post('/api/login/register',{email,password,firstName:'Standings',lastName:tag});
         assert.equal((await ctx.request.get(origin+api+'/status')).status(),403);
+        assert.equal((await ctx.request.get(origin+api+'/king-queen/1/1/priorities')).status(),403);
         assert.equal((await ctx.request.get(origin+api+'/players?run=1&gender=Female')).status(),403);
         assert.equal((await ctx.request.post(origin+api+'/initial',{data:{}})).status(),403);
         sql("UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='"+email+"'");
@@ -195,6 +196,13 @@ withPickupTestHost(async (origin,restart)=>{
         }
         await page.getByRole('img',{name:'Rating history'}).screenshot({path:path.join(shots,'peak-chart.png')});
         const game=await get(api+'/players/'+ids[0]+'/games?run='+run);
+        const example=page.locator('article').filter({hasText:title}).first();
+        await example.getByText('Draw priorities',{exact:true}).click();
+        await expect(example).toContainText('Unresolved. This scramble has no verified record');
+        for(const width of [390,1440]){
+            await page.setViewportSize({width,height:900});
+            await example.screenshot({path:path.join(shots,'draw-priorities-'+width+'.png')});
+        }
         assert.equal(game.count,30);assert.equal(Object.keys(game.names).length,8);
         const other=await ctx.newPage();await other.goto(origin+'/overall-wallyball-standings');
         await expect(other.getByRole('heading',{name:'Current Skill rankings'})).toBeVisible({timeout:18000});

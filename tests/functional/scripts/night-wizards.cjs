@@ -195,6 +195,10 @@ withPickupTestHost(async origin => {
         await expect(button('Print Matchups')).toBeEnabled();
         const first = await json(api('get',kqRoot+'/'+today+'/scrambles'));
         assert.equal(first.length,1);
+        const prioritiesUrl = number => '/api/wallyball-standings/king-queen/'+league.id+'/'+number+'/priorities';
+        const originalPriorities = await json(api('get', prioritiesUrl(first[0].scrambleNumber)));
+        assert.equal(originalPriorities.evidence, 'Explicitly saved');
+        assert.deepEqual(originalPriorities.generation.teams.map(t=>t.teamId),originalPriorities.teams.map(t=>t.teamId));
         await button('Continue to Scores').click(); await step(8);
         const rounds=page.locator('.desktop-round-input');
         await expect(rounds).toHaveCount(10);
@@ -277,6 +281,14 @@ withPickupTestHost(async origin => {
         assert.ok(response.ok(),await response.text());
         const duplicate=await json(api('post',kqRoot+'/'+today+'/scrambles',response.request().postDataJSON()));
         assert.equal(duplicate.scrambleNumber,(await response.json()).scrambleNumber);
+        const submitted = response.request().postDataJSON().priorities;
+        const nextPriorities = await json(api('get', prioritiesUrl(duplicate.scrambleNumber)));
+        for (const key of ['retainedTop','demotedTop','selectedTop','selectedLow','source','mode'])
+            assert.deepEqual(nextPriorities.generation[key], submitted[key]);
+        const reviewedAgain=await json(api('get', prioritiesUrl(first[0].scrambleNumber)));
+        assert.deepEqual(reviewedAgain.generation, originalPriorities.generation);
+        assert.deepEqual(reviewedAgain.teams.flatMap(t=>t.seats.map(p=>p.designatedTop)),
+            originalPriorities.teams.flatMap(t=>t.seats.map(p=>p.designatedTop)));
         await expect(button('Continue to Scores')).toBeEnabled();
         await expect(button('Regenerate')).toHaveCount(0);
         await expect(button('Print Matchups')).toBeEnabled();
@@ -1273,6 +1285,25 @@ withPickupTestHost(async origin => {
         await button('Start Night').click();
         await expect(nightStatus).toContainText('In Progress');
         assert.equal((await json(api('get',sharedApi))).length,4);
+        // Direct Management creates stable team IDs before finalizing its saved lineup.
+        const directPath='/api/ScrambleData/';
+        const drawBody={kingQueenTeams:[members.slice(0,2),members.slice(2,4)].map(ids=>({
+            kingQueenTeam:{id:0},players:ids.map(id=>({id}))})),byePlayers:[],
+            priorities:{mode:'balanced',source:'manual',selectedTop:[members[0],members[2],members[1]],
+                retainedTop:[members[0],members[2]],demotedTop:[members[1]],selectedLow:[]}};
+        const directTeams=await json(api('post',directPath+'GenerateScramble/Nightly-'+token,drawBody));
+        const directReview=prioritiesUrl(directTeams[0].scrambleNumber);
+        const generated=await json(api('get',directReview));
+        drawBody.kingQueenTeams.forEach((t,i)=>t.kingQueenTeam=directTeams[i]);
+        await json(api('post',directPath+'SaveKingQueenTeams/Nightly-'+token,drawBody));
+        const [left,right]=drawBody.kingQueenTeams;
+        [left.players[0],right.players[1]]=[right.players[1],left.players[0]];
+        await json(api('post',directPath+'SaveKingQueenTeams/Nightly-'+token,drawBody));
+        const edited=await json(api('get',directReview));
+        assert.deepEqual(edited.generation,generated.generation);
+        const moved=edited.teams[1].seats.find(p=>p.playerId===members[0]);
+        assert.equal(moved.originalTeamId,directTeams[0].id);
+        assert.equal(moved.designatedTop,true);
         const guest=await browser.newContext({ignoreHTTPSErrors:true});
         assert.ok([401,403].includes((await guest.request.get(origin+kqRoot)).status()));
         assert.ok([401,403].includes((await guest.request.get(origin+teamRoot)).status()));

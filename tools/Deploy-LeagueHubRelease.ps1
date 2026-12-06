@@ -159,6 +159,7 @@ SELECT name FROM (VALUES
    OR COL_LENGTH('dbo.PickupGameSet','RemovedUtc') IS NULL OR COL_LENGTH('dbo.PickupGameSet','RemovedBy') IS NULL
    OR COL_LENGTH('dbo.PickupRegistration','AttendanceTouched') IS NULL THEN 1 ELSE 0 END),
  ('023-PickupSeriesPlayerVisibility.sql',CASE WHEN COL_LENGTH('dbo.PickupSeriesPlayer','HiddenFromDefaultSignIn') IS NULL THEN 1 ELSE 0 END),
+ ('024-KingQueenPriorityHistory.sql',CASE WHEN OBJECT_ID('dbo.KingQueenPriorityHistory','U') IS NULL THEN 1 ELSE 0 END),
  ('002-team-score-corrections.sql',CASE WHEN COL_LENGTH('dbo.LeagueTeamScore','GameNumber') IS NULL
    OR COL_LENGTH('dbo.LeagueTeamScore','CorrectionVersion') IS NULL OR OBJECT_ID('dbo.LeagueTeamScoreCorrection','U') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
@@ -176,7 +177,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[0-3])-|002-team-score-corrections\.sql$)' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[0-4])-|002-team-score-corrections\.sql$)' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $ratingPublicationReady = @"
 (OBJECT_ID(N'dbo.WsrSportReview',N'U') IS NOT NULL AND OBJECT_ID(N'dbo.WsrPublication',N'U') IS NOT NULL

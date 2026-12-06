@@ -8,5 +8,6 @@ namespace Allport_s_League_Scrambler.Models
     {
         public List<KingQueenTeamWithPlayers> KingQueenTeams { get; set; }
         public List<Player> ByePlayers { get; set; }
+        public KingQueenDrawPriorities Priorities { get; set; }
     }
 }

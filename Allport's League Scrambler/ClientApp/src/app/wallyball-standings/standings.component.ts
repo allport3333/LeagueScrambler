@@ -29,6 +29,10 @@ interface Game { id: string; date: string; event: {name: string; format: string}
 interface Page<T> { count: number; rows: T[]; }
 interface Rankings extends Page<Standing & { position: number | null }> { gender: string; sort: string; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
+interface DrawReview {
+    evidence: string;
+    generation: { mode: string; source: string; retainedTop: number[] } | null;
+}
 interface Issue { source: string; event: string; format: string; reason: string; }
 interface Status { conservativeOfficialRanks: boolean; activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
     sourceVersion?: string; summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
@@ -47,6 +51,7 @@ export class StandingsComponent implements OnInit, OnDestroy {
     readonly axes: HistoryAxis[]=['Playing Dates','Calendar Time'];
     axis: HistoryAxis='Playing Dates';
     inspectedDate='';
+    drawReviews = new Map<string, DrawReview | 'loading' | 'error'>();
     private subscription?: Subscription;
     private timer?: ReturnType<typeof setInterval>;
     private debounce?: ReturnType<typeof setTimeout>;
@@ -119,6 +124,22 @@ export class StandingsComponent implements OnInit, OnDestroy {
         finally {if(n===this.sequence){this.loading=false;this.updating=false;this.change.markForCheck();}}
     }
     people(ids:number[]) {return ids.map(id=>this.games?.names[id]??String(id)).join(', ');}
+    drawPath(game:Game) {
+        const match = game.event.format === 'King Queen' && /^draw\/(\d+)\/(\d+)\//.exec(game.id);
+        return match ? '/king-queen/'+match[1]+'/'+match[2]+'/priorities' : '';
+    }
+    async reviewDraw(path:string) {
+        const previous = this.drawReviews.get(path);
+        if (previous && previous !== 'error') return;
+        this.drawReviews.set(path,'loading');
+        try { this.drawReviews.set(path,await this.get<DrawReview>(path)); }
+        catch { this.drawReviews.set(path,'error'); }
+        this.change.markForCheck();
+    }
+    matchupTops(review:DrawReview,game:Game) {
+        const players = [...game.a,...game.b];
+        return this.people(review.generation.retainedTop.filter(id=>players.includes(id))) || 'None';
+    }
     inspect(points:{x:number;date:string}[],event:PointerEvent) {
         const box=(event.currentTarget as SVGSVGElement).getBoundingClientRect();
         const x=100*(event.clientX-box.left)/box.width;
