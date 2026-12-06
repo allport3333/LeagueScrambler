@@ -58,6 +58,16 @@ public sealed partial class RatingSources
             var item = evidence.Event("archive/"+archive.Slug,archive.Name,"Historical imports",null);
             evidence.Issues.Add((item,item.Id,"Aggregate archive without individual game assignments and scores"));
         }
+        var seeds=(await db.LeagueSettings.AsNoTracking().Where(s=>s.SettingName=="developmentSeedOwner")
+            .Select(s=>s.LeagueId).ToListAsync()).Select(id=>"league/"+id).ToHashSet();
+        for(int i=0;i<evidence.Games.Count;i++)
+        {
+            var g=evidence.Games[i];
+            string issue=seeds.Contains(g.Event.Id)?"Development seed fixture":
+                System.Text.RegularExpressions.Regex.IsMatch(g.Event.Name,@"\btest\b",System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                    ?"Competition provenance needs review (test-labelled event)":null;
+            if(issue!=null) evidence.Games[i]=g with { Issues=g.Issues.Append(issue).ToArray() };
+        }
         return evidence;
     }
     private sealed record Archive(string Slug,string Name);

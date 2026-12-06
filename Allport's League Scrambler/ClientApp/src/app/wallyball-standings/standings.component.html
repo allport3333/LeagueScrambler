@@ -1,0 +1,78 @@
+<main>
+  <nav><a routerLink="/administration">Administration</a> / <a [routerLink]="base">Overall Wallyball Standings</a></nav>
+  @if (loading) { <div class="wheel" role="status" aria-label="Loading standings"></div> }
+  @else if (error) { <p role="alert">{{error}} <button (click)="load()">Retry</button></p> }
+  @else if (status) {
+    <header><div><h1>{{ playerId && selected ? selected.standing.name : 'Overall Wallyball Standings' }}</h1>
+      <p>Wallyball Skill Rating <span>· {{status.algorithm || 'Awaiting first calculation'}}</span></p></div>
+      @if (!playerId) {<button (click)="recalculate()" [disabled]="busy">Recalculate Ratings</button>}
+    </header>
+    @if (!playerId) {
+      <p class="fresh" role="status">{{status.freshness}} @if(status.publishedUtc){ · Published {{status.publishedUtc | date:'medium'}} UTC}
+      @if(status.lastCheckedUtc){ · Source checked {{status.lastCheckedUtc | date:'shortTime'}} UTC} {{status.failure}}</p>
+    }
+    <div class="modes" aria-label="Rating model">
+      @for(m of modes;track m){<button [attr.aria-pressed]="model===m" (click)="mode(m)">{{m==='Current'?'Current Skill':'All Time Career'}}</button>}
+    </div>
+    @if (!status.publishedRun) {<p>The first calculation has not published standings yet.</p>}
+    @else if (!playerId && summary) {
+      <p class="summary"><b>{{summary.rated}} rated players</b> · {{summary.established}} established · {{summary.provisional}} provisional · {{summary.unrated}} unrated · {{summary.eligible}} eligible games · {{summary.excluded}} excluded</p>
+      <section><h2>{{model==='Current'?'Current Skill':'All Time Career'}} rankings</h2>
+        <p>Official rank uses rating minus one standard deviation within each connected pool.
+          {{model==='Current'?'Established players active within 24 months qualify.':'Established players qualify across their entire careers.'}}</p>
+        <div class="filters">
+          <label>Player search<input type="search" [(ngModel)]="search" (ngModelChange)="find()"></label>
+          <label>Reliability<select [(ngModel)]="reliability" (change)="filter()">@for(v of ['Rated','Established','Provisional','Unrated','All'];track v){<option>{{v}}</option>}</select></label>
+          <label>Activity<select [(ngModel)]="activity" (change)="filter()">@for(v of ['All','Active','Inactive'];track v){<option>{{v}}</option>}</select></label>
+          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option>Rank</option><option>Rating</option><option>Games</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
+        </div>
+        <div class="scroll"><table><thead><tr><th>Rank</th><th>Player</th><th>WSR</th><th>Reliability</th><th>Games</th><th>Win %</th><th>Avg margin</th><th>Last played</th><th>Trend</th></tr></thead>
+          <tbody>@for(p of rows?.rows;track p.id){<tr><td>{{p.rank??'—'}} @if(summary.pools>1 && p.pool){<small>Pool {{p.pool}}</small>}</td>
+            <td><a [routerLink]="[base,p.id]">{{p.name}}</a></td><td><strong>{{(p.rating|number:'1.0-0')??'—'}}</strong></td>
+            <td>{{p.reliability}} @if(p.rating!==null){<small>SD {{p.deviation|number:'1.0-0'}} · {{p.active?'Active':'Inactive'}}</small>}</td>
+            <td>{{p.games}}</td><td>{{p.winPercent|number:'1.0-1'}}</td><td>{{p.margin|number:'1.0-1'}}</td><td>{{p.lastPlayed??'—'}}</td><td>{{p.trend|number:'1.0-1'}}</td></tr>}
+            @empty {<tr><td colspan="9">No players match these filters.</td></tr>}</tbody></table></div>
+        <div class="pager"><button [disabled]="page===1" (click)="page=page-1;load()">Previous</button>{{rows?.count}} players · Page {{page}}
+          <button [disabled]="page*50 >= (rows?.count??0)" (click)="page=page+1;load()">Next</button></div>
+      </section>
+      <section><button class="heading" [attr.aria-expanded]="coverage" (click)="coverage=!coverage;load()">Rating Data Coverage {{coverage?'−':'+'}}</button>
+      @if(coverage){<p>Unpaired records and aggregate imports are counted separately from individual games. Combined leagues are a subset.</p>
+        <div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Games</th><th>Both scores</th><th>Opponents</th><th>Lineups</th><th>Wallyball</th><th>Eligible</th><th>Excluded</th><th>People</th><th>Eligible dates</th><th>Other records</th></tr></thead><tbody>
+          @for(c of status.coverage;track c.format){<tr><td>{{c.format}}</td><td>{{c.events}}</td><td>{{c.games}}</td><td>{{c.bothScores}}</td><td>{{c.opponents}}</td><td>{{c.participants}}</td><td>{{c.sport}}</td><td>{{c.eligible}}</td><td>{{c.excluded}}</td><td>{{c.players}}</td><td>{{c.first??'—'}} {{c.last}}</td><td>{{c.unpairedSources}}</td></tr>}
+        </tbody></table></div>
+        <h3>Source issues</h3><label>Competition format<select [(ngModel)]="issueFormat" (change)="issuePage=1;load()"><option value="">All formats</option>
+          @for(c of status.coverage;track c.format){@if(!c.format.includes('subset')){<option>{{c.format}}</option>}}</select></label>
+        <ul>@for(i of issues?.rows;track $index){<li>{{i.event}} · {{i.reason}} <small>{{i.source}}</small></li>}</ul>
+        <div class="pager"><button [disabled]="issuePage===1" (click)="issuePage=issuePage-1;load()">Previous issues</button>{{issues?.count}} issues · Page {{issuePage}}
+          <button [disabled]="issuePage*50 >= (issues?.count??0)" (click)="issuePage=issuePage+1;load()">Next issues</button></div>
+      }</section>
+    }
+    @else if(selected;as d){
+      <div class="comparison">@for(item of details;track item.standing.model){<section><h2>{{item.standing.model==='Current'?'Current Skill':'All Time Career'}}</h2>
+        <strong>{{(item.standing.rating|number:'1.0-0')??'Unrated'}}</strong> · {{item.standing.reliability}}
+        @if(item.standing.rating!==null){<p>SD {{item.standing.deviation|number:'1.0-1'}} · Ranking value {{item.standing.rankingValue|number:'1.0-1'}} · Pool {{item.standing.pool}} · Rank {{item.standing.rank??'—'}}</p>}
+        @if(item.standing.reasons.length){<small>{{item.standing.reasons.join(' · ')}}</small>}</section>}</div>
+      <section><h2>Verified performance</h2><p>{{d.standing.games}} games · {{d.standing.wins}} wins · {{d.standing.losses}} losses · {{d.standing.ties}} ties · {{d.standing.winPercent|number:'1.0-1'}}% wins</p>
+        <p>Team points {{d.standing.pointsFor}} for / {{d.standing.pointsAgainst}} against · Average margin {{d.standing.margin|number:'1.0-1'}} · Last played {{d.standing.lastPlayed??'—'}} · Peak current WSR {{(peak|number:'1.0-0')??'—'}}</p>
+        @if(d.formats.length){<div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Games</th><th>W–L–T</th><th>Win %</th><th>Points for / against</th><th>Avg margin</th></tr></thead><tbody>
+          @for(f of d.formats;track f.format){<tr><td>{{f.format}}</td><td>{{f.events}}</td><td>{{f.games}}</td><td>{{f.wins}}–{{f.losses}}–{{f.ties}}</td><td>{{100*f.wins/f.games|number:'1.0-1'}}</td><td>{{f.pointsFor}} / {{f.pointsAgainst}}</td><td>{{(f.pointsFor-f.pointsAgainst)/f.games|number:'1.0-1'}}</td></tr>}</tbody></table></div>}
+      </section>
+      @if(d.history.length){<section><h2>Rating history</h2><p>{{model==='Current'?'Day-end skill estimates, including uncertainty growth during inactivity.':'Independent career fits through each displayed cutoff.'}}</p>
+        @let points=chart(d.history);
+        <svg viewBox="0 0 600 120" role="img" aria-label="Rating history"><polyline [attr.points]="line(points)" fill="none" stroke="currentColor" stroke-width="2"/>
+          @for(p of points;track p.date){<circle [attr.cx]="p.x" [attr.cy]="p.y" r="3"><title>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</title></circle>}</svg>
+        <div class="axis"><span>{{points[0].date}}</span><span>{{points[points.length-1].date}}</span></div>
+        <details><summary>History values</summary><ul>@for(p of d.history; track p.date){<li>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</li>}</ul></details>
+      </section>}
+      @if(d.standing.games){<section><h2>Game evidence</h2><p>Filters apply to the game list. Ratings use all eligible formats.</p>
+        <div class="filters"><label>Format<select [(ngModel)]="format" (change)="gamePage=1;load()"><option value="">All formats</option>@for(f of d.formats;track f.format){<option>{{f.format}}</option>}</select></label>
+          <label>From<input type="date" [(ngModel)]="from" (change)="gamePage=1;load()"></label><label>Through<input type="date" [(ngModel)]="to" (change)="gamePage=1;load()"></label></div>
+        @for(g of games?.rows;track g.id){<article><b>{{g.event.name}}</b> · {{g.date}} · {{g.event.format}}
+          <p>{{people(g.a)}} <b>{{g.scoreA}} – {{g.scoreB}}</b> {{people(g.b)}}</p>
+          <small>First side pregame win expectation {{100*g.prediction.expected|number:'1.0-1'}}% · {{g.prediction.actual===1?'Won':g.prediction.actual===0?'Lost':'Tied'}} · Evidence weight {{g.prediction.weight|number:'1.2-2'}} · {{g.id}}</small></article>}
+        @empty {<p>No games match these filters.</p>}
+        <div class="pager"><button [disabled]="gamePage===1" (click)="gamePage=gamePage-1;load()">Previous games</button>{{games?.count}} games · Page {{gamePage}}<button [disabled]="gamePage*25 >= (games?.count??0)" (click)="gamePage=gamePage+1;load()">Next games</button></div>
+      </section>}
+    }
+  }
+</main>

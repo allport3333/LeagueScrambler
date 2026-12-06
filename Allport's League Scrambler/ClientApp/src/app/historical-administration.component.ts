@@ -7,6 +7,7 @@ export interface HistoricalTools {
     classifications: boolean;
     events: boolean;
     seasons: boolean;
+    ratings?: boolean;
 }
 
 export const historicalAdministration = '/api/historical-administration';
@@ -60,6 +61,8 @@ export const resolveHistoricalTools: ResolveFn<HistoricalTools> = route => {
 export class HistoricalAdministrationComponent {
     readonly access = inject(ActivatedRoute).snapshot.data['tools'] as HistoricalTools;
     readonly tools = [
+        { key: 'ratings', name: 'Overall Wallyball Standings', route: '/overall-wallyball-standings',
+            description: 'Compare current skill and career performance across verified Wallyball games.' },
         { key: 'classifications', name: 'Review Legacy Event Types', route: '/legacy-event-classification',
             description: 'Review and correct how older leagues, tournaments, and pickup events are classified.' },
         { key: 'events', name: 'Historical Event Review', route: '/historical-event-review',

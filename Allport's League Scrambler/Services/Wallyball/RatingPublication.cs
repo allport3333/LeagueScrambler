@@ -1,0 +1,83 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Allport_s_League_Scrambler.Services.Wallyball;
+
+public sealed record PlayerStanding(int Id,string Name,string Model,double? Rating,double? Deviation,double? RankingValue,
+    int? Rank,int? Pool,string Reliability,string[] Reasons,bool Active,bool Recent,int Games,int Wins,int Losses,int Ties,
+    long PointsFor,long PointsAgainst,double? WinPercent,double? Margin,DateOnly? LastPlayed,int Days,int Opponents,int Teammates,double? Trend);
+public sealed record FormatLine(string Format,int Games,int Wins,int Losses,int Ties,long PointsFor,long PointsAgainst,int Events);
+public sealed record PlayerResult(PlayerStanding Standing,SkillPoint[] History,FormatLine[] Formats);
+public sealed record CoverageLine(string Format,int Events,int Games,int BothScores,int Opponents,int Participants,int Sport,
+    int Eligible,int Excluded,int Players,DateOnly? First,DateOnly? Last,int UnpairedSources,Dictionary<string,int> Reasons);
+public sealed record EvidenceIssue(string Source,string Event,string Format,string Reason);
+public sealed record Publication(List<PlayerResult> Players,CoverageLine[] Coverage,EvidenceIssue[] Issues,SkillFit Fit);
+
+public static class RatingPublication
+{
+    public static Publication Build(RatingEvidence evidence,RatingParameters config)
+    {
+        var games=evidence.Games.Where(g=>g.Eligible).ToArray();
+        var fit=SkillModels.Fit(games,evidence.Cutoff,config);
+        var output=new List<PlayerResult>();
+        var byPlayer=games.SelectMany(g=>g.A.Concat(g.B).Select(id=>(id,g))).ToLookup(row=>row.id,row=>row.g);
+        foreach(var (id,name) in evidence.Players)
+        {
+            var played=byPlayer[id].ToArray();
+            var lines=played.GroupBy(g=>g.Event.Format).OrderBy(g=>g.Key).Select(group=>
+            {
+                var scores=group.Select(g=>g.A.Contains(id)?(x:g.ScoreA.Value,y:g.ScoreB.Value):(x:g.ScoreB.Value,y:g.ScoreA.Value)).ToArray();
+                return new FormatLine(group.Key,scores.Length,scores.Count(s=>s.x>s.y),scores.Count(s=>s.x<s.y),scores.Count(s=>s.x==s.y),
+                    scores.Sum(s=>(long)s.x),scores.Sum(s=>(long)s.y),group.Select(g=>g.Event.Id).Distinct().Count());
+            }).ToArray();
+            var dates=played.Select(g=>g.Date).Distinct().Order().ToArray();
+            DateOnly? last=dates.Length==0?null:dates[^1];
+            var opponents=played.SelectMany(g=>g.A.Contains(id)?g.B:g.A).Distinct().Count();
+            var teammates=played.SelectMany(g=>g.A.Contains(id)?g.A:g.B).Where(p=>p!=id).Distinct().Count();
+            bool active=last>=evidence.Cutoff.AddMonths(-config.ActiveMonths),recent=last>=evidence.Cutoff.AddDays(-90);
+            int wins=lines.Sum(f=>f.Wins);long pf=lines.Sum(f=>f.PointsFor),pa=lines.Sum(f=>f.PointsAgainst);
+            foreach(var model in new[]{"Current","Career"})
+            {
+                var history=(model=="Current"?fit.Current:fit.Career).GetValueOrDefault(id)?.ToArray()??[];
+                var value=history.LastOrDefault();
+                var reasons=new List<string>();
+                if(played.Length<config.MinimumGames) reasons.Add($"Fewer than {config.MinimumGames} games");
+                if(dates.Length<config.MinimumDates) reasons.Add($"Fewer than {config.MinimumDates} dates");
+                if(opponents<config.MinimumOpponents) reasons.Add($"Fewer than {config.MinimumOpponents} opponents");
+                if(value?.Deviation>config.MaximumDeviation) reasons.Add("High model uncertainty");
+                string status=value==null?"Unrated":reasons.Count>0?"Provisional":"Established";
+                var standing=new PlayerStanding(id,name,model,value?.Rating,value?.Deviation,value?.Rating-value?.Deviation,null,
+                    value==null?null:fit.Pools[id],status,reasons.ToArray(),active,recent,played.Length,wins,lines.Sum(f=>f.Losses),
+                    lines.Sum(f=>f.Ties),pf,pa,played.Length==0?null:100d*wins/played.Length,played.Length==0?null:(double)(pf-pa)/played.Length,
+                    last,dates.Length,opponents,teammates,history.Length<2?null:value.Rating-history[^2].Rating);
+                output.Add(new(standing,history,lines));
+            }
+        }
+        foreach(var pool in output.Where(p=>p.Standing.Reliability=="Established" && (p.Standing.Model=="Career"||p.Standing.Active))
+            .GroupBy(p=>(p.Standing.Model,p.Standing.Pool)).ToArray())
+        {
+            int rank=1;
+            foreach(var p in pool.OrderByDescending(p=>p.Standing.RankingValue).ThenBy(p=>p.Standing.Id))
+                output[output.IndexOf(p)]=p with {Standing=p.Standing with {Rank=rank++}};
+        }
+        var issues=evidence.Issues.Select(i=>new EvidenceIssue(i.Source,i.Event.Name,i.Event.Format,i.Reason))
+            .Concat(evidence.Games.SelectMany(g=>g.Issues.Select(reason=>new EvidenceIssue(g.Id,g.Event.Name,g.Event.Format,reason))))
+            .OrderBy(i=>i.Source,StringComparer.Ordinal).ThenBy(i=>i.Reason,StringComparer.Ordinal).ToArray();
+        CoverageLine Coverage(string format,Func<RatingEvent,bool> include)
+        {
+            var rows=evidence.Games.Where(g=>include(g.Event)).ToArray();
+            var eligible=rows.Where(g=>g.Eligible).ToArray();
+            var sourceIssues=evidence.Issues.Where(i=>include(i.Event)).ToArray();
+            var reasons=rows.SelectMany(g=>g.Issues).Concat(sourceIssues.Select(i=>i.Reason)).CountBy(x=>x).ToDictionary();
+            return new(format,evidence.Events.Values.Where(include).Select(e=>e.Id).Distinct().Count(),rows.Length,
+                rows.Count(g=>g.ScoreA.HasValue&&g.ScoreB.HasValue),rows.Count(g=>g.Opponents),
+                rows.Count(g=>g.A.Length>0 && g.B.Length>0 && !g.Issues.Intersect(new[]{"Unlinked player","Unknown participation","Conflicting assignments","Substitute identity unverified"}).Any()),
+                rows.Count(g=>string.Equals(g.Event.Sport,"Wallyball",StringComparison.OrdinalIgnoreCase)),eligible.Length,rows.Length-eligible.Length,
+                eligible.SelectMany(g=>g.A.Concat(g.B)).Distinct().Count(),eligible.Min(g=>(DateOnly?)g.Date),eligible.Max(g=>(DateOnly?)g.Date),sourceIssues.Length,reasons);
+        }
+        var coverage=evidence.Events.Values.Select(e=>e.Format).Distinct().Order().Select(f=>Coverage(f,e=>e.Format==f))
+            .Append(Coverage("Combined leagues (subset)",e=>e.Combined)).ToArray();
+        return new(output,coverage,issues,fit);
+    }
+}

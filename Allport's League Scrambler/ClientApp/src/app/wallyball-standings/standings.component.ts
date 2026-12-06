@@ -1,0 +1,102 @@
+import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { firstValueFrom, Subscription } from 'rxjs';
+
+type Model = 'Current' | 'Career';
+interface Standing {
+    id: number; name: string; model: Model; rating: number | null; deviation: number; rank: number | null; pool: number;
+    rankingValue: number; reliability: string; reasons: string[]; active: boolean; recent: boolean; games: number; wins: number;
+    losses: number; ties: number; pointsFor: number; pointsAgainst: number; winPercent: number; margin: number; lastPlayed: string;
+    days: number; opponents: number; teammates: number; trend: number;
+}
+interface Point { date: string; rating: number; deviation: number; }
+interface FormatLine { format: string; games: number; wins: number; losses: number; ties: number; pointsFor: number; pointsAgainst: number; events: number; }
+interface Detail { standing: Standing; history: Point[]; formats: FormatLine[]; }
+interface Coverage { format: string; events: number; games: number; bothScores: number; opponents: number; participants: number;
+    sport: number; eligible: number; excluded: number; players: number; first: string; last: string; unpairedSources: number; reasons: Record<string,number>; }
+interface Game { id: string; date: string; event: {name: string; format: string}; a: number[]; b: number[]; scoreA: number; scoreB: number;
+    prediction: { expected: number; actual: number; weight: number }; }
+interface Page<T> { count: number; rows: T[]; }
+interface EvidencePage extends Page<Game> { names: Record<number,string>; }
+interface Issue { source: string; event: string; format: string; reason: string; }
+interface Status { publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string;
+    summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
+
+@Component({
+    imports: [CommonModule, FormsModule, RouterLink],
+    templateUrl: './standings.component.html', styleUrl: './standings.component.css'
+})
+export class StandingsComponent implements OnInit, OnDestroy {
+    private readonly http=inject(HttpClient);
+    private readonly route=inject(ActivatedRoute);
+    private readonly change=inject(ChangeDetectorRef);
+    readonly base='/overall-wallyball-standings';
+    readonly api='/api/wallyball-standings';
+    readonly modes: Model[]=['Current','Career'];
+    private subscription?: Subscription;
+    private timer?: ReturnType<typeof setInterval>;
+    private debounce?: ReturnType<typeof setTimeout>;
+    private sequence=0;
+    playerId=0; model: Model='Current'; search=''; reliability='Rated'; activity='All'; sort='Rank';
+    page=1; gamePage=1; issuePage=1; format=''; from=''; to='';
+    status?: Status; rows?: Page<Standing>; details: Detail[]=[]; games?: EvidencePage; issues?: Page<Issue>;
+    coverage=false; issueFormat=''; loading=true; updating=false; error=''; requesting=false;
+    get selected() { return this.details.find(d=>d.standing.model===this.model); }
+    get summary() { return this.status?.summary?.[this.model]; }
+    get busy() { return this.requesting || ['Calculating','Recalculation pending'].includes(this.status?.freshness??''); }
+    get peak() { const points=this.details.find(d=>d.standing.model==='Current')?.history??[]; return points.length?Math.max(...points.map(p=>p.rating)):null; }
+    ngOnInit() {
+        this.subscription=this.route.paramMap.subscribe(p=>{
+            this.playerId=Number(p.get('playerId')||0); this.gamePage=1;this.loading=true;void this.load();
+        });
+        this.timer=setInterval(()=>{ if (!this.loading && !this.updating && !this.error) void this.poll(); },5000);
+    }
+    ngOnDestroy() { this.sequence++;this.subscription?.unsubscribe();clearInterval(this.timer);clearTimeout(this.debounce); }
+    private get<T>(path:string,params: Record<string,string|number>={}) {
+        return firstValueFrom(this.http.get<T>(this.api+path,{params}));
+    }
+    mode(value:Model) { this.model=value;this.page=1;if(!this.playerId) void this.load(); }
+    filter() { this.page=1;void this.load(); }
+    find() {clearTimeout(this.debounce);this.debounce=setTimeout(()=>this.filter(),180);}
+    async poll() {
+        const n=this.sequence;
+        try { const s=await this.get<Status>('/status');if(n!==this.sequence)return;
+            if(s.publishedRun!==this.status?.publishedRun){await this.load();return;}
+            this.status=s;
+        } catch { if(n===this.sequence)this.error='Calculation status could not be loaded.'; }
+        this.change.markForCheck();
+    }
+    async recalculate() {
+        if(this.busy)return;
+        this.requesting=true;
+        try {await firstValueFrom(this.http.post(this.api+'/recalculate',{}));await this.poll();}
+        catch {this.error='The recalculation request could not be confirmed. Retry loading its status.';}
+        finally {this.requesting=false;this.change.markForCheck();}
+    }
+    async load() {
+        const n=++this.sequence; this.error=''; this.updating=true;
+        try {
+            const status=await this.get<Status>('/status');
+            const run=status.publishedRun;
+            const [rows,details,games,issues]=await Promise.all([
+                run&&!this.playerId?this.get<Page<Standing>>('/players',{run,model:this.model,search:this.search,reliability:this.reliability,activity:this.activity,sort:this.sort,page:this.page}):undefined,
+                run&&this.playerId?this.get<Detail[]>('/players/'+this.playerId,{run}):undefined,
+                run&&this.playerId?this.get<EvidencePage>('/players/'+this.playerId+'/games',{run,format:this.format,page:this.gamePage,...(this.from?{from:this.from}:{}),...(this.to?{to:this.to}:{})}):undefined,
+                run&&this.coverage?this.get<Page<Issue>>('/issues',{run,format:this.issueFormat,page:this.issuePage}):undefined
+            ]);
+            if(n===this.sequence){this.status=status;this.rows=rows;this.details=details??[];this.games=games;this.issues=issues;}
+        } catch {if(n===this.sequence)this.error='Could not load Wallyball standings. Check the selected filters and retry.';}
+        finally {if(n===this.sequence){this.loading=false;this.updating=false;this.change.markForCheck();}}
+    }
+    people(ids:number[]) {return ids.map(id=>this.games?.names[id]??String(id)).join(', ');}
+    chart(points:Point[]) {
+        if(!points.length)return [];
+        const times=points.map(p=>Date.parse(p.date));const min=Math.min(...points.map(p=>p.rating))-15;
+        const max=Math.max(...points.map(p=>p.rating))+15;
+        return points.map((p,i)=>({...p,x:12+576*(times[i]-times[0])/Math.max(1,times[times.length-1]-times[0]),y:105-95*(p.rating-min)/(max-min)}));
+    }
+    line(points:{x:number;y:number}[]) {return points.map(p=>p.x+','+p.y).join(' ');}
+}

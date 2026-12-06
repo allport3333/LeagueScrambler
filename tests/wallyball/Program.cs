@@ -2,7 +2,16 @@ using Allport_s_League_Scrambler.Data;
 using Allport_s_League_Scrambler.Services.Wallyball;
 using Microsoft.EntityFrameworkCore;
 
-if (args.Contains("--development-inventory"))
+if (args.Contains("--development-publish"))
+{
+    await using var db=new DataContext();
+    if(db.Database.GetDbConnection().Database!="LeagueScramblerDev" || db.Database.GetDbConnection().DataSource!="lpc:localhost")
+        throw new Exception("Expected verified local Development target.");
+    var worker=new RatingWorker(Microsoft.Extensions.Logging.Abstractions.NullLogger<RatingWorker>.Instance,
+        new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+    await worker.Check(CancellationToken.None);
+}
+else if (args.Contains("--development-inventory"))
 {
     await using var db = new DataContext();
     if (db.Database.GetDbConnection().Database != "LeagueScramblerDev")
@@ -22,6 +31,7 @@ if (args.Contains("--development-inventory"))
 }
 else
 {
+    ModelChecks.Run();
     var evidence=new RatingEvidence(new DateOnly(2026,12,5));
     evidence.Players.Add(1,"A"); evidence.Players.Add(2,"B");
     var item=evidence.Event("test","Test event","Pickup","Wallyball");

@@ -16,7 +16,7 @@ public sealed class HistoricalAdministrationController : ControllerBase
     public async Task<IActionResult> Tools()
     {
         if (!LeagueAccess.TryGetAccountId(User, out var account)) return Unauthorized();
-        if (User.IsInRole("Admin")) return Ok(new { classifications = true, events = true, seasons = true });
+        if (User.IsInRole("Admin")) return Ok(new { classifications = true, events = true, seasons = true, ratings = true });
 
         await using var db = new DataContext();
         var assigned = db.UserLeagues.Where(link => link.UserId == account).Select(link => link.LeagueTypeId);

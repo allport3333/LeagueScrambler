@@ -6,11 +6,11 @@ The original owner specification is in [SPECIFICATION.md](SPECIFICATION.md). Sec
 |---|---|---|---|
 | A. Inventory | 1–5, 52 | Debug SQL target, schema, counts and coverage by source | Verified in INVENTORY.md |
 | B. Normalize | 4–10, 25–27, 48 | Source fixture tests including substitutions, zero scores, stable identities and exclusions | Development extraction and eligibility smoke tests passed. Format-specific fixture checks pending |
-| C. Estimate | 11–24, 30–32, 51 | Deterministic scenarios A–T, independent uncertainty and histories | Pending |
-| D. Persist | 28–29, 56–59 | Verified backup, additive migration and before/after checks | Pending |
-| E. Publish | 33–35, 56–59 | Automatic invalidation, atomic publication, stale/failure and retry tests | Pending |
-| F. Admin API | 36–48, 50, 60 | Permission, filtering, ranking, evidence and history integration tests | Pending |
-| G. Admin interface | 36–48, 61–64 | Both models, coverage, detail, charts, eight viewport sizes and themes | Pending |
+| C. Estimate | 11–24, 30–32, 51 | Deterministic scenarios A–T, independent uncertainty and histories | ModelChecks passes. Live calibration and additional adapter fixtures in progress |
+| D. Persist | 28–29, 56–59 | Verified backup, additive migration and before/after checks | Verified. Seven additive tables, checksum backup and matching historical checksums |
+| E. Publish | 33–35, 56–59 | Automatic invalidation, atomic publication, stale/failure and retry tests | First atomic publication verified on Development. Concurrency tests pending |
+| F. Admin API | 36–48, 50, 60 | Permission, filtering, ranking, evidence and history integration tests | Implemented. HTTP checks pending |
+| G. Admin interface | 36–48, 61–64 | Both models, coverage, detail, charts, eight viewport sizes and themes | Implemented. Production compilation passed. Chrome pending |
 | H. Evaluate | 49–55, 64–66 | Development distributions, held-out predictions, bias review and regressions | Pending |
 | I. Deliver | 67, Parts 25–26 | Builds, criterion audit, diff and local commit | Pending |
 

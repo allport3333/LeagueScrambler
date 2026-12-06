@@ -47,6 +47,8 @@ namespace Allport_s_League_Scrambler
 
         public void ConfigureServices(IServiceCollection services)
         {
+            services.AddSingleton<Services.Wallyball.RatingWorker>();
+            services.AddHostedService(sp => sp.GetRequiredService<Services.Wallyball.RatingWorker>());
             services.AddSignalR();
             services.AddSingleton<LeagueAttendanceNotifications>();
             services.AddMvc(options => options.SuppressAsyncSuffixInActionNames = false)
