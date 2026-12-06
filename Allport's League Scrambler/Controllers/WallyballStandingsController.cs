@@ -17,24 +17,50 @@ namespace Allport_s_League_Scrambler.Controllers;
 public sealed class WallyballStandingsController(RatingWorker worker):ControllerBase
 {
     public sealed record StatusRow(long? PublishedRun,bool Pending,DateTime? LastCheckedUtc,string State,string Failure,
-        DateTime? PublishedUtc,string Algorithm,string Summary,string Coverage);
+        DateTime? PublishedUtc,string Algorithm,string Summary,string Coverage,bool Enabled,bool Dirty,string Progress,DateTime? RetryAfterUtc,int Profiles,int ActiveMonths);
     [HttpGet("status")]
     public async Task<IActionResult> Status()
     {
         await using var db=new DataContext();
         var status=await db.Database.SqlQuery<StatusRow>($@"SELECT p.PublishedRun,p.Pending,p.LastCheckedUtc,
-            latest.State,latest.Failure,r.FinishedUtc PublishedUtc,r.Algorithm,r.Summary,r.Coverage FROM dbo.WsrPublication p
+            latest.State,latest.Failure,r.FinishedUtc PublishedUtc,r.Algorithm,r.Summary,r.Coverage,p.Enabled,p.Progress,p.RetryAfterUtc,
+            CAST(CASE WHEN p.ProcessedRevision<>COALESCE(CHANGE_TRACKING_CURRENT_VERSION(),0) THEN 1 ELSE 0 END AS bit) Dirty,
+            COALESCE(TRY_CONVERT(int,JSON_VALUE(r.Parameters,'$.activeMonths')),24) ActiveMonths, (SELECT COUNT(*) FROM dbo.Player) Profiles FROM dbo.WsrPublication p
             LEFT JOIN dbo.WsrRun r ON r.Id=p.PublishedRun OUTER APPLY(SELECT TOP(1) State,Failure FROM dbo.WsrRun ORDER BY Id DESC) latest WHERE p.Id=1").SingleAsync();
-        return Ok(new { status.PublishedRun,status.LastCheckedUtc,status.PublishedUtc,status.Algorithm,status.Failure,
-            freshness=status.State=="Calculating"?"Calculating":status.Pending?"Recalculation pending":status.State=="Published"?"Current":status.State??"Recalculation pending",
-            summary=status.Summary==null?null:JObject.Parse(status.Summary),coverage=status.Coverage==null?null:JArray.Parse(status.Coverage) });
+        var summary=status.Summary==null?null:JObject.Parse(status.Summary);
+        if(summary!=null) foreach(var mode in summary.Properties())
+            mode.Value["unrated"]=Math.Max(0,status.Profiles-(int)mode.Value["rated"]);
+        static DateTime? Utc(DateTime? value)=>value.HasValue?DateTime.SpecifyKind(value.Value,DateTimeKind.Utc):null;
+        return Ok(new { status.PublishedRun,LastCheckedUtc=Utc(status.LastCheckedUtc),PublishedUtc=Utc(status.PublishedUtc),status.Algorithm,
+            Failure=status.RetryAfterUtc.HasValue?status.Failure:null,status.Progress,RetryAfterUtc=Utc(status.RetryAfterUtc),status.Enabled,status.ActiveMonths,
+            freshness=!status.Enabled?"Ready for initial calculation":status.RetryAfterUtc!=null?"Failed":status.State=="Calculating"||status.Progress!=null?"Calculating":
+                status.State=="Stale" && status.Dirty?"Stale":status.Pending||status.Dirty?"Recalculation pending":status.PublishedRun.HasValue?"Current":"Recalculation pending",
+            summary,coverage=status.Coverage==null?null:JArray.Parse(status.Coverage) });
+    }
+
+    public sealed record InitialRequest(bool ConfirmExistingWallyball=false);
+    [HttpPost("initial"),SameOrigin]
+    public async Task<IActionResult> Initial(InitialRequest request)
+    {
+        await using var db=new DataContext();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        int changed=await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Enabled=1,Pending=1 WHERE Id=1 AND Enabled=0");
+        if(changed==1 && request.ConfirmExistingWallyball && LeagueAccess.TryGetAccountId(User,out var actor))
+            await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrSportReview(LeagueId,Sport,Evidence)
+                SELECT l.ID,'Wallyball',{("Existing unclassified events confirmed by administrator account "+actor)}
+                FROM dbo.LeagueType l WHERE NOT EXISTS(SELECT 1 FROM dbo.WsrSportReview r WHERE r.LeagueId=l.ID)
+                AND NOT EXISTS(SELECT 1 FROM dbo.EventFacility f WHERE f.LeagueId=l.ID AND NULLIF(LTRIM(RTRIM(f.Sport)),'') IS NOT NULL)
+                AND NOT EXISTS(SELECT 1 FROM dbo.PickupSeries s WHERE s.LegacyLeagueId=l.ID)");
+        await tx.CommitAsync();worker.Wake();
+        return Accepted();
     }
 
     [HttpPost("recalculate"),SameOrigin]
-    public async Task<IActionResult> Recalculate()
+    public async Task<IActionResult> Recalculate(long? publishedRun=null)
     {
         await using var db=new DataContext();
-        await db.Database.ExecuteSqlRawAsync(@"UPDATE dbo.WsrPublication SET Pending=1 WHERE Id=1 AND Pending=0
+        await db.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.WsrPublication SET Pending=1,RetryAfterUtc=NULL WHERE Id=1 AND Enabled=1 AND (Pending=0 OR RetryAfterUtc IS NOT NULL)
+            AND ({publishedRun} IS NULL OR PublishedRun={publishedRun})
             AND COALESCE((SELECT TOP(1) State FROM dbo.WsrRun ORDER BY Id DESC),'')<>'Calculating'");
         worker.Wake();
         return Accepted();
@@ -53,8 +79,9 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
             sort is not ("Rank" or "Rating" or "Games" or "Wins" or "Name")) return BadRequest();
         await using var db=new DataContext();
         if(!await Published(db,run)) return NotFound();
-        var rows=db.Database.SqlQuery<Row>($@"SELECT JSON_QUERY(Document,'$.standing') Document,Name,PlayerId,Rating,RankingValue,
-            Pool,Rank,Reliability,Active,Games,WinPercent FROM dbo.WsrPlayer WHERE RunId={run} AND Model={model}");
+        var rows=db.Database.SqlQuery<Row>($@"SELECT JSON_QUERY(w.Document,'$.standing') Document,CONCAT(p.FirstName,' ',p.LastName) Name,p.Id PlayerId,w.Rating,w.RankingValue,
+            w.Pool,w.Rank,COALESCE(w.Reliability,'Unrated') Reliability,COALESCE(w.Active,CAST(0 AS bit)) Active,COALESCE(w.Games,0) Games,w.WinPercent
+            FROM dbo.Player p LEFT JOIN dbo.WsrPlayer w ON w.RunId={run} AND w.Model={model} AND w.PlayerId=p.Id");
         if(!string.IsNullOrWhiteSpace(search)) rows=rows.Where(p=>p.Name.Contains(search.Trim()));
         if(reliability=="Rated") rows=rows.Where(p=>p.Games>0);
         else if(reliability!="All") rows=rows.Where(p=>p.Reliability==reliability);
@@ -63,9 +90,15 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         var ordered=sort switch { "Rating"=>rows.OrderByDescending(p=>p.Rating),"Games"=>rows.OrderByDescending(p=>p.Games),
             "Wins"=>rows.OrderByDescending(p=>p.WinPercent),"Name"=>rows.OrderBy(p=>p.Name),
             _=>rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.RankingValue) };
-        var data=await ordered.ThenBy(p=>p.PlayerId).Skip((page-1)*50).Take(50).Select(p=>p.Document).ToListAsync();
-        return Ok(new { count, rows=data.Select(JObject.Parse) });
+        var data=await ordered.ThenBy(p=>p.PlayerId).Skip((page-1)*50).Take(50).ToListAsync();
+        return Ok(new { count, rows=data.Select(p=> {
+            var row=p.Document==null?Unrated(p.PlayerId,p.Name,model):JObject.Parse(p.Document);
+            row["name"]=p.Name;return row;
+        }) });
     }
+
+    private static JObject Unrated(int id,string name,string model) => JObject.Parse(RatingWorker.Serialize(
+        new PlayerStanding(id,name,model,null,null,null,null,null,"Unrated",["No eligible games"],false,false,0,0,0,0,0,0,null,null,null,0,0,0,null,false)));
 
     [HttpGet("players/{id:int}")]
     public async Task<IActionResult> Player(long run,int id)
@@ -74,7 +107,12 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         await using var db=new DataContext();
         if(!await Published(db,run)) return NotFound();
         var data=await db.Database.SqlQuery<string>($"SELECT Document Value FROM dbo.WsrPlayer WHERE RunId={run} AND PlayerId={id} ORDER BY Model").ToListAsync();
-        return data.Count==0?NotFound():Ok(data.Select(JObject.Parse));
+        var name=await db.Players.Where(p=>p.Id==id).Select(p=>p.FirstName+" "+p.LastName).SingleOrDefaultAsync();
+        if(name==null) return NotFound();
+        if(data.Count==0) return Ok(new[]{"Current","Career"}.Select(m=>new {standing=Unrated(id,name,m), history=Array.Empty<object>(),formats=Array.Empty<object>()}));
+        var docs=data.Select(JObject.Parse).ToArray();
+        foreach(var d in docs) d["standing"]["name"]=name;
+        return Ok(docs);
     }
     [HttpGet("players/{id:int}/games")]
     public async Task<IActionResult> Games(long run,int id,string format="",DateOnly? from=null, DateOnly? to=null,int page=1)

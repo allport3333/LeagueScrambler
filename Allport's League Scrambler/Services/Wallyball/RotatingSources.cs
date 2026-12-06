@@ -29,6 +29,7 @@ public sealed partial class RatingSources
                 {
                     var g=court.Games[i];
                     var sides=i/2<rotations.Length?rotations[i/2]:null;
+                    bool unknownAttendance=false;
                     int[] Players(int[] pairs)
                     {
                         var ids=new List<int>();
@@ -43,7 +44,7 @@ public sealed partial class RatingSources
                                 if (replacement!=null) ids.Add(replacement.Player??0);
                                 else if (changes.Any(r=>r.Split && r.Player==member)) continue;
                                 else if (season.Appearance(w,court,member.Value,i)==true) ids.Add(member.Value);
-                                else ids.Add(0); // Unidentified replacement or absence. Side cannot be verified.
+                                else { unknownAttendance=true; ids.Add(member.Value); } // Known profile, unverified appearance. Exclude the game.
                             }
                         }
                         return ids.ToArray();
@@ -51,7 +52,7 @@ public sealed partial class RatingSources
                     DateOnly.TryParseExact(w.Date,"yyyy-MM-dd",out var date);
                     evidence.Record(item,$"{source}/{i+1}",date,$"{item.Id}/{w.Date}",Players(sides?.Left??[]),
                         Players(sides?.Right??[]),g?.Left,g?.Right,w.Target,sides!=null,
-                        g!=null && g.Kind!="Ordinary"?"Forfeit or standings award":null,
+                        unknownAttendance?"Unknown participation":null,g!=null && g.Kind!="Ordinary"?"Forfeit or standings award":null,
                         !RotatingPairsEncounters.Scheduled(w)||!season.PublishedCourt(w,court)?"Unpublished or replaced court":null,
                         g?.Left is int x && g.Right is int y && (Math.Max(x,y)!=w.Target || x==y)?"Incomplete rotating pairs game":null);
                 }

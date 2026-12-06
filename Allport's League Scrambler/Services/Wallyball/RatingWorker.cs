@@ -20,7 +20,21 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
     public static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static string Serialize<T>(T data)=>JsonSerializer.Serialize(data,Json);
     public sealed record SportReview(int LeagueId,string Sport);
-    public sealed record Previous(string SourceHash,string Algorithm,string Parameters,string State);
+    public sealed record Previous(long Id,string SourceHash,string SkillHash,string Algorithm,string Parameters);
+    private sealed record Queue(bool Enabled,bool Pending,long? ProcessedRevision,long Revision,DateOnly? ScannedDate,
+        DateTime? RetryAfterUtc,long? PublishedRun,DateTime? LastCheckedUtc);
+    private sealed record SavedPrediction(string SourceId,string Document);
+    private static async Task<SkillFit> PreviousFit(DataContext db,long run)
+    {
+        var docs=await db.Database.SqlQuery<string>($"SELECT Document Value FROM dbo.WsrPlayer WHERE RunId={run} AND Games>0").ToListAsync();
+        var rows=docs.Select(s=>JsonSerializer.Deserialize<PlayerResult>(s,Json)).ToArray();
+        var games=await db.Database.SqlQuery<SavedPrediction>($"SELECT SourceId,JSON_QUERY(Document,'$.prediction') Document FROM dbo.WsrGame WHERE RunId={run}").ToListAsync();
+        var current=rows.Where(p=>p.Standing.Model=="Current").ToArray();
+        return new(current.ToDictionary(p=>p.Standing.Id,p=>p.History.ToList()),
+            rows.Where(p=>p.Standing.Model=="Career").ToDictionary(p=>p.Standing.Id,p=>p.History.ToList()),
+            games.ToDictionary(g=>g.SourceId,g=>JsonSerializer.Deserialize<GamePrediction>(g.Document,Json)),
+            current.ToDictionary(p=>p.Standing.Id,p=>p.Standing.Pool.Value));
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -29,7 +43,8 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
             try { await Check(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) { log.LogError(ex,"WSR refresh failed. Previous publication remains available."); }
-            await wake.WaitAsync(TimeSpan.FromMinutes(2),stoppingToken);
+            // This fixed polling interval coalesces ordinary score batches and survives missed in-memory signals.
+            await wake.WaitAsync(TimeSpan.FromSeconds(10),stoppingToken);
         }
     }
 
@@ -43,20 +58,32 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
     {
         await using var db=new DataContext();
         await db.Database.OpenConnectionAsync(token);
-        if(await db.Database.SqlQuery<int>($"SELECT CASE WHEN OBJECT_ID('dbo.WsrPublication','U') IS NULL THEN 0 ELSE 1 END Value").SingleAsync(token)==0) return;
+        if(await db.Database.SqlQuery<int>($"SELECT CASE WHEN COL_LENGTH('dbo.WsrPublication','ProcessedRevision') IS NULL THEN 0 ELSE 1 END Value").SingleAsync(token)==0) return;
         var locked=await db.Database.SqlQuery<int>($"DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=N'LeagueHub.Wsr.Worker', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @r Value").ToListAsync(token);
         if(locked[0]<0) return;
         long run=0;
         var cfg=configuration.GetSection("WallyballRatings").Get<RatingParameters>()??new();
-        if(cfg.MinimumGames<1 || cfg.MinimumDates<1 || cfg.MinimumOpponents<1 || cfg.MaximumDeviation<=0 ||
-            cfg.ActiveMonths<1 || cfg.PriorDeviation<=0 || cfg.AnnualDrift<0 || cfg.MarginWeight is <0 or >.35 ||
-            cfg.NightCorrelation is <0 or >1) throw new InvalidOperationException("Invalid WSR configuration.");
         var parameters=Serialize(cfg);
         var date=DateOnly.FromDateTime(DateTime.Today);
         try
         {
-            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrRun SET State='Failed',FinishedUtc=SYSUTCDATETIME(),Failure='Calculation interrupted. Retry available.' WHERE State='Calculating'",token);
-            var pending=await db.Database.SqlQuery<bool>($"SELECT Pending Value FROM dbo.WsrPublication WHERE Id=1").SingleAsync(token);
+            var interrupted=await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrRun SET State='Failed',FinishedUtc=SYSUTCDATETIME(),Failure='Interrupted. Requeued.' WHERE State='Calculating'",token);
+            if(interrupted>0) await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Pending=1,Progress=NULL WHERE Id=1",token);
+            var queue=await db.Database.SqlQuery<Queue>($@"SELECT Enabled,Pending,ProcessedRevision,ScannedDate,
+                COALESCE(CHANGE_TRACKING_CURRENT_VERSION(),CONVERT(bigint,0)) Revision,RetryAfterUtc,PublishedRun,LastCheckedUtc FROM dbo.WsrPublication WHERE Id=1").SingleAsync(token);
+            if(!queue.Enabled || queue.RetryAfterUtc>DateTime.UtcNow) return;
+            if(queue.RetryAfterUtc.HasValue)
+                await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET RetryAfterUtc=NULL WHERE Id=1",token);
+            if(cfg.MinimumGames<1 || cfg.MinimumDates<1 || cfg.MinimumOpponents<1 || cfg.MaximumDeviation<=0 ||
+                cfg.ActiveMonths<1 || cfg.PriorDeviation<=0 || cfg.AnnualDrift<0 || cfg.MarginWeight is <0 or >.35 ||
+                cfg.NightCorrelation is <0 or >1) throw new InvalidOperationException("Invalid WSR configuration.");
+            if(await db.Database.SqlQuery<int>($"SELECT CASE WHEN CHANGE_TRACKING_CURRENT_VERSION() IS NULL THEN 0 ELSE 1 END Value").SingleAsync(token)==0)
+                throw new InvalidOperationException("WSR requires the source change-tracking migration.");
+            var last=await db.Database.SqlQuery<Previous>($"SELECT Id,SourceHash,SkillHash,Algorithm,Parameters FROM dbo.WsrRun WHERE Id={queue.PublishedRun}").FirstOrDefaultAsync(token);
+            bool sameModel=last?.Algorithm==SkillModels.Version && last.Parameters==parameters;
+            if(!queue.Pending && sameModel && queue.ProcessedRevision==queue.Revision && queue.ScannedDate==date &&
+                queue.LastCheckedUtc>DateTime.UtcNow.AddMinutes(-10)) return;
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Progress='Checking competitive evidence' WHERE Id=1",token);
             RatingEvidence evidence;
             await using(var read=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,token))
             {
@@ -64,28 +91,41 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
                 await read.CommitAsync(token);
             }
             var hash=evidence.Fingerprint();
-            var last=await db.Database.SqlQuery<Previous>($"SELECT TOP(1) SourceHash,Algorithm,Parameters,State FROM dbo.WsrRun ORDER BY Id DESC").ToListAsync(token);
-            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET LastCheckedUtc=SYSUTCDATETIME() WHERE Id=1",token);
-            if(!pending && last.FirstOrDefault() is {} p && p.SourceHash==hash && p.Parameters==parameters &&
-                p.Algorithm==SkillModels.Version && p.State is "Published" or "Failed") return;
+            var skillHash=evidence.SkillFingerprint();
+            if(!queue.Pending && sameModel && hash==last.SourceHash)
+            {
+                // A directory edit, sign-in, or bookkeeping write with no change to game evidence.
+                await db.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.WsrPublication SET Progress=NULL,LastCheckedUtc=SYSUTCDATETIME(),
+                    ProcessedRevision={queue.Revision},ScannedDate={date},FailureCount=0,RetryAfterUtc=NULL WHERE Id=1",token);
+                return;
+            }
+            bool reuse=!queue.Pending && sameModel && last.SkillHash==skillHash;
 
             await using(var begin=await db.Database.BeginTransactionAsync(token))
             {
-                run=(await db.Database.SqlQuery<long>($@"INSERT dbo.WsrRun(Algorithm,Parameters,SourceHash,Cutoff,TriggerSource,State)
-                    OUTPUT inserted.Id Value VALUES({SkillModels.Version},{parameters},{hash},{date},{(pending?"Requested":"Source check")},'Calculating')").ToListAsync(token)).Single();
-                await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Pending=0 WHERE Id=1",token);
+                run=(await db.Database.SqlQuery<long>($@"INSERT dbo.WsrRun(Algorithm,Parameters,SourceHash,SkillHash,SourceRevision,Cutoff,TriggerSource,State)
+                    OUTPUT inserted.Id Value VALUES({SkillModels.Version},{parameters},{hash},{skillHash},{queue.Revision},{date},
+                    {(reuse?"Coverage refresh":queue.Pending?"Requested":"Competitive evidence")},'Calculating')").ToListAsync(token)).Single();
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.WsrPublication SET Pending=0, Progress={(reuse?"Updating source coverage":"Fitting Current Skill and All Time Career")} WHERE Id=1",token);
                 await begin.CommitAsync(token);
             }
-            var result=RatingPublication.Build(evidence,cfg);
+            log.LogInformation(new EventId(3101,"WsrCalculation"),"Preparing WSR publication {RunId} at source revision {Revision}",run,queue.Revision);
+            var result=RatingPublication.Build(evidence,cfg,reuse?await PreviousFit(db,last.Id):null);
+            if(result.Players.Any(p=>p.Standing.Rating.HasValue && (!double.IsFinite(p.Standing.Rating.Value) ||
+                !(p.Standing.Deviation>0))) || result.Fit.Predictions.Count!=evidence.Games.Count(g=>g.Eligible))
+                throw new InvalidOperationException("Rating snapshot validation failed.");
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Progress='Verifying sources and publishing' WHERE Id=1",token);
             await using(var publish=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,token))
             {
                 if(date!=DateOnly.FromDateTime(DateTime.Today) || (await Read(db,date)).Fingerprint()!=hash)
                 {
                     await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.WsrRun SET State='Stale',FinishedUtc=SYSUTCDATETIME() WHERE Id={run}",token);
-                    await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Pending=1 WHERE Id=1",token);
-                    await publish.CommitAsync(token); Wake(); return;
+                    // Keep the previous checkpoint. The next poll consumes the entire committed batch.
+                    await db.Database.ExecuteSqlRawAsync("UPDATE dbo.WsrPublication SET Progress=NULL,ScannedDate=NULL WHERE Id=1",token);
+                    await publish.CommitAsync(token); return;
                 }
                 await Publish(db,run,evidence,result,token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.WsrPublication SET ProcessedRevision={queue.Revision},ScannedDate={date},Progress=NULL,RetryAfterUtc=NULL,FailureCount=0 WHERE Id=1",token);
                 await publish.CommitAsync(token);
             }
         }
@@ -94,6 +134,8 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
             if(run>0) await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.WsrRun SET State='Failed',Failure='Calculation failed. Review server logs and retry.',FinishedUtc=SYSUTCDATETIME() WHERE Id={run}");
             else await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrRun(Algorithm,Parameters,SourceHash,Cutoff,TriggerSource,State,Failure,FinishedUtc)
                 VALUES({SkillModels.Version},{parameters},{new string('0',64)},{date},'Source check','Failed','Source read failed. Review server logs and retry.',SYSUTCDATETIME())");
+            await db.Database.ExecuteSqlRawAsync(@"UPDATE dbo.WsrPublication SET Progress=NULL,FailureCount=FailureCount+1,ScannedDate=NULL,
+                RetryAfterUtc=DATEADD(second,CASE WHEN FailureCount<4 THEN 10*POWER(2,FailureCount) ELSE 180 END,SYSUTCDATETIME()) WHERE Id=1");
             throw;
         }
         finally
@@ -120,10 +162,12 @@ public sealed class RatingWorker(ILogger<RatingWorker> log,IConfiguration config
         await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrIssue(RunId,Source,Event,Format,Reason)
             SELECT {run},source,event,format,reason FROM OPENJSON({Serialize(result.Issues)})
             WITH(source nvarchar(240),event nvarchar(240),format nvarchar(50),reason nvarchar(180))",token);
-        var summary=Serialize(result.Players.GroupBy(p=>p.Standing.Model).ToDictionary(g=>g.Key,g=>new {
+        var byModel=result.Players.ToLookup(p=>p.Standing.Model);
+        var summary=Serialize(new[]{"Current","Career"}.ToDictionary(m=>m,m=>byModel[m]).ToDictionary(item=>item.Key,item=> {
+            var g=item.Value;return new {
             Rated=g.Count(p=>p.Standing.Games>0),Established=g.Count(p=>p.Standing.Reliability=="Established"),
             Provisional=g.Count(p=>p.Standing.Reliability=="Provisional"),Unrated=g.Count(p=>p.Standing.Games==0),
-            Eligible=games.Length,Excluded=evidence.Games.Count-games.Length,Pools=g.Where(p=>p.Standing.Pool!=null).Select(p=>p.Standing.Pool).Distinct().Count()}));
+            Eligible=games.Length,Excluded=evidence.Games.Count-games.Length,Pools=g.Where(p=>p.Standing.Pool!=null).Select(p=>p.Standing.Pool).Distinct().Count()};}));
         await db.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.WsrRun SET State='Published',FinishedUtc=SYSUTCDATETIME(),
             Coverage={Serialize(result.Coverage)},Summary={summary} WHERE Id={run};
             UPDATE dbo.WsrPublication SET PublishedRun={run},LastCheckedUtc=SYSUTCDATETIME() WHERE Id=1",token);

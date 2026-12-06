@@ -45,5 +45,37 @@ static class ModelChecks
         Require(volume.Career[11][^1].Rating<volume.Career[13][^1].Rating,"volume does not buy rating");
         var simultaneous=SkillModels.Fit(e.Games.AsEnumerable().Reverse(),e.Cutoff,c);
         Require(simultaneous.Current[11].SequenceEqual(volume.Current[11]),"simultaneous game order");
+
+        var rotations=new RatingEvidence(start.AddDays(20));
+        foreach(int id in Enumerable.Range(1,8)) rotations.Players.Add(id,"Player "+id);
+        var pool=rotations.Event("variable","Changing teams","Pickup","Wallyball");
+        for(int k=0;k<12;k++)
+            rotations.Record(pool,$"rotation/{k}",start.AddDays(k),"court/"+k,[1,2+k%4],[2+(k+1)%4,2+(k+2)%4],15,8,15);
+        var mixed=SkillModels.Fit(rotations.Games,rotations.Cutoff,c);
+        Require(Enumerable.Range(2,4).All(id=>mixed.Career[1][^1].Rating>mixed.Career[id][^1].Rating),
+            "consistent wins with changing teammates identify individual career strength");
+        var source=rotations.Games[0];
+        double Weight(int target,int a,int b)=>SkillModels.Fit([source with {Target=target,ScoreA=a,ScoreB=b}],rotations.Cutoff,c).Predictions[source.Id].Weight;
+        Require(Math.Abs(Weight(15,15,10)-Weight(21,21,14))<1e-10 && Weight(21,30,28)<Weight(21,21,19),
+            "comparable target margins and extended games");
+        rotations.Record(pool,"bridge",start.AddDays(10),"later",[1,6],[7,8],11,7,11);
+        Require(RatingPublication.Build(rotations,c).Players.All(p=>p.Standing.LimitedComparison),"single connecting player limits cross-group comparison");
+
+        var scale=new RatingEvidence(start.AddDays(60));
+        var competition=scale.Event("scale","Connected rotations","King Queen","Wallyball");
+        var random=new Random(407);
+        var roster=Enumerable.Range(1,240).ToArray();
+        foreach(int player in roster) scale.Players.Add(player,"Player "+player);
+        for(int day=0;day<60;day++)
+        {
+            random.Shuffle(roster);
+            for(int j=0;j<roster.Length;j+=6)
+                scale.Record(competition,$"scale/{day}/{j}",start.AddDays(day),"night/"+day,
+                    roster[j..(j+3)],roster[(j+3)..(j+6)],j%4==0?21:15,j%4==0?17:21,21);
+        }
+        var elapsed=System.Diagnostics.Stopwatch.StartNew();
+        var large=RatingPublication.Build(scale,c);
+        Require(large.Fit.Predictions.Count==2400 && large.Players.Count(p=>p.Standing.Rating is double v && double.IsFinite(v))==480,
+            $"240 players and 2400 games in {elapsed.Elapsed.TotalSeconds:F1}s");
     }
 }

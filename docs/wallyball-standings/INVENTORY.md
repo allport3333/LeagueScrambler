@@ -22,3 +22,6 @@ Counts in this inventory describe stored records. The extraction report counts i
 The owner subsequently confirmed that the existing events were Wallyball. This is an explicit review of the current Development inventory. Capture those event IDs once. Do not extend this decision to newly created leagues or override explicit contrary metadata.
 
 After applying that review in a read-only extraction, 897 individual games had eligible evidence across 128 identities (728 King Queen, 129 tournament, 40 ladder). The adapter discovered 1,435 King Queen, 194 tournament, 160 ladder, 420 rotating pairs and 20 Pickup game slots. It reported 1,788 unnumbered League Play side scores separately because their individual game pairings and lineups cannot be verified. Three missing event IDs own 154 orphaned draw team rows. These remain inspectable issues. Combined seasons are dimensions of the underlying games and are never counted again.
+
+
+The first-pass count above includes synthetic data. After excluding marked Development seeds and holding test-labelled competitions for provenance review, the final publication contains 703 games across 100 permanent players. The final counts and reasons are in [VALIDATION.md](VALIDATION.md).

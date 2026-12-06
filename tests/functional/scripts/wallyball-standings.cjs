@@ -1,0 +1,132 @@
+const assert = require('node:assert/strict');
+const { chromium, expect } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { mkdtempSync } = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { withPickupTestHost } = require('../helpers/pickup-test-host.cjs');
+const tag = randomUUID().slice(0,8);
+const title = 'Saturday WSR ' + tag;
+const email = tag + '@example.invalid';
+const password = randomUUID()+'Aa1!';
+const dbArgs = ['-S','lpc:localhost','-d','LeagueScramblerPickupTest','-E','-C','-b','-I'];
+const sql = q => execFileSync('sqlcmd.exe',[...dbArgs,'-W','-h','-1','-Q',
+    "SET NOCOUNT ON; IF DB_NAME()<>'LeagueScramblerPickupTest' THROW 50000,'Wrong fixture catalog',1; "+q],{encoding:'utf8'}).trim();
+const shots = mkdtempSync(path.join(os.tmpdir(),'wsr-'));
+withPickupTestHost(async (origin,restart)=>{
+    const browser=await chromium.launch({channel:'chrome'});
+    let league=0;
+    try {
+        for (const file of ['tools/pickup/015-HistoricalSeason.sql','tools/wallyball-standings/001-rating-publication.sql','tools/wallyball-standings/002-rating-source-revisions.sql'])
+            execFileSync('sqlcmd.exe',[...dbArgs,'-i',path.resolve(__dirname,'../../..',file)]);
+        const ctx=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',extraHTTPHeaders:{Origin:origin}});
+        const api='/api/wallyball-standings';
+        const get=async u=>{const r=await ctx.request.get(origin+u);assert(r.ok(),(await r.text()).slice(0,800));return r.json();};
+        const post=async (u,data)=>{const r=await ctx.request.post(origin+u,{data});assert(r.ok(),(await r.text()).slice(0,800));return r;};
+        for(const url of ['/status','/players?run=1','/players/1?run=1','/players/1/games?run=1','/issues?run=1'])
+            assert.equal((await ctx.request.get(origin+api+url)).status(),401);
+        await post('/api/login/register',{email,password,firstName:'Standings',lastName:tag});
+        assert.equal((await ctx.request.get(origin+api+'/status')).status(),403);
+        assert.equal((await ctx.request.post(origin+api+'/initial',{data:{}})).status(),403);
+        sql("UPDATE dbo.[User] SET UserRoleId=2 WHERE Email='"+email+"'");
+        await post('/api/login/login',{email,password});
+        assert.equal((await ctx.request.post(origin+api+'/recalculate',{data:{}})).status(),403);
+        sql("UPDATE dbo.[User] SET UserRoleId=1 WHERE Email='"+email+"'");
+        await post('/api/login/login',{email,password});
+        league=Number(sql(`INSERT dbo.LeagueType(LeagueName,Format,IsActive,EventTypeId) OUTPUT inserted.ID VALUES ('${title}',0,1,1)`));
+        const names=['Sam','Jordan','Morgan','Avery','Cameron','Riley','Alex','Robin'];
+        const ids=sql(`INSERT dbo.Player(FirstName,LastName,IsMale,Gender) OUTPUT inserted.Id VALUES `+
+            names.map(name=>"('"+name+"','WSR "+tag+"',1,'Male')").join(',')).split(/\s+/).map(Number);
+        sql(`INSERT dbo.WsrSportReview(LeagueId,Sport,Evidence) VALUES(${league},'Wallyball','Synthetic verification')`);
+        for(let night=0;night<6;night++){
+            const day='2026-01-'+String(2+night).padStart(2,'0');
+            const teams=sql(`INSERT dbo.KingQueenTeam(LeagueId,DateOfTeam,ScrambleNumber,ScrambleWithScoresToBeSaved)
+                OUTPUT inserted.Id VALUES (${league},'${day}',${night+1},1),(${league},'${day}',${night+1},1)`).split(/\s+/).map(Number);
+            sql(`INSERT dbo.KingQueenPlayer(KingQueenTeamId,PlayerId,isSubScore) VALUES `+ids.map((id,i)=>'('+teams[(Math.floor((i+night)%8/4))]+','+id+',0)').join(',')+
+                '; INSERT dbo.KingQueenRoundScores(KingQueenTeamId,RoundId,RoundScore,RoundWon) VALUES '+
+                teams.flatMap((team,i)=>Array.from({length:5},(_,k)=>'('+team+','+(k+1)+','+(i===0?21:17)+','+(i===0?1:0)+')')).join(','));
+        }
+        const landing=await ctx.newPage();
+        await landing.goto(origin+'/overall-wallyball-standings');
+        const initial=await get(api+'/status');
+        if(!initial.enabled) {
+            await landing.getByRole('button',{name:'Calculate Initial Ratings',exact:true}).click();
+            await landing.close(); // Browser departure must not cancel the queued initial job.
+        } else {
+            await post(api+'/recalculate',{});
+            await landing.close();
+        }
+        let run;
+        await expect.poll(async()=>{const s=await get(api+'/status');run=s.publishedRun;return run&&sql(`SELECT COUNT(*) FROM dbo.WsrGame WHERE RunId=${run} AND JSON_VALUE(Document,'$.event.name')='${title}'`);},{timeout:45000}).toBe('30');
+        const page=await ctx.newPage();await page.goto(origin+'/administration');
+        await page.getByRole('link',{name:'Open Overall Wallyball Standings'}).click();
+        await page.getByLabel('Player search').fill('WSR '+tag);
+        await expect(page.getByRole('link',{name:'Sam WSR '+tag})).toBeVisible();
+        for(const theme of ['soft-light','navy']){
+            await page.evaluate(t=>{document.documentElement.dataset.theme=t;localStorage.setItem('league-hub-appearance',t);},theme);
+            for(const width of [390,430,768,1024,1366,1440,1920,2560]){
+                await page.setViewportSize({width,height:width===1366?768:width>=1920?1080:880});
+                await page.screenshot({path:path.join(shots,theme+'-'+width+'.png')});
+                await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:shots+' width '+width}).toBeLessThanOrEqual(width);
+            }
+        }
+        await page.getByRole('button',{name:'All Time Career',exact:true}).click();
+        await expect(page.getByRole('heading',{name:'All Time Career rankings'})).toBeVisible();
+        await page.getByRole('button',{name:/Rating Data Coverage/}).click();
+        await expect(page.getByRole('heading',{name:'Source issues'})).toBeVisible();
+        await page.getByRole('link',{name:'Sam WSR '+tag}).click();
+        await expect(page.getByRole('heading',{name:'Game evidence'})).toBeVisible();
+        await expect(page.getByRole('img',{name:'Rating history'})).toBeVisible();
+        await page.reload();await expect(page.getByRole('heading',{name:'Sam WSR '+tag})).toBeVisible();
+        const game=await get(api+'/players/'+ids[0]+'/games?run='+run);
+        assert.equal(game.count,30);assert.equal(Object.keys(game.names).length,8);
+        const other=await ctx.newPage();await other.goto(origin+'/overall-wallyball-standings');
+        await expect(other.getByRole('heading',{name:'Current Skill rankings'})).toBeVisible();
+        const published=async p=>(await p.locator('.fresh').innerText()).match(/Published (.+?) UTC/)[1];
+        const oldTime=await published(other);
+        const oldDetail=await get(api+'/players/'+ids[0]+'?run='+run);
+        await page.getByLabel('Through',{exact:true}).fill('2026-01-02');
+        await expect(page.locator('article')).toHaveCount(5);
+        const scores=sql(`SELECT TOP 1 r.Id,t.Id FROM KingQueenRoundScores r JOIN KingQueenTeam t ON t.Id=r.KingQueenTeamId WHERE t.LeagueId=${league} AND r.RoundScore=17 ORDER BY r.Id`).split(/\s+/).map(Number);
+        await post('/api/ScrambleData/SaveKingQueenRoundScores/'+encodeURIComponent(title),{roundScores:[{id:scores[0],kingQueenTeamId:scores[1],roundId:1,roundScore:18,roundWon:false}]});
+        // Let the normal worker detect the authorized correction without a manual recalculation.
+        await expect.poll(async()=>{const s=await get(api+'/status');return Number(s.publishedRun);},{timeout:155000,intervals:[1500]}).toBeGreaterThan(Number(run));
+        const status=await get(api+'/status'); const revised=await get(api+'/players/'+ids[0]+'/games?run='+status.publishedRun+'&from=2026-01-02&to=2026-01-02');
+        assert.equal(revised.count,5);assert(revised.rows.some(g=>g.scoreB===18||g.scoreA===18));
+        assert.equal((await get(api+'/players/'+ids[0]+'/games?run='+run)).count,30);
+        await expect(page.getByRole('heading',{name:'Game evidence'})).toBeVisible();
+        await expect(page.locator('article').filter({hasText:/21 . 18|18 . 21/}).first()).toBeVisible({timeout:18000});
+        await expect.poll(()=>published(other),{timeout:18000}).not.toBe(oldTime);
+        const newDetail=await get(api+'/players/'+ids[0]+'?run='+status.publishedRun);
+        for (const previous of oldDetail) assert.notEqual(previous.standing.rating,newDetail.find(d=>d.standing.model===previous.standing.model).standing.rating);
+        await other.close();
+        const noGame='New '+tag;
+        sql("INSERT dbo.Player(FirstName,LastName,IsMale,Gender) VALUES('"+noGame+"','WSR "+tag+"',1,'Male');"+
+            "UPDATE dbo.[User] SET LastName='Standings' WHERE Email='"+email+"'");
+        await expect.poll(async()=>(await get(api+'/status')).freshness,{timeout:30000}).toBe('Current');
+        const unrated=await get(api+'/players?run='+status.publishedRun+'&reliability=Unrated&search='+encodeURIComponent(noGame));
+        assert.equal(unrated.count,1);
+        assert.equal((await get(api+'/status')).publishedRun,status.publishedRun);
+        // A committed change pending on shutdown must be visible after restarting the owned host.
+        sql(`UPDATE dbo.KingQueenTeam SET ScrambleWithScoresToBeSaved=0 WHERE LeagueID=${league} AND ScrambleNumber=2`);
+        await restart();
+        const countGames=async expected=>{
+            let current;
+            await expect.poll(async()=>{current=await get(api+'/status');return sql(`SELECT COUNT(*) FROM WsrGame WHERE RunId=${current.publishedRun} AND JSON_VALUE(Document,'$.event.name')='${title}'`);},{timeout:35000}).toBe(String(expected));
+            return current.publishedRun;
+        };
+        await countGames(25);
+        sql(`UPDATE dbo.KingQueenTeam SET ScrambleWithScoresToBeSaved=1 WHERE LeagueID=${league} AND ScrambleNumber=2`);
+        await countGames(30);
+        console.log('PASS initial/manual queue, permissions, searches, two themes at eight widths, live source correction, unplayed profile, restart, removal and restoration. Screenshots '+shots);
+    } finally {
+        await browser.close();
+        sql(`SET XACT_ABORT ON;BEGIN TRAN; DELETE r FROM KingQueenRoundScores r JOIN KingQueenTeam t ON t.Id=r.KingQueenTeamId WHERE t.LeagueID=${league};
+        DELETE p FROM KingQueenPlayer p JOIN KingQueenTeam t ON t.Id=p.KingQueenTeamId WHERE t.LeagueID=${league};
+        DELETE FROM KingQueenTeam WHERE LeagueID=${league}; DELETE FROM WsrSportReview WHERE LeagueId=${league};
+        DELETE FROM LeagueType WHERE ID=${league} AND LeagueName='${title}';DELETE FROM Player WHERE LastName='WSR ${tag}';
+        DELETE FROM dbo.[User] WHERE Email='${email}';COMMIT`);
+        assert.equal(sql(`SELECT COUNT(*) FROM Player WHERE LastName='WSR ${tag}'`),'0');
+    }
+}).catch(e=>{console.error(e);process.exitCode=1;});

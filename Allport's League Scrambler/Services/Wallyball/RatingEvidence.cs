@@ -20,7 +20,8 @@ public sealed class RatingEvidence
     public Dictionary<(string,string),RatingEvent> Events { get; } = [];
     public List<RatingGame> Games { get; } = [];
     public List<(RatingEvent Event,string Source,string Reason)> Issues { get; } = [];
-    private readonly HashSet<string> identities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string,int> identities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string,HashSet<string>> repeatedObservations = new(StringComparer.Ordinal);
     public DateOnly Cutoff { get; }
     public RatingEvidence(DateOnly cutoff) => Cutoff = cutoff;
 
@@ -34,7 +35,6 @@ public sealed class RatingEvidence
     public void Record(RatingEvent item, string source, DateOnly date, string session, int[] a, int[] b,
         int? first, int? second, int? target = null, bool opponents = true, params string[] reasons)
     {
-        if (!identities.Add(source)) throw new InvalidOperationException($"Duplicate normalized source identity {source}.");
         var issues = reasons.Where(x => x != null).ToList();
         if (string.IsNullOrWhiteSpace(item.Sport)) issues.Add("Sport unconfirmed");
         else if (!string.Equals(item.Sport,"Wallyball",StringComparison.OrdinalIgnoreCase)) issues.Add("Non-Wallyball");
@@ -45,14 +45,39 @@ public sealed class RatingEvidence
         if (a.Length == 0 || b.Length == 0) issues.Add("Unknown participation");
         var ids = a.Concat(b).ToArray();
         if (ids.Any(id => !Players.ContainsKey(id))) issues.Add("Unlinked player");
-        if (ids.Distinct().Count() != ids.Length) issues.Add("Conflicting assignments");
-        Games.Add(new(source,item,date,session,a.Order().ToArray(),b.Order().ToArray(),first,second,target,
-            opponents,issues.Distinct().Order(StringComparer.Ordinal).ToArray()));
+        if (ids.Where(id=>id>0).Distinct().Count() != ids.Count(id=>id>0)) issues.Add("Conflicting assignments");
+        var candidate=new RatingGame(source,item,date,session,a.Order().ToArray(),b.Order().ToArray(),first,second,target,
+            opponents,issues.Distinct().Order(StringComparer.Ordinal).ToArray());
+        if (identities.TryAdd(source,Games.Count))
+        {
+            Games.Add(candidate);
+            return;
+        }
+
+        int index=identities[source];
+        var original=Games[index];
+        const string conflict="Conflicting source observations";
+        var sourceRecord=original with {Issues=original.Issues.Where(reason=>reason!=conflict).ToArray()};
+        string firstVersion=JsonSerializer.Serialize(sourceRecord), nextVersion=JsonSerializer.Serialize(candidate);
+        if (!repeatedObservations.TryGetValue(source,out var versions))
+            repeatedObservations[source]=versions=new(StringComparer.Ordinal){firstVersion};
+        if (!versions.Add(nextVersion)) Issues.Add((item,source,"Duplicate source observation"));
+        if (versions.Count>1)
+        {
+            var representative=string.CompareOrdinal(nextVersion,firstVersion)<0 ? candidate : sourceRecord;
+            Games[index]=representative with { Issues=representative.Issues.Append(conflict).Order(StringComparer.Ordinal).ToArray() };
+        }
     }
 
+    public string SkillFingerprint()
+    {
+        var observations=Games.Where(g=>g.Eligible).OrderBy(g=>g.Id,StringComparer.Ordinal)
+            .Select(g=>new {g.Id,g.Date,g.Session,g.A,g.B,g.ScoreA,g.ScoreB,g.Target});
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {Cutoff,observations})));
+    }
     public string Fingerprint()
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { Cutoff, Players,
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { Cutoff,
             Events = Events.Values.OrderBy(e=>e.Id,StringComparer.Ordinal).ThenBy(e=>e.Format,StringComparer.Ordinal),
             Games = Games.OrderBy(g=>g.Id,StringComparer.Ordinal),
             Issues = Issues.OrderBy(i=>i.Source,StringComparer.Ordinal).ThenBy(i=>i.Reason,StringComparer.Ordinal)

@@ -6,7 +6,7 @@ namespace Allport_s_League_Scrambler.Services.Wallyball;
 
 public sealed record PlayerStanding(int Id,string Name,string Model,double? Rating,double? Deviation,double? RankingValue,
     int? Rank,int? Pool,string Reliability,string[] Reasons,bool Active,bool Recent,int Games,int Wins,int Losses,int Ties,
-    long PointsFor,long PointsAgainst,double? WinPercent,double? Margin,DateOnly? LastPlayed,int Days,int Opponents,int Teammates,double? Trend);
+    long PointsFor,long PointsAgainst,double? WinPercent,double? Margin,DateOnly? LastPlayed,int Days,int Opponents,int Teammates,double? Trend,bool LimitedComparison);
 public sealed record FormatLine(string Format,int Games,int Wins,int Losses,int Ties,long PointsFor,long PointsAgainst,int Events);
 public sealed record PlayerResult(PlayerStanding Standing,SkillPoint[] History,FormatLine[] Formats);
 public sealed record CoverageLine(string Format,int Events,int Games,int BothScores,int Opponents,int Participants,int Sport,
@@ -16,11 +16,49 @@ public sealed record Publication(List<PlayerResult> Players,CoverageLine[] Cover
 
 public static class RatingPublication
 {
-    public static Publication Build(RatingEvidence evidence,RatingParameters config)
+    // A single bridge player can connect otherwise isolated fields. Mark the whole pool
+    // as weakly comparable even when its members clear the individual precision threshold.
+    private static HashSet<int> WeakPools(RatingGame[] games,Dictionary<int,int> pools)
+    {
+        var neighbors=pools.Keys.ToDictionary(id=>id,_=>new HashSet<int>());
+        foreach(var g in games)
+        {
+            var ids=g.A.Concat(g.B).ToArray();
+            foreach(var id in ids) foreach(var other in ids) if(id!=other) neighbors[id].Add(other);
+        }
+        var weak=new HashSet<int>();
+        var order=new Dictionary<int,int>();
+        var low=new Dictionary<int,int>();
+        void Visit(int id,int parent)
+        {
+            order[id]=low[id]=order.Count+1;
+            int children=0;
+            foreach(var other in neighbors[id])
+            {
+                if(!order.ContainsKey(other))
+                {
+                    children++;Visit(other,id);low[id]=Math.Min(low[id],low[other]);
+                    if(parent!=0 && low[other]>=order[id]) weak.Add(pools[id]);
+                }
+                else if(other!=parent) low[id]=Math.Min(low[id],order[other]);
+            }
+            if(parent==0 && children>1) weak.Add(pools[id]);
+        }
+        foreach(var id in neighbors.Keys) if(!order.ContainsKey(id)) Visit(id,0);
+        return weak;
+    }
+    private static double? Trend(SkillPoint[] history,DateOnly? last)
+    {
+        var points=history.Where(p=>p.Date<=last).TakeLast(2).ToArray();
+        return points.Length<2?null:points[1].Rating-points[0].Rating;
+    }
+
+    public static Publication Build(RatingEvidence evidence,RatingParameters config,SkillFit previousFit=null)
     {
         var games=evidence.Games.Where(g=>g.Eligible).ToArray();
-        var fit=SkillModels.Fit(games,evidence.Cutoff,config);
+        var fit=previousFit??SkillModels.Fit(games,evidence.Cutoff,config);
         var output=new List<PlayerResult>();
+        var weakPools=WeakPools(games,fit.Pools);
         var byPlayer=games.SelectMany(g=>g.A.Concat(g.B).Select(id=>(id,g))).ToLookup(row=>row.id,row=>row.g);
         foreach(var (id,name) in evidence.Players)
         {
@@ -50,7 +88,7 @@ public static class RatingPublication
                 var standing=new PlayerStanding(id,name,model,value?.Rating,value?.Deviation,value?.Rating-value?.Deviation,null,
                     value==null?null:fit.Pools[id],status,reasons.ToArray(),active,recent,played.Length,wins,lines.Sum(f=>f.Losses),
                     lines.Sum(f=>f.Ties),pf,pa,played.Length==0?null:100d*wins/played.Length,played.Length==0?null:(double)(pf-pa)/played.Length,
-                    last,dates.Length,opponents,teammates,history.Length<2?null:value.Rating-history[^2].Rating);
+                    last,dates.Length,opponents,teammates,Trend(history,model=="Career"?evidence.Cutoff:last),value!=null && weakPools.Contains(fit.Pools[id]));
                 output.Add(new(standing,history,lines));
             }
         }

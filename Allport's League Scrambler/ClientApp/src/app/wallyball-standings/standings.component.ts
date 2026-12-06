@@ -10,7 +10,7 @@ interface Standing {
     id: number; name: string; model: Model; rating: number | null; deviation: number; rank: number | null; pool: number;
     rankingValue: number; reliability: string; reasons: string[]; active: boolean; recent: boolean; games: number; wins: number;
     losses: number; ties: number; pointsFor: number; pointsAgainst: number; winPercent: number; margin: number; lastPlayed: string;
-    days: number; opponents: number; teammates: number; trend: number;
+    days: number; opponents: number; teammates: number; trend: number; limitedComparison: boolean;
 }
 interface Point { date: string; rating: number; deviation: number; }
 interface FormatLine { format: string; games: number; wins: number; losses: number; ties: number; pointsFor: number; pointsAgainst: number; events: number; }
@@ -22,7 +22,7 @@ interface Game { id: string; date: string; event: {name: string; format: string}
 interface Page<T> { count: number; rows: T[]; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
 interface Issue { source: string; event: string; format: string; reason: string; }
-interface Status { publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string;
+interface Status { activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
     summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
 
 @Component({
@@ -43,7 +43,7 @@ export class StandingsComponent implements OnInit, OnDestroy {
     playerId=0; model: Model='Current'; search=''; reliability='Rated'; activity='All'; sort='Rank';
     page=1; gamePage=1; issuePage=1; format=''; from=''; to='';
     status?: Status; rows?: Page<Standing>; details: Detail[]=[]; games?: EvidencePage; issues?: Page<Issue>;
-    coverage=false; issueFormat=''; loading=true; updating=false; error=''; requesting=false;
+    coverage=false; issueFormat=''; loading=true; updating=false; error=''; requesting=false; confirmExistingWallyball=false;
     get selected() { return this.details.find(d=>d.standing.model===this.model); }
     get summary() { return this.status?.summary?.[this.model]; }
     get busy() { return this.requesting || ['Calculating','Recalculation pending'].includes(this.status?.freshness??''); }
@@ -72,7 +72,12 @@ export class StandingsComponent implements OnInit, OnDestroy {
     async recalculate() {
         if(this.busy)return;
         this.requesting=true;
-        try {await firstValueFrom(this.http.post(this.api+'/recalculate',{}));await this.poll();}
+        try {
+            const initial=!this.status?.enabled;
+            const path=initial?'/initial':'/recalculate'+(this.status?.publishedRun?'?publishedRun='+this.status.publishedRun:'');
+            await firstValueFrom(this.http.post(this.api+path,initial?{confirmExistingWallyball:this.confirmExistingWallyball}:{}));
+            await this.poll();
+        }
         catch {this.error='The recalculation request could not be confirmed. Retry loading its status.';}
         finally {this.requesting=false;this.change.markForCheck();}
     }
