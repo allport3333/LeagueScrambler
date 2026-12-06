@@ -103,13 +103,42 @@ withPickupTestHost(async (origin,restart)=>{
         await expect(page.getByRole('heading',{name:'Game evidence'})).toBeVisible();
         await expect(page.getByRole('img',{name:'Rating history'})).toBeVisible();
         await page.reload();await expect(page.getByRole('heading',{name:'Sam WSR '+tag})).toBeVisible();
+        const oldDetail=await get(api+'/players/'+ids[0]+'?run='+run);
+        function verifyPeak(detail) {
+            const current=detail.find(d=>d.standing.model==='Current');
+            const maximum=current.history.reduce((a,b)=>b.rating>a.rating?b:a);
+            assert.equal(current.peak.highest.rating,maximum.rating);
+            assert.equal(current.peak.highest.date,maximum.date);
+            assert.equal(current.peak.difference,maximum.rating-current.standing.rating);
+            return current.peak;
+        }
+        const peak=verifyPeak(oldDetail);
+        const card=page.getByRole('region',{name:'Peak Skill Rating'});
+        await page.getByRole('button',{name:'All Time Career',exact:true}).click();
+        await expect(card.locator('time')).toHaveAttribute('datetime',peak.highest.date);
+        await expect(page.locator('.peak-marker')).toHaveCount(0);
+        await page.getByRole('button',{name:'Current Skill',exact:true}).click();
+        await expect(page.locator('.peak-marker title')).toContainText(peak.highest.date);
+        await expect(card).toContainText(peak.highest.reliability);
+        await expect(card).toContainText(peak.difference===0?'Personal Best':'points below peak');
+        for(const theme of ['soft-light','navy']){
+            await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+            for(const width of [390,430,768,1024,1366,1440,1920,2560]){
+                await page.setViewportSize({width,height:width===1366?768:width>=1920?1080:880});
+                const cards=page.locator('.comparison');
+                await cards.screenshot({path:path.join(shots,'peak-'+theme+'-'+width+'.png')});
+                const boxes=await cards.locator('section').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
+                assert.equal(new Set(boxes).size,width<700?3:1);
+                assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width);
+            }
+        }
+        await page.getByRole('img',{name:'Rating history'}).screenshot({path:path.join(shots,'peak-chart.png')});
         const game=await get(api+'/players/'+ids[0]+'/games?run='+run);
         assert.equal(game.count,30);assert.equal(Object.keys(game.names).length,8);
         const other=await ctx.newPage();await other.goto(origin+'/overall-wallyball-standings');
         await expect(other.getByRole('heading',{name:'Current Skill rankings'})).toBeVisible();
         const published=async p=>(await p.locator('.fresh').innerText()).match(/Published (.+?) UTC/)[1];
         const oldTime=await published(other);
-        const oldDetail=await get(api+'/players/'+ids[0]+'?run='+run);
         await page.getByLabel('Through',{exact:true}).fill('2026-01-02');
         await expect(page.locator('article')).toHaveCount(5);
         const scores=sql(`SELECT TOP 1 r.Id,t.Id FROM KingQueenRoundScores r JOIN KingQueenTeam t ON t.Id=r.KingQueenTeamId WHERE t.LeagueId=${league} AND r.RoundScore=17 ORDER BY r.Id`).split(/\s+/).map(Number);
@@ -123,6 +152,9 @@ withPickupTestHost(async (origin,restart)=>{
         await expect(page.locator('article').filter({hasText:/21 . 18|18 . 21/}).first()).toBeVisible({timeout:18000});
         await expect.poll(()=>published(other),{timeout:18000}).not.toBe(oldTime);
         const newDetail=await get(api+'/players/'+ids[0]+'?run='+status.publishedRun);
+        const correctedPeak=verifyPeak(newDetail);
+        assert.notEqual(correctedPeak.highest.rating,peak.highest.rating);
+        await expect(card.locator('strong')).toHaveText(Math.round(correctedPeak.highest.rating).toLocaleString('en-US'));
         for (const previous of oldDetail) assert.notEqual(previous.standing.rating,newDetail.find(d=>d.standing.model===previous.standing.model).standing.rating);
         await other.close();
         const noGame='New '+tag;

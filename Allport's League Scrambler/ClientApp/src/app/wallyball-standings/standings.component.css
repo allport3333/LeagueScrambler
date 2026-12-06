@@ -14,6 +14,13 @@ svg {display:block;width:100%;max-height:14rem;color:var(--hub-link,#477da0);fil
 @media(max-width:38rem){.filters>label {flex:1 1 8rem;} main {margin:.6rem auto;} td,th {padding:.45rem;} .comparison {gap:0;} .comparison section {margin:.3rem 0;} }
 .ranking-filters {display:grid;grid-template-columns:minmax(10rem,1.5fr) minmax(12rem,1.1fr) repeat(3,minmax(7rem,1fr));}
 .ranking-filters input,.ranking-filters select {width:100%;min-width:0;}
+.comparison {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;margin:.7rem 0;}
+.comparison section {margin:0;}
+.comparison .peak-gap {font-weight:600;}
+.peak-marker {fill:var(--hub-surface);stroke:currentColor;stroke-width:3;}
+.peak-key {font-size:.875rem;}
+.peak-key::before {content:"";display:inline-block;width:.7rem;height:.7rem;margin-right:.4rem;border:2px solid var(--hub-link,#477da0);border-radius:50%;}
+@media(max-width:44rem){.comparison {grid-template-columns:1fr;gap:.5rem;}}
 @media(max-width:55rem){
   .ranking-filters {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);}
   .ranking-filters label:first-child {grid-column:1 / -1;}

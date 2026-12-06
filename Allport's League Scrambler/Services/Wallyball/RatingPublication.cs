@@ -16,6 +16,15 @@ public sealed record Publication(List<PlayerResult> Players,CoverageLine[] Cover
 
 public static class RatingPublication
 {
+    internal static List<string> ProvisionalReasons(int games,int dates,int opponents,double? deviation,RatingParameters config)
+    {
+        var reasons=new List<string>();
+        if(games<config.MinimumGames) reasons.Add($"Fewer than {config.MinimumGames} games");
+        if(dates<config.MinimumDates) reasons.Add($"Fewer than {config.MinimumDates} dates");
+        if(opponents<config.MinimumOpponents) reasons.Add($"Fewer than {config.MinimumOpponents} opponents");
+        if(deviation>config.MaximumDeviation) reasons.Add("High model uncertainty");
+        return reasons;
+    }
     // A single bridge player can connect otherwise isolated fields. Mark the whole pool
     // as weakly comparable even when its members clear the individual precision threshold.
     private static HashSet<int> WeakPools(RatingGame[] games,Dictionary<int,int> pools)
@@ -79,11 +88,7 @@ public static class RatingPublication
             {
                 var history=(model=="Current"?fit.Current:fit.Career).GetValueOrDefault(id)?.ToArray()??[];
                 var value=history.LastOrDefault();
-                var reasons=new List<string>();
-                if(played.Length<config.MinimumGames) reasons.Add($"Fewer than {config.MinimumGames} games");
-                if(dates.Length<config.MinimumDates) reasons.Add($"Fewer than {config.MinimumDates} dates");
-                if(opponents<config.MinimumOpponents) reasons.Add($"Fewer than {config.MinimumOpponents} opponents");
-                if(value?.Deviation>config.MaximumDeviation) reasons.Add("High model uncertainty");
+                var reasons=ProvisionalReasons(played.Length,dates.Length,opponents,value?.Deviation,config);
                 string status=value==null?"Unrated":reasons.Count>0?"Provisional":"Established";
                 var standing=new PlayerStanding(id,name,model,value?.Rating,value?.Deviation,value?.Rating-value?.Deviation,null,
                     value==null?null:fit.Pools[id],status,reasons.ToArray(),active,recent,played.Length,wins,lines.Sum(f=>f.Losses),

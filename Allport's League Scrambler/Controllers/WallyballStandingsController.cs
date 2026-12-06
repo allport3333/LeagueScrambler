@@ -122,7 +122,28 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         if(data.Count==0) return Ok(new[]{"Current","Career"}.Select(m=>new {standing=Unrated(id,name,m), history=Array.Empty<object>(),formats=Array.Empty<object>()}));
         var docs=data.Select(JObject.Parse).ToArray();
         foreach(var d in docs) d["standing"]["name"]=name;
+        var current=docs.SingleOrDefault(d=>(string)d["standing"]["model"]=="Current");
+        if((double?)current?["standing"]["rating"] is double currentRating)
+        {
+            var parameters=await db.Database.SqlQuery<string>($"SELECT Parameters AS Value FROM dbo.WsrRun WHERE Id={run}").SingleAsync();
+            var games=await db.Database.SqlQuery<PeakGameRow>($@"
+                SELECT g.Played,JSON_QUERY(g.Document,'$.a') SideA,JSON_QUERY(g.Document,'$.b') SideB
+                FROM dbo.WsrGamePlayer p JOIN dbo.WsrGame g ON g.RunId=p.RunId AND g.SourceId=p.SourceId
+                WHERE p.RunId={run} AND p.PlayerId={id}").ToListAsync();
+            var history=JsonSerializer.Deserialize<HistoricalEstimate[]>(current["history"].ToString(),RatingWorker.Json);
+            var peak=CurrentSkillPeak.From(history,games.Select(g=>g.ForPlayer(id)),
+                JsonSerializer.Deserialize<RatingParameters>(parameters,RatingWorker.Json),currentRating);
+            if(peak!=null) current["peak"]=JObject.Parse(RatingWorker.Serialize(peak));
+        }
         return Ok(docs);
+    }
+    public sealed record PeakGameRow(DateOnly Played,string SideA,string SideB)
+    {
+        public PeakGame ForPlayer(int id)
+        {
+            var a=JsonSerializer.Deserialize<int[]>(SideA);
+            return new(Played,a.Contains(id)?JsonSerializer.Deserialize<int[]>(SideB):a);
+        }
     }
     [HttpGet("players/{id:int}/games")]
     public async Task<IActionResult> Games(long run,int id,string format="",DateOnly? from=null, DateOnly? to=null,int page=1)

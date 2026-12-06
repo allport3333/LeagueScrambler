@@ -64,17 +64,38 @@
         Estimated WSR <strong>{{(item.standing.rating|number:'1.0-0')??'Unrated'}}</strong> · {{item.standing.reliability}}
         @if(item.standing.rating!==null){<p>SD {{item.standing.deviation|number:'1.0-1'}} · Conservative score {{item.standing.rankingValue|number:'1.0-1'}} · Pool {{item.standing.pool}} · Official rank {{item.standing.rank??'—'}}</p>}
         @if(item.standing.limitedComparison){<p>Limited comparison. A single connecting player links parts of this pool.</p>}
-        @if(item.standing.reasons.length){<small>{{item.standing.reasons.join(' · ')}}</small>}</section>}</div>
+        @if(item.standing.reasons.length){<small>{{item.standing.reasons.join(' · ')}}</small>}</section>}
+        <section aria-labelledby="peak-heading"><h2 id="peak-heading">Peak Skill Rating</h2>
+          @if(peak; as best){
+            <strong>{{best.highest.rating|number:'1.0-0'}}</strong> · {{best.highest.reliability ?? 'Reliability unknown'}}
+            @if(best.highest.date){<p><time [attr.datetime]="best.highest.date">{{(best.highest.date+'T00:00:00Z')|date:'longDate':'UTC'}}</time></p>}
+            @else {<p>Achievement date unavailable</p>}
+            <p class="peak-gap">@if(best.difference===0){Personal Best}
+              @else {Current Skill is {{best.difference<0.1?'less than 0.1':(best.difference|number:'1.0-1')}} points below peak.}</p>
+            @if(best.highest.reliability!=='Established' && best.established; as high){
+              <small>Highest established WSR {{high.rating|number:'1.0-0'}} · {{(high.date+'T00:00:00Z')|date:'longDate':'UTC'}}</small>}
+          } @else {<p>No verified Current Skill history.</p>}
+        </section>
+      </div>
       <section><h2>Verified performance</h2><p>{{d.standing.games}} games · {{d.standing.wins}} wins · {{d.standing.losses}} losses · {{d.standing.ties}} ties · {{d.standing.winPercent|number:'1.0-1'}}% wins</p>
-        <p>Team points {{d.standing.pointsFor}} for / {{d.standing.pointsAgainst}} against · Average margin {{d.standing.margin|number:'1.0-1'}} · Last played {{d.standing.lastPlayed??'—'}} · Peak current WSR {{(peak|number:'1.0-0')??'—'}}</p>
+        <p>Team points {{d.standing.pointsFor}} for / {{d.standing.pointsAgainst}} against · Average margin {{d.standing.margin|number:'1.0-1'}} · Last played {{d.standing.lastPlayed??'—'}}</p>
         @if(d.formats.length){<div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Games</th><th>W–L–T</th><th>Win %</th><th>Points for / against</th><th>Avg margin</th></tr></thead><tbody>
           @for(f of d.formats;track f.format){<tr><td>{{f.format}}</td><td>{{f.events}}</td><td>{{f.games}}</td><td>{{f.wins}}–{{f.losses}}–{{f.ties}}</td><td>{{100*f.wins/f.games|number:'1.0-1'}}</td><td>{{f.pointsFor}} / {{f.pointsAgainst}}</td><td>{{(f.pointsFor-f.pointsAgainst)/f.games|number:'1.0-1'}}</td></tr>}</tbody></table></div>}
       </section>
       @if(d.history.length){<section><h2>Rating history</h2><p>{{model==='Current'?'Day-end skill estimates, including uncertainty growth during inactivity.':'Independent career fits through each displayed cutoff.'}}</p>
         @let points=chart(d.history);
+        @if(points.length){
         <svg viewBox="0 0 600 120" role="img" aria-label="Rating history"><polyline [attr.points]="line(points)" fill="none" stroke="currentColor" stroke-width="2"/>
-          @for(p of points;track p.date){<circle [attr.cx]="p.x" [attr.cy]="p.y" r="3"><title>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</title></circle>}</svg>
+          @for(p of points;track p.date){
+            @if(model==='Current' && p.date===peak?.highest?.date){
+              <circle class="peak-marker" [attr.cx]="p.x" [attr.cy]="p.y" r="6">
+                <title>Peak Skill Rating · {{p.rating|number:'1.0-1'}} WSR · {{p.date}}</title>
+              </circle>
+            } @else {<circle [attr.cx]="p.x" [attr.cy]="p.y" r="3"><title>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</title></circle>}
+          }</svg>
         <div class="axis"><span>{{points[0].date}}</span><span>{{points[points.length-1].date}}</span></div>
+        @if(model==='Current' && peak?.highest?.date){<p class="peak-key">Peak Skill Rating · {{peak!.highest.rating|number:'1.0-1'}} WSR · {{peak!.highest.date}}</p>}
+        }
         <details><summary>History values</summary><ul>@for(p of d.history; track p.date; let i=$index){<li>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}} @if(i>0){ � Change {{p.rating-d.history[i-1].rating|number:'1.0-1'}} }</li>}</ul></details>
       </section>}
       @if(d.standing.games){<section><h2>Game evidence</h2><p>Filters apply to the game list. Ratings use all eligible formats.</p>

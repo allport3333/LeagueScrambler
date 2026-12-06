@@ -35,6 +35,7 @@ else if (args.Contains("--development-inventory") || args.Contains("--developmen
 else
 {
     ModelChecks.Run();
+    PeakChecks.Run();
     var evidence=new RatingEvidence(new DateOnly(2026,12,5));
     evidence.Players.Add(1,"A"); evidence.Players.Add(2,"B");
     var item=evidence.Event("test","Test event","Pickup","Wallyball");
