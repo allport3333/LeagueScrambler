@@ -85,22 +85,50 @@
         @if(d.formats.length){<div class="scroll"><table><thead><tr><th>Format</th><th>Events</th><th>Games</th><th>W–L–T</th><th>Win %</th><th>Points for / against</th><th>Avg margin</th></tr></thead><tbody>
           @for(f of d.formats;track f.format){<tr><td>{{f.format}}</td><td>{{f.events}}</td><td>{{f.games}}</td><td>{{f.wins}}–{{f.losses}}–{{f.ties}}</td><td>{{100*f.wins/f.games|number:'1.0-1'}}</td><td>{{f.pointsFor}} / {{f.pointsAgainst}}</td><td>{{(f.pointsFor-f.pointsAgainst)/f.games|number:'1.0-1'}}</td></tr>}</tbody></table></div>}
       </section>
-      @if(d.history.length){<section><h2>Rating history</h2><p>{{model==='Current'?'Day-end skill estimates, including uncertainty growth during inactivity.':'Independent career fits through each displayed cutoff.'}}</p>
-        @let points=chart(d.history);
-        @if(points.length){
-        <svg viewBox="0 0 600 120" role="img" aria-label="Rating history"><polyline [attr.points]="line(points)" fill="none" stroke="currentColor" stroke-width="2"/>
-          @for(p of points;track p.date){
-            @if(model==='Current' && p.date===peak?.highest?.date){
-              <circle class="peak-marker" [attr.cx]="p.x" [attr.cy]="p.y" r="6">
-                <title>Peak Skill Rating · {{p.rating|number:'1.0-1'}} WSR · {{p.date}}</title>
-              </circle>
-            } @else {<circle [attr.cx]="p.x" [attr.cy]="p.y" r="3"><title>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</title></circle>}
-          }</svg>
-        <div class="axis"><span>{{points[0].date}}</span><span>{{points[points.length-1].date}}</span></div>
-        @if(model==='Current' && peak?.highest?.date){<p class="peak-key">Peak Skill Rating · {{peak!.highest.rating|number:'1.0-1'}} WSR · {{peak!.highest.date}}</p>}
-        }
-        <details><summary>History values</summary><ul>@for(p of d.history; track p.date; let i=$index){<li>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}} @if(i>0){ � Change {{p.rating-d.history[i-1].rating|number:'1.0-1'}} }</li>}</ul></details>
-      </section>}
+      @if(d.history.length){
+        @let dates=currentDetail?.playingDates ?? [];
+        @let career=model==='Career';
+        <section class="history-panel">
+          <div class="history-header"><h2>Rating history</h2>
+            <div class="history-axes" role="group" aria-label="Horizontal axis">
+              @for(option of axes;track option){<button type="button" [attr.aria-pressed]="axis===option" (click)="axis=option">{{option}}</button>}
+            </div>
+          </div>
+          <p>{{career?'Career fits are dated by their calculation cutoff. Playing Dates places each fit at the last game it covers.':
+            axis==='Playing Dates'?'Each playing date shows its closing Current Skill rating.':'Dates are spaced by elapsed time. Dashed spans mark breaks of six weeks or more.'}}</p>
+          @if(d.history | historyChart:dates:career:axis:peak?.highest; as chart){
+            <div class="plot-layout">
+              <div class="rating-scale" aria-hidden="true"><span>{{chart.high|number:'1.0-0'}}</span><span>{{chart.low|number:'1.0-0'}}</span></div>
+              <svg class="history-plot" role="img" aria-label="Rating history" tabindex="0"
+                (pointermove)="inspect(chart.points,$event)" (pointerdown)="inspect(chart.points,$event)" (keydown)="step(chart.points,$event)">
+                <title>Rating history by {{axis}}. Use the left and right arrow keys to inspect observations.</title>
+                @for(segment of chart.segments;track segment.to.date){
+                  <line [attr.x1]="segment.from.x+'%'" [attr.y1]="segment.from.y+'%'" [attr.x2]="segment.to.x+'%'" [attr.y2]="segment.to.y+'%'"
+                    [class.break-span]="segment.break"/>
+                }
+                @for(p of chart.points;track p.date){
+                  <circle class="observation" [attr.cx]="p.x+'%'" [attr.cy]="p.y+'%'" [attr.r]="inspectedDate===p.date?5:chart.points.length>100?2:3.5">
+                    <title>{{career?'Career fit through':'Played'}} {{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}</title>
+                  </circle>
+                }
+                @if(chart.marker;as m){<circle class="peak-marker" [attr.cx]="m.x+'%'" [attr.cy]="m.y+'%'" r="6">
+                  <title>Peak Skill Rating · {{m.rating|number:'1.0-1'}} WSR · {{m.date}}{{m.offDay?' · Model update without a game':''}}</title>
+                </circle>}
+              </svg>
+              <div class="axis" [class.single-date]="chart.firstLabel===chart.lastLabel"><span>{{chart.firstLabel}}</span>
+                @if(chart.firstLabel!==chart.lastLabel){<span>{{chart.lastLabel}}</span>}</div>
+            </div>
+            @let inspected=chart.byDate.get(inspectedDate) ?? chart.points[chart.points.length-1];
+            <small>{{career?'Career fit through':'Played'}} {{inspected.date}} · {{inspected.rating|number:'1.0-1'}} WSR · SD {{inspected.deviation|number:'1.0-1'}}
+              @if(career && inspected.playedDate!==inspected.date){ · Last game {{inspected.playedDate}}}</small>
+            @if(chart.marker;as m){<p class="peak-key">Peak Skill Rating · {{m.rating|number:'1.0-1'}} WSR · {{m.date}}{{m.offDay?' · Model update without a game':''}}</p>}
+            @if(d.standing.rating!==chart.last.rating){<p>The latest model update gives {{d.standing.rating|number:'1.0-1'}} WSR. The last plotted estimate was {{chart.last.rating|number:'1.0-1'}} WSR on {{chart.last.date}}.</p>}
+          } @else {<p>No dated estimate is available for a verified playing date.</p>}
+          <details><summary>History values</summary><ul>@for(p of d.history;track $index;let i=$index){<li>{{p.date}} · {{p.rating|number:'1.0-1'}} WSR · SD {{p.deviation|number:'1.0-1'}}
+            · {{career?'Career fit cutoff':dates.includes(p.date)?'Playing date':'Model update without a game'}}
+            @if(i>0){ · Change {{p.rating-d.history[i-1].rating|number:'1.0-1'}} }</li>}</ul></details>
+        </section>
+      }
       @if(d.standing.games){<section><h2>Game evidence</h2><p>Filters apply to the game list. Ratings use all eligible formats.</p>
         <div class="filters"><label>Format<select [(ngModel)]="format" (change)="gamePage=1;load()"><option value="">All formats</option>@for(f of d.formats;track f.format){<option>{{f.format}}</option>}</select></label>
           <label>From<input type="date" [(ngModel)]="from" (change)="gamePage=1;load()"></label><label>Through<input type="date" [(ngModel)]="to" (change)="gamePage=1;load()"></label></div>

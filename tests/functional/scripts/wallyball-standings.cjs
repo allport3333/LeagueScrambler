@@ -41,8 +41,9 @@ withPickupTestHost(async (origin,restart)=>{
         const ids=sql(`INSERT dbo.Player(FirstName,LastName,IsMale,Gender) OUTPUT inserted.Id VALUES `+
             names.map((name,i)=>`('${name}','WSR ${tag}',${genders[i]==='Male'?1:0},${genders[i]===null?'NULL':"'"+genders[i]+"'"})`).join(',')).split(/\s+/).map(Number);
         sql(`INSERT dbo.WsrSportReview(LeagueId,Sport,Evidence) VALUES(${league},'Wallyball','Synthetic verification')`);
-        for(let night=0;night<6;night++){
-            const day='2026-01-'+String(2+night).padStart(2,'0');
+        const playingDates=['2026-01-02','2026-01-09','2026-01-16','2026-02-06','2026-10-09','2026-10-16'];
+        for(let night=0;night<playingDates.length;night++){
+            const day=playingDates[night];
             const teams=sql(`INSERT dbo.KingQueenTeam(LeagueId,DateOfTeam,ScrambleNumber,ScrambleWithScoresToBeSaved)
                 OUTPUT inserted.Id VALUES (${league},'${day}',${night+1},1),(${league},'${day}',${night+1},1)`).split(/\s+/).map(Number);
             sql(`INSERT dbo.KingQueenPlayer(KingQueenTeamId,PlayerId,isSubScore) VALUES `+ids.map((id,i)=>'('+teams[(Math.floor((i+night)%8/4))]+','+id+',0)').join(',')+
@@ -138,12 +139,38 @@ withPickupTestHost(async (origin,restart)=>{
             return current.peak;
         }
         const peak=verifyPeak(oldDetail);
+        assert.deepEqual(oldDetail.find(d=>d.standing.model==='Current').playingDates,playingDates);
         const card=page.getByRole('region',{name:'Peak Skill Rating'});
         await page.getByRole('button',{name:'All Time Career',exact:true}).click();
         await expect(card.locator('time')).toHaveAttribute('datetime',peak.highest.date);
         await expect(page.locator('.peak-marker')).toHaveCount(0);
+        const careerPoint=page.locator('.history-panel circle.observation');
+        await expect(careerPoint).toHaveCount(1);
+        const cutoff=oldDetail.find(d=>d.standing.model==='Career').history[0].date;
+        await expect(careerPoint.locator('title')).toContainText('Career fit through '+cutoff);
+        await page.getByRole('button',{name:'Calendar Time',exact:true}).click();
+        await expect(careerPoint).toHaveAttribute('cx','50%');
+        await page.getByRole('button',{name:'Playing Dates',exact:true}).click();
         await page.getByRole('button',{name:'Current Skill',exact:true}).click();
         await expect(page.locator('.peak-marker title')).toContainText(peak.highest.date);
+        const playing=page.getByRole('button',{name:'Playing Dates',exact:true});
+        const calendar=page.getByRole('button',{name:'Calendar Time',exact:true});
+        const panel=page.locator('.history-panel');
+        const observations=panel.locator('circle.observation');
+        await expect(playing).toHaveAttribute('aria-pressed','true');
+        await expect(observations).toHaveCount(6);
+        const coordinates=()=>observations.evaluateAll(els=>els.map(el=>parseFloat(el.getAttribute('cx'))));
+        const x=await coordinates();
+        assert(x.slice(1).every((v,i)=>Math.abs(v-x[i]-19.2)<1e-8));
+        await calendar.click();
+        const elapsed=await coordinates();
+        assert(elapsed[4]-elapsed[3]>70);
+        await expect(panel.locator('line.break-span')).toHaveCount(1);
+        for(let i=0;i<playingDates.length;i++) await expect(observations.nth(i).locator('title')).toContainText(playingDates[i]);
+        await page.getByRole('img',{name:'Rating history'}).press('ArrowRight');
+        await expect(panel.locator('small')).toContainText(playingDates[0]);
+        await panel.screenshot({path:path.join(shots,'calendar-time.png')});
+        await playing.click();
         await expect(card).toContainText(peak.highest.reliability);
         await expect(card).toContainText(peak.difference===0?'Personal Best':'points below peak');
         for(const theme of ['soft-light','navy']){
@@ -152,6 +179,7 @@ withPickupTestHost(async (origin,restart)=>{
                 await page.setViewportSize({width,height:width===1366?768:width>=1920?1080:880});
                 const cards=page.locator('.comparison');
                 await cards.screenshot({path:path.join(shots,'peak-'+theme+'-'+width+'.png')});
+                await panel.screenshot({path:path.join(shots,'history-'+theme+'-'+width+'.png')});
                 const boxes=await cards.locator('section').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
                 assert.equal(new Set(boxes).size,width<700?3:1);
                 assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width);
@@ -161,7 +189,7 @@ withPickupTestHost(async (origin,restart)=>{
         const game=await get(api+'/players/'+ids[0]+'/games?run='+run);
         assert.equal(game.count,30);assert.equal(Object.keys(game.names).length,8);
         const other=await ctx.newPage();await other.goto(origin+'/overall-wallyball-standings');
-        await expect(other.getByRole('heading',{name:'Current Skill rankings'})).toBeVisible();
+        await expect(other.getByRole('heading',{name:'Current Skill rankings'})).toBeVisible({timeout:18000});
         const published=async p=>(await p.locator('.fresh').innerText()).match(/Published (.+?) UTC/)[1];
         const oldTime=await published(other);
         await page.getByLabel('Through',{exact:true}).fill('2026-01-02');

@@ -143,6 +143,8 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
                 SELECT g.Played,JSON_QUERY(g.Document,'$.a') SideA,JSON_QUERY(g.Document,'$.b') SideB
                 FROM dbo.WsrGamePlayer p JOIN dbo.WsrGame g ON g.RunId=p.RunId AND g.SourceId=p.SourceId
                 WHERE p.RunId={run} AND p.PlayerId={id}").ToListAsync();
+            var playingDates=games.Select(g=>g.Played).Distinct().Order().ToArray();
+            current["playingDates"]=JArray.Parse(RatingWorker.Serialize(playingDates));
             var history=JsonSerializer.Deserialize<HistoricalEstimate[]>(current["history"].ToString(),RatingWorker.Json);
             var peak=CurrentSkillPeak.From(history,games.Select(g=>g.ForPlayer(id)),
                 JsonSerializer.Deserialize<RatingParameters>(parameters,RatingWorker.Json),currentRating);

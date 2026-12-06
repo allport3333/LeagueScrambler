@@ -14,3 +14,11 @@ Both models use the same weighted Bernoulli log likelihood. Margin increases the
 
 
 The comparison graph joins all participants in each verified game. Disconnected components receive separate official rankings. If removing one connecting player splits a component, its players receive a limited-comparison label. This detects a single-player bridge; it cannot quantify every kind of weak overlap. The displayed trend measures the change between the last two relevant dated estimates for the selected model.
+
+## Reading rating history
+
+Playing Dates gives each distinct date with a verified game for this player one horizontal position. Both the games and the snapshots come from the selected publication. Current Skill shows the closing estimate for each date. If several snapshots share a date, the final one in publication order supplies the point. Calendar Time spaces the same estimates by their actual dates. A dashed span marks a gap of at least six weeks between games.
+
+Career history contains only the published historical fits. Playing Dates places each fit at the last personal playing date it covers. Calendar Time places it on the calculation cutoff. The readout identifies both dates when they differ. Periods without new personal games remain available under History values, along with Current Skill updates on days when other players competed.
+
+The peak marker uses the published Current Skill peak, including its earliest dated occurrence when values tie. A peak from a model update on a day without a personal game carries that label. Playing Dates positions it between the surrounding dates, or at the edge after the final game. Its tooltip retains the actual achievement date.
