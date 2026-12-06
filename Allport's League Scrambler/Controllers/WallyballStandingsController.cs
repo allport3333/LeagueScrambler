@@ -67,7 +67,7 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         return Accepted();
     }
 
-    public sealed record Row(string Document,string Name,int PlayerId,double? Rating,double? RankingValue,int? Pool,int? Rank,int? GenderRank,
+    public sealed record Row(string Document,string Name,int PlayerId,double? Rating,int? Pool,int? Rank,int? GenderRank,long SortPosition,
         string Reliability,bool Active,int Games,double? WinPercent);
     private static Task<bool> Published(DataContext db,long run)=>db.Database.SqlQuery<int>(
         $"SELECT 1 Value FROM dbo.WsrRun WHERE Id={run} AND State='Published'").AnyAsync();
@@ -81,10 +81,18 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
             gender is not ("All" or "Male" or "Female" or "Unspecified")) return BadRequest();
         await using var db=new DataContext();
         if(!await Published(db,run)) return NotFound();
-        // Rank the complete selected gender within each published pool, before search, other filters and pagination.
-        var rows=db.Database.SqlQuery<Row>($@"SELECT JSON_QUERY(w.Document,'$.standing') Document,CONCAT(p.FirstName,' ',p.LastName) Name,p.Id PlayerId,w.Rating,w.RankingValue,
+        // Both windows see the complete gender population. Only official ranks are pool-specific.
+        // Statistical positions use full stored precision, with permanent player ID breaking exact ties.
+        var rows=db.Database.SqlQuery<Row>($@"SELECT JSON_QUERY(w.Document,'$.standing') Document,CONCAT(p.FirstName,' ',p.LastName) Name,p.Id PlayerId,w.Rating,
             CASE WHEN {gender}<>'All' AND w.Rank IS NOT NULL THEN
-                COUNT(w.Rank) OVER (PARTITION BY w.Pool ORDER BY w.Rank ROWS UNBOUNDED PRECEDING) END GenderRank,
+                COUNT(w.Rank) OVER (PARTITION BY w.Pool ORDER BY w.Rank,p.Id ROWS UNBOUNDED PRECEDING) END GenderRank,
+            ROW_NUMBER() OVER (ORDER BY
+                CASE WHEN {sort}='Rating' THEN w.Rating END DESC,
+                CASE WHEN {sort}='Conservative' THEN w.RankingValue END DESC,
+                CASE WHEN {sort}='Games' THEN COALESCE(w.Games,0) END DESC,
+                CASE WHEN {sort}='Wins' THEN w.WinPercent END DESC,
+                CASE WHEN {sort}='Name' THEN CONCAT(p.FirstName,' ',p.LastName) END,
+                p.Id) SortPosition,
             w.Pool,w.Rank,COALESCE(w.Reliability,'Unrated') Reliability,COALESCE(w.Active,CAST(0 AS bit)) Active,COALESCE(w.Games,0) Games,w.WinPercent
             FROM dbo.Player p LEFT JOIN dbo.WsrPlayer w ON w.RunId={run} AND w.Model={model} AND w.PlayerId=p.Id
             WHERE {gender}='All' OR {gender}=CASE LTRIM(RTRIM(p.Gender))
@@ -94,15 +102,20 @@ public sealed class WallyballStandingsController(RatingWorker worker):Controller
         else if(reliability!="All") rows=rows.Where(p=>p.Reliability==reliability);
         if(activity!="All") rows=rows.Where(p=>p.Active==(activity=="Active"));
         var count=await rows.CountAsync();
-        var ordered=sort switch { "Rating"=>rows.OrderByDescending(p=>p.Rating),"Games"=>rows.OrderByDescending(p=>p.Games),
-            "Conservative"=>rows.OrderByDescending(p=>p.RankingValue),
-            "Wins"=>rows.OrderByDescending(p=>p.WinPercent),"Name"=>rows.OrderBy(p=>p.Name),
-            _=>rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.Rating) };
-        var data=await ordered.ThenBy(p=>p.PlayerId).Skip((page-1)*50).Take(50).ToListAsync();
-        return Ok(new { count, gender, rows=data.Select(p=> {
+        var ordered=sort=="Rank"
+            ? rows.OrderBy(p=>p.Rank==null).ThenBy(p=>p.Pool).ThenBy(p=>p.Rank).ThenByDescending(p=>p.Rating).ThenBy(p=>p.PlayerId)
+            : rows.OrderBy(p=>p.SortPosition);
+        var data=await ordered.Skip((page-1)*50).Take(50).ToListAsync();
+        return Ok(new { count, gender, sort, rows=data.Select(p=> {
             var row=p.Document==null?Unrated(p.PlayerId,p.Name,model):JObject.Parse(p.Document);
             row["name"]=p.Name;
             row["genderRank"]=p.GenderRank;
+            long? position=sort switch {
+                "Rank"=>gender=="All"?p.Rank:p.GenderRank,
+                "Rating" when p.Rating==null=>null,
+                _=>p.SortPosition
+            };
+            row["position"]=position;
             return row;
         }) });
     }

@@ -22,7 +22,7 @@ interface Coverage { format: string; events: number; games: number; bothScores: 
 interface Game { id: string; date: string; event: {name: string; format: string}; a: number[]; b: number[]; scoreA: number; scoreB: number;
     prediction: { expected: number; actual: number; weight: number }; }
 interface Page<T> { count: number; rows: T[]; }
-interface Rankings extends Page<Standing & { genderRank: number | null }> { gender: string; }
+interface Rankings extends Page<Standing & { position: number | null }> { gender: string; sort: string; }
 interface EvidencePage extends Page<Game> { names: Record<number,string>; }
 interface Issue { source: string; event: string; format: string; reason: string; }
 interface Status { conservativeOfficialRanks: boolean; activeMonths: number; publishedRun: number; lastCheckedUtc: string; publishedUtc: string; algorithm: string; freshness: string; failure: string; enabled: boolean; progress: string; retryAfterUtc: string;
@@ -49,6 +49,15 @@ export class StandingsComponent implements OnInit, OnDestroy {
     coverage=false; issueFormat=''; loading=true; updating=false; error=''; requesting=false; confirmExistingWallyball=false;
     get selected() { return this.details.find(d=>d.standing.model===this.model); }
     get summary() { return this.status?.summary?.[this.model]; }
+    get positionHeading() {
+        if(this.rows?.sort==='Rank') return 'Official rank';
+        if(this.rows?.sort!=='Rating') return 'Position';
+        switch(this.rows.gender) {
+            case 'Female': return "Women's rank";
+            case 'Male': return "Men's rank";
+            default: return 'WSR rank';
+        }
+    }
     get busy() { return this.requesting || ['Calculating','Recalculation pending'].includes(this.status?.freshness??''); }
     get peak() { return this.details.find(d=>d.standing.model==='Current')?.peak; }
     ngOnInit() {

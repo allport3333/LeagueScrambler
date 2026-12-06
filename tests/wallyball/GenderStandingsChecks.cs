@@ -27,12 +27,13 @@ static class GenderStandingsChecks
                 int? rank=provisional || (!active && model=="Current") ? null : pool==2 ? 1 :
                     model=="Career"? (index==59?1:59-index) : index;
                 string reliability=provisional?"Provisional":"Established";
-                double rating=1800-index;
-                double conservative=rating-(index==2?180:100);
+                double rating=index switch {58=>1798.45,3 or 4=>1797.40,5=>1797.49,_=>1800-index};
+                double conservative=1800-index-(index==2?180:100);
+                double winPercent=100-index;
                 string name=player.FirstName+" "+player.LastName;
                 string document=new JObject {["standing"]=JObject.FromObject(new {id=player.Id, name, model, rating,rank,pool,reliability,active,games=index})}.ToString();
-                await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrPlayer(RunId,Model,PlayerId,Name,Rating,RankingValue,Pool,Rank,Reliability,Active,Games,Document)
-                    VALUES({run},{model},{player.Id},{name},{rating},{conservative},{pool},{rank},{reliability},{active},{index},{document})");
+                await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.WsrPlayer(RunId,Model,PlayerId,Name,Rating,RankingValue,Pool,Rank,Reliability,Active,Games,WinPercent,Document)
+                    VALUES({run},{model},{player.Id},{name},{rating},{conservative},{pool},{rank},{reliability},{active},{index},{winPercent},{document})");
             }
         }
         async Task<JObject> Read(string model,string gender,string search="GenderFixture",string reliability="Rated",string activity="All",string sort="Rank",int page=1)
@@ -70,6 +71,39 @@ static class GenderStandingsChecks
             var inactive=(await Read(model,"Female",activity:"Inactive"))["rows"].Single();
             Check(model=="Current"?inactive["genderRank"].Type==JTokenType.Null:(int)inactive["genderRank"]==1,"Inactive eligibility");
             Check((int)(await Read(model,"Unspecified"))["count"]==2 && (int)(await Read(model,"Male"))["count"]==1,"Missing or unspecified gender");
+            foreach(var gender in new[]{"All","Female","Male","Unspecified"})
+            {
+                var official=await Read(model,gender);
+                foreach(var row in official["rows"])
+                    Check(JToken.DeepEquals(row["position"],row[gender=="All"?"rank":"genderRank"]),"Displayed official rank");
+
+                foreach(var sort in new[]{"Rating","Games","Wins","Conservative","Name"})
+                {
+                    var result=await Read(model,gender,sort:sort);
+                    var next=await Read(model,gender,sort:sort,page:2);
+                    var sortedRows=result["rows"].Children<JObject>().Concat(next["rows"].Children<JObject>()).ToArray();
+                    var positions=sortedRows.Select(r=>(int)r["position"]).ToArray();
+                    // Alphabetical positions can also include unrated profiles outside the search.
+                    Check(sort=="Name"?positions.SequenceEqual(positions.Order().Distinct()):
+                        positions.SequenceEqual(Enumerable.Range(1,sortedRows.Length)),"Nonsequential "+sort+" positions for "+gender);
+                    if(sort=="Rating")
+                    {
+                        var expected=sortedRows.OrderByDescending(r=>(double)r["rating"]).ThenBy(r=>(int)r["id"]);
+                        Check(sortedRows.SequenceEqual(expected),"Stored precision or exact tie order");
+                    }
+                    var last=sortedRows.Last();
+                    var match=await Read(model,gender,(string)last["name"],(string)last["reliability"],
+                        (bool)last["active"]?"Active":"Inactive",sort);
+                    Check((int)match["rows"].Single()["position"]==positions[^1],"Display filters renumbered "+sort);
+                }
+            }
+            var provisional=(await Read(model,"Female",reliability:"Provisional",sort:"Rating"))["rows"].Single();
+            Check((int)provisional["position"]==1 && provisional["rank"].Type==JTokenType.Null,
+                "Provisional estimate above established players gets a statistical position only");
+            var unrated=(await Read(model,"All","Fixture Player","Unrated",sort:"Rating"))["rows"].First();
+            Check(unrated["position"].Type==JTokenType.Null,"Unrated player received a WSR position");
+            var byGames=(await Read(model,"All",(string)unrated["name"],"Unrated",sort:"Games"))["rows"].First();
+            Check((int)byGames["position"]>60,"Zero-game profile missing its games position");
         }
         Check(await admin.Players(run,gender:"invalid") is BadRequestResult,"Invalid gender accepted");
         Console.WriteLine("PASS gender standings preserve published eligibility, ranks, pools and filters across pages in both models");

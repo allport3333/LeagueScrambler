@@ -22,8 +22,14 @@
     @else if (!playerId && summary) {
       <p class="summary">Database totals · <b>{{summary.rated}} rated players</b> · {{summary.established}} established · {{summary.provisional}} provisional · {{summary.unrated}} unrated · {{summary.eligible}} eligible games · {{summary.excluded}} excluded</p>
       <section><h2>{{model==='Current'?'Current Skill':'All Time Career'}} rankings</h2>
-        <p>{{status.conservativeOfficialRanks?'This publication ranks eligible players by conservative score.':'Official rank orders eligible players by estimated WSR within each connected pool.'}}
-          {{model==='Current'?'Established players active within '+status.activeMonths+' months qualify.':'Established players qualify across their entire careers.'}} Conservative score subtracts one standard deviation (SD) from estimated WSR.</p>
+        @if(rows?.sort==='Rank'){
+          <p>{{status.conservativeOfficialRanks?'This publication ranks eligible players by conservative score.':'Official rank orders eligible players by estimated WSR within each connected pool.'}}
+            {{model==='Current'?'Established players active within '+status.activeMonths+' months qualify.':'Established players qualify across their entire careers.'}}</p>
+        } @else if(rows?.sort==='Rating'){
+          <p>Estimated WSR ranks all rated players in the selected gender group, including provisional players. Exact ties are ordered by player ID.</p>
+        } @else if(rows){
+          <p>Positions follow the selected sort across the gender group.{{rows.sort==='Conservative'?' Conservative score subtracts one standard deviation from estimated WSR.':''}}</p>
+        }
         <div class="filters ranking-filters">
           <label>Player search<input type="search" [(ngModel)]="search" (ngModelChange)="find()"></label>
           <label><span id="standings-gender-label">Gender</span><select aria-labelledby="standings-gender-label" [(ngModel)]="gender" (change)="filter()">
@@ -32,16 +38,13 @@
           </select></label>
           <label>Reliability<select [(ngModel)]="reliability" (change)="filter()">@for(v of ['Rated','Established','Provisional','Unrated','All'];track v){<option>{{v}}</option>}</select></label>
           <label>Activity<select [(ngModel)]="activity" (change)="filter()">@for(v of ['All','Active','Inactive'];track v){<option>{{v}}</option>}</select></label>
-          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option value="Rank">Official rank</option><option value="Rating">Estimated WSR</option><option value="Conservative">Conservative score</option><option>Games</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
+          <label>Sort by<select [(ngModel)]="sort" (change)="filter()"><option value="Rank">Official rank</option><option value="Rating">Estimated WSR</option><option value="Conservative">Conservative score</option><option value="Games">Games played</option><option value="Wins">Win percentage</option><option>Name</option></select></label>
         </div>
-        @let grouped = rows && rows.gender !== 'All';
         <p role="status">{{rows?.count}} matching {{rows?.count===1?'player':'players'}}</p>
-        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{grouped?'Gender rank':'Overall rank'}}</th><th scope="col">Player</th><th scope="col">Estimated WSR</th><th scope="col">Conservative score</th><th scope="col">Reliability</th><th scope="col">Games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
-          <tbody>@for(p of rows?.rows;track p.id){<tr><td>{{(grouped?p.genderRank:p.rank)??'—'}}
-            @if(grouped && p.rank!==null){<small>Overall #{{p.rank}}</small>}
-            @if(summary.pools>1 && p.pool){<small>Pool {{p.pool}}</small>}</td>
+        <div class="scroll" [attr.aria-busy]="updating"><table><thead><tr><th scope="col">{{positionHeading}}</th><th scope="col">Player</th><th scope="col">Estimated WSR</th><th scope="col">Conservative score</th><th scope="col">Reliability</th><th scope="col">Games</th><th scope="col">Win %</th><th scope="col">Avg margin</th><th scope="col">Last played</th><th scope="col">Trend</th></tr></thead>
+          <tbody>@for(p of rows?.rows;track p.id){<tr><td>{{p.position ?? (p.reliability==='Established' && !p.active?'Inactive':p.reliability)}}</td>
             <td><a [routerLink]="[base,p.id]">{{p.name}}</a></td><td><strong>{{(p.rating|number:'1.0-0')??'—'}}</strong></td><td>{{(p.rankingValue|number:'1.0-0')??'—'}}</td>
-            <td>{{p.reliability}} @if(p.rating!==null){<small>SD {{p.deviation|number:'1.0-0'}} · {{p.active?'Active':'Inactive'}}</small>@if(p.limitedComparison){<small>Limited comparison</small>}}</td>
+            <td>{{p.reliability}} @if(p.rating!==null){<small>SD {{p.deviation|number:'1.0-0'}} · {{p.active?'Active':'Inactive'}}</small>@if(summary.pools>1 && p.pool){<small>Pool {{p.pool}}</small>}@if(p.limitedComparison){<small>Limited comparison</small>}}</td>
             <td>{{p.games}}</td><td>{{p.winPercent|number:'1.0-1'}}</td><td>{{p.margin|number:'1.0-1'}}</td><td>{{p.lastPlayed??'—'}}</td><td>{{p.trend|number:'1.0-1'}}</td></tr>}
             @empty {<tr><td colspan="10">No players match these filters.</td></tr>}</tbody></table></div>
         <div class="pager"><button [disabled]="page===1" (click)="page=page-1;load()">Previous</button>Page {{page}}

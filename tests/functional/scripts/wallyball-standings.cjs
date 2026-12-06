@@ -74,12 +74,35 @@ withPickupTestHost(async (origin,restart)=>{
                 const expected=names.filter((_,i)=>choice==='All'||(genders[i]??'Unspecified')===choice);
                 await expect(page.getByText(expected.length+' matching players',{exact:true})).toBeVisible();
                 const table=page.locator('section').filter({has:gender}).getByRole('table');
-                await expect(table.locator('thead th').first()).toHaveText(choice==='All'?'Overall rank':'Gender rank');
+                const sortBy=page.getByLabel('Sort by');
+                await sortBy.selectOption('Rank');
+                await expect(table.locator('thead th').first()).toHaveText('Official rank');
                 await expect(table.getByRole('link')).toHaveCount(expected.length);
                 for(const name of expected) await expect(table.getByRole('link',{name:name+' WSR '+tag,exact:true})).toBeVisible();
+                for(const row of await table.locator('tbody tr').all()){
+                    if((await row.locator('td').nth(4).innerText()).includes('Provisional'))
+                        await expect(row.locator('td').first()).toHaveText('Provisional');
+                }
+                await sortBy.selectOption('Rating');
+                const heading={Male:"Men's rank",Female:"Women's rank"}[choice]??'WSR rank';
+                await expect(table.locator('thead th').first()).toHaveText(heading);
+                const positions=await table.locator('tbody tr td:first-child').allTextContents();
+                assert(positions.every(p=>/^\d+$/.test(p.trim())));
+                const numbers=positions.map(Number);
+                assert.deepEqual(numbers,[...new Set(numbers)].sort((a,b)=>a-b));
+                await expect(table.getByText(/Overall #/)).toHaveCount(0);
+                if(choice==='Female'){
+                    const last=await table.getByRole('link').last().innerText();
+                    await page.getByLabel('Player search').fill(last);
+                    await expect(table.getByRole('link')).toHaveCount(1);
+                    await expect(table.locator('tbody tr td').first()).toHaveText(positions.at(-1).trim());
+                    await page.getByLabel('Player search').fill('WSR '+tag);
+                    await expect(table.getByRole('link')).toHaveCount(expected.length);
+                }
             }
         }
         await page.getByLabel('Sort by').selectOption('Conservative');
+        await expect(page.getByRole('columnheader',{name:'Position',exact:true})).toBeVisible();
         await expect(page.getByRole('columnheader',{name:'Conservative score'})).toBeVisible();
         await expect(page.getByRole('columnheader',{name:'Estimated WSR'})).toBeVisible();
         await page.getByLabel('Sort by').selectOption('Name');
@@ -87,6 +110,8 @@ withPickupTestHost(async (origin,restart)=>{
         await expect(page.getByText('No players match these filters.')).toBeVisible();
         await page.getByLabel('Activity').selectOption('Active');
         await expect(page.getByText('3 matching players',{exact:true})).toBeVisible();
+        await page.getByLabel('Sort by').selectOption('Rating');
+        await expect(page.getByRole('columnheader',{name:"Women's rank"})).toBeVisible();
         for(const theme of ['soft-light','navy']){
             await page.evaluate(t=>{document.documentElement.dataset.theme=t;localStorage.setItem('league-hub-appearance',t);},theme);
             for(const width of [390,430,768,1024,1366,1440,1920,2560]){
