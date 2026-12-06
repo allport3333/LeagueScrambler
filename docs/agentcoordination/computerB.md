@@ -53,3 +53,9 @@ The owner approved the production capacity change, confirmed attendance, and rat
 Production league 41 revision 41 records the approved December 2 Court 1 attendance, including a vacant position. The scoped attendance command fills only blank seat identities backed by the reviewed roster and actual lineup. It used the existing scoring service and appended one audited revision. The preview and a repeated apply verified idempotency. Scores, standings, schedule positions, memberships, and prior revisions were preserved. The confirmed CSV and backups remain outside Git.
 
 The existing WSR worker published run 7 automatically after the audited revision. The season increased from 12 to 18 eligible games. All six Court 1 games appear in the new publication with seven verified participants per game. The absent player's ID is absent from all six, and the prior publication matched its checksums. The currently deployed IIS build completed this recovery without an application release or schema migration.
+
+## Combined release checkpoint
+
+Computer B reviewed and incorporated Computer A's published chart update at `6a6a07e`. The combined release also carries the scored-seat attendance review, the failed-recalculation retry fix, and the audited attendance command. The merge consolidated the two coordination sections in `AGENTS.md` while preserving both authorized collaboration branches and the post-commit peer checks. These changes require no schema migration or additional production attendance records.
+
+The pre-release production baseline is league 41 revision 41, with 462 scored games and 18 included in WSR publication 7. The release verification compares the same saved source records, season results, and memberships after IIS restarts.

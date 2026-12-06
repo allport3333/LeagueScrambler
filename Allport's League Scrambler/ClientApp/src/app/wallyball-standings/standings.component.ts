@@ -1,9 +1,13 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, Pipe, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, Subscription } from 'rxjs';
+import { HistoryAxis, SkillSnapshot, historyChart } from './history-chart';
+
+@Pipe({name:'historyChart'})
+class HistoryChartPipe { transform = historyChart; }
 
 type Model = 'Current' | 'Career';
 interface Standing {
@@ -12,11 +16,10 @@ interface Standing {
     losses: number; ties: number; pointsFor: number; pointsAgainst: number; winPercent: number; margin: number; lastPlayed: string;
     days: number; opponents: number; teammates: number; trend: number; limitedComparison: boolean;
 }
-interface Point { date: string; rating: number; deviation: number; }
 interface FormatLine { format: string; games: number; wins: number; losses: number; ties: number; pointsFor: number; pointsAgainst: number; events: number; }
 interface PeakEstimate { rating: number; date: string | null; reliability: string | null; }
 interface CurrentSkillPeak { highest: PeakEstimate; established: PeakEstimate | null; difference: number; }
-interface Detail { standing: Standing; history: Point[]; formats: FormatLine[]; peak?: CurrentSkillPeak; }
+interface Detail { standing: Standing; history: SkillSnapshot[]; formats: FormatLine[]; peak?: CurrentSkillPeak; playingDates?: string[]; }
 interface Coverage { format: string; events: number; games: number; bothScores: number; opponents: number; participants: number;
     sport: number; eligible: number; excluded: number; players: number; first: string; last: string; unpairedSources: number; reasons: Record<string,number>; }
 interface Game { id: string; date: string; event: {name: string; format: string}; a: number[]; b: number[]; scoreA: number; scoreB: number;
@@ -29,7 +32,7 @@ interface Status { conservativeOfficialRanks: boolean; activeMonths: number; pub
     summary: Record<Model,{rated:number;established:number;provisional:number;unrated:number;eligible:number;excluded:number;pools:number}>; coverage: Coverage[]; }
 
 @Component({
-    imports: [CommonModule, FormsModule, RouterLink],
+    imports: [CommonModule, FormsModule, RouterLink, HistoryChartPipe],
     templateUrl: './standings.component.html', styleUrl: './standings.component.css'
 })
 export class StandingsComponent implements OnInit, OnDestroy {
@@ -39,6 +42,9 @@ export class StandingsComponent implements OnInit, OnDestroy {
     readonly base='/overall-wallyball-standings';
     readonly api='/api/wallyball-standings';
     readonly modes: Model[]=['Current','Career'];
+    readonly axes: HistoryAxis[]=['Playing Dates','Calendar Time'];
+    axis: HistoryAxis='Playing Dates';
+    inspectedDate='';
     private subscription?: Subscription;
     private timer?: ReturnType<typeof setInterval>;
     private debounce?: ReturnType<typeof setTimeout>;
@@ -59,9 +65,11 @@ export class StandingsComponent implements OnInit, OnDestroy {
         }
     }
     get busy() { return this.requesting || ['Calculating','Recalculation pending'].includes(this.status?.freshness??''); }
-    get peak() { return this.details.find(d=>d.standing.model==='Current')?.peak; }
+    get currentDetail() { return this.details.find(d=>d.standing.model==='Current'); }
+    get peak() { return this.currentDetail?.peak; }
     ngOnInit() {
         this.subscription=this.route.paramMap.subscribe(p=>{
+            this.axis='Playing Dates';this.inspectedDate='';
             this.playerId=Number(p.get('playerId')||0); this.gamePage=1;this.loading=true;void this.load();
         });
         this.timer=setInterval(()=>{ if (!this.loading && !this.updating && !this.error) void this.poll(); },5000);
@@ -109,12 +117,15 @@ export class StandingsComponent implements OnInit, OnDestroy {
         finally {if(n===this.sequence){this.loading=false;this.updating=false;this.change.markForCheck();}}
     }
     people(ids:number[]) {return ids.map(id=>this.games?.names[id]??String(id)).join(', ');}
-    chart(points:Point[]) {
-        points=points.filter(p=>!!p.date);
-        if(!points.length)return [];
-        const times=points.map(p=>Date.parse(p.date));const min=Math.min(...points.map(p=>p.rating))-15;
-        const max=Math.max(...points.map(p=>p.rating))+15;
-        return points.map((p,i)=>({...p,x:12+576*(times[i]-times[0])/Math.max(1,times[times.length-1]-times[0]),y:105-95*(p.rating-min)/(max-min)}));
+    inspect(points:{x:number;date:string}[],event:PointerEvent) {
+        const box=(event.currentTarget as SVGSVGElement).getBoundingClientRect();
+        const x=100*(event.clientX-box.left)/box.width;
+        this.inspectedDate=points.reduce((nearest,p)=>Math.abs(p.x-x)<Math.abs(nearest.x-x)?p:nearest).date;
     }
-    line(points:{x:number;y:number}[]) {return points.map(p=>p.x+','+p.y).join(' ');}
+    step(points:SkillSnapshot[],event:KeyboardEvent) {
+        if(event.key!=='ArrowRight' && event.key!=='ArrowLeft') return;
+        event.preventDefault();
+        const i=points.findIndex(p=>p.date===this.inspectedDate);
+        this.inspectedDate=points[Math.max(0,Math.min(points.length-1,i+(event.key==='ArrowLeft'?-1:1)))].date;
+    }
 }

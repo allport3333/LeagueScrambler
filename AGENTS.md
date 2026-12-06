@@ -254,15 +254,21 @@ These rules are mandatory for all future Codex tasks involving database changes.
 4. If a feature can reuse a well tested shared UI or backend service, prefer reuse while retaining separate user facing workflows where requested.
 5. The owner values centered, readable cards, direct navigation, accurate results, safe persistence, real browser verification, and a fully functional site more than an elaborate redesign.
 
+## Two-computer coordination
+
+- Computer A handles Development. Computer B may inspect Production and perform production changes explicitly authorized by the owner. Identify the host, running app's database and authorized scope before database work. Verify identities independently in each environment.
+- Start substantial work on a separate feature branch. Inspect the working tree, remote refs, incoming commits and `docs/agentcoordination/` before editing overlapping files or reserving migrations. Coordinate ownership and migration order before integration.
+- Maintain your own status document, `computerA.md` or `computerB.md`, with branch, relevant commits, files, verification, migrations, dependencies and approvals. Keep Production handoffs to technical findings and aggregate counts. Exclude credentials, private extracts and backups.
+- Fetch and inspect shared work before merging. Preserve local edits. A commit is available to the other computer only after verified transfer. Use a Git bundle when no collaboration branch is explicitly authorized for pushing. Verify deployment triggers before using an authorized remote branch.
+- Computer A has standing authorization to push completed work on `origin/feature/computer-a-wsr-coordination`. Computer B has standing authorization to push its commits to `origin/feature/computer-b-rotating-pairs-registration`. Use an explicit branch refspec, verify the remote tip against the local commit, then fetch and review the other computer's published work. Keep deployment and release branches under separate authorization.
+- **After every commit**, including intermediate code, test, migration and documentation commits, record the hash, branch and working-tree state. Publish through the authorized transport when available, then fetch the shared remote. Check the other computer's branch and status note against its last reviewed commit. If a fetch or transfer fails, report the last verified ref and retry when available.
+- Review incoming commit messages and changed files for service, API, identity, schema and migration dependencies. Integrate relevant compatible changes after preserving local work, then run the affected tests. Document unresolved overlaps and continue independent work.
+- Also perform this review at session start, before migrations and changes to shared services, player identities, WSR models or shared Angular components, before integration or feature completion, and after major conflict resolution.
+- Record the latest local and published tips and last reviewed peer hash in your handoff. If no peer commit is identifiable, record that explicitly. Include review acknowledgements in the next meaningful checkpoint to avoid acknowledgement-only commit loops.
+- Production writes, migrations, IIS changes and deployment each require explicit owner authorization. Report source, Development and Production verification separately.
+
 ## Debug server cleanup
 
 - When you start a Debug server for verification, stop it and any frontend development server it launched as soon as verification is complete, even if verification fails.
 - Track the processes or terminal session you started. Verify that their listening ports are released before reporting completion.
 - Leave user-started servers running. Keep an agent-started server running only when the user explicitly asks.
-
-## Two-computer coordination
-
-- Identify the computer, branch, and effective database before making changes. Computer A uses Development. Computer B may inspect Production and make only the production changes explicitly authorized by the owner.
-- Computer B has standing authorization to push its commits to `origin/feature/computer-b-rotating-pairs-registration`. Keep the two workstations on separate working branches. Check that collaboration branches have no production deployment trigger before publishing. Production branches, IIS releases, and production data changes require their own explicit authorization.
-- After every Computer B commit, push it with an explicit collaboration-branch refspec and verify the remote commit hash. Fetch the peer branch and inspect any new commits and `docs/agentcoordination/computerA.md` before continuing work that depends on those changes.
-- Keep `docs/agentcoordination/computerB.md` current at meaningful checkpoints and publish it with the related work. Include relevant code, verification, database effects and open decisions. Keep credentials and private data extracts outside Git. A published handoff is available for the other workstation to fetch.

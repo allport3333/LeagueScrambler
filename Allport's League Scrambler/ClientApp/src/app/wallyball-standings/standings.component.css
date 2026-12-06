@@ -19,6 +19,18 @@ svg {display:block;width:100%;max-height:14rem;color:var(--hub-link,#477da0);fil
 .comparison .peak-gap {font-weight:600;}
 .peak-marker {fill:var(--hub-surface);stroke:currentColor;stroke-width:3;}
 .peak-key {font-size:.875rem;}
+.history-header,.history-axes {display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;}
+.history-header {justify-content:space-between;}
+.history-header h2 {margin:0;}
+.history-axes button[aria-pressed=true] {background:#245475;color:white;}
+.plot-layout {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .55rem;margin:1rem 0 .5rem;}
+.rating-scale {display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:.8rem;}
+.history-plot {height:clamp(9rem,16vw,13rem);border-block:1px solid var(--hub-border);cursor:crosshair;}
+.history-plot line {stroke:currentColor;stroke-width:2;}
+.history-plot .break-span {stroke-dasharray:5 5;opacity:.65;}
+.plot-layout .axis {grid-column:2;font-size:.8rem;}
+.plot-layout .single-date {justify-content:center;}
+.history-panel details {margin-top:.6rem;}
 .peak-key::before {content:"";display:inline-block;width:.7rem;height:.7rem;margin-right:.4rem;border:2px solid var(--hub-link,#477da0);border-radius:50%;}
 @media(max-width:44rem){.comparison {grid-template-columns:1fr;gap:.5rem;}}
 @media(max-width:55rem){
