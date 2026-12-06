@@ -254,6 +254,14 @@ These rules are mandatory for all future Codex tasks involving database changes.
 4. If a feature can reuse a well tested shared UI or backend service, prefer reuse while retaining separate user facing workflows where requested.
 5. The owner values centered, readable cards, direct navigation, accurate results, safe persistence, real browser verification, and a fully functional site more than an elaborate redesign.
 
+## Two-computer coordination
+
+- Computer A handles Development. Computer B can also inspect Production read-only. Identify the host, running app's database and authorized scope before database work. Verify identities independently in each environment.
+- Start substantial work on a separate feature branch. Inspect the working tree, remote refs, incoming commits and `docs/agentcoordination/` before editing overlapping files or reserving migrations. Coordinate ownership and migration order before integration.
+- Maintain your own status document, `computerA.md` or `computerB.md`, with branch, relevant commits, files, verification, migrations, dependencies and approvals. Keep Production handoffs to technical findings and aggregate counts. Exclude credentials, private extracts and backups.
+- Fetch and inspect shared work before merging. Preserve local edits. A commit is available to the other computer only after verified transfer. Use a Git bundle when no collaboration branch is explicitly authorized for pushing. Verify deployment triggers before using an authorized remote branch.
+- Production writes, migrations, IIS changes and deployment each require explicit owner authorization. Report source, Development and Production verification separately.
+
 ## Debug server cleanup
 
 - When you start a Debug server for verification, stop it and any frontend development server it launched as soon as verification is complete, even if verification fails.
