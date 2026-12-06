@@ -73,8 +73,15 @@ internal static class RegistrationReconciliation
             groups.Any(g => g.Count() != 2 || g.Select(p => (p.Rank, p.Pair)).Distinct().Count() != 1 ||
                 !g.Select(p => p.PositionName).ToHashSet().SetEquals(["First", "Second"])))
             throw new InvalidDataException("Plan must account for all 56 positions and 28 source pairs.");
-        var ids = positions.Select(p => p.ResolvedId).OfType<int>().Distinct().ToArray();
-        var players = await db.Players.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+        var before = DevelopmentStage.CompetitionSnapshot(season);
+        var standings = JsonSerializer.Serialize(season.Standings());
+        var creations = positions.Where(p => p.Status == "Create").ToArray();
+        var currentIds = season.Pairs.SelectMany(p => new[] {p.First, p.Second}).OfType<int>().ToHashSet();
+        var existingIds = positions.Select(p => p.ResolvedId).OfType<int>().ToHashSet();
+        var players = await db.Players.AsNoTracking()
+            .Where(p => creations.Length != 0 || currentIds.Contains(p.Id) || existingIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+        var created = await ResolveCreations(db, season, creations, players, apply, revision, expectedRevision);
+        var ids = existingIds.Concat(created.Values.Select(p => p.Id)).Distinct().ToArray();
         foreach (var position in positions)
         {
             if (position.ResolvedId is not int id) continue;
@@ -96,8 +103,6 @@ internal static class RegistrationReconciliation
         }
         if (positions.Where(p => p.ResolvedId.HasValue).GroupBy(p => p.ResolvedId).Any(g => g.Select(p => p.Source).Distinct().Count() > 1))
             throw new InvalidDataException("Different source identities cannot resolve to one profile.");
-        var before = DevelopmentStage.CompetitionSnapshot(season);
-        var standings = JsonSerializer.Serialize(season.Standings());
         var existingMembers = (await db.PlayersLeagues.Where(m => m.LeagueID == leagueId).ToListAsync()).ToDictionary(m => m.PlayerID);
         var genders = players.ToDictionary(p => p.Key, p => p.Value.IsMale);
         int linked = 0;
@@ -106,16 +111,27 @@ internal static class RegistrationReconciliation
             var pair = season.Pairs.Single(p => p.Id == group.Key && p.Active && p.Name == group.First().Pair);
             var first = group.Single(p => p.PositionName == "First");
             var second = group.Single(p => p.PositionName == "Second");
-            int? firstId = SelectPlayer(pair.First, first);
-            int? secondId = SelectPlayer(pair.Second, second);
+            bool createdFirst = created.TryGetValue(first, out var newFirst);
+            bool createdSecond = created.TryGetValue(second, out var newSecond);
+            int? firstId = createdFirst ? newFirst!.Id : SelectPlayer(pair.First, first);
+            int? secondId = createdSecond ? newSecond!.Id : SelectPlayer(pair.Second, second);
             if (pair.First == firstId && pair.Second == secondId) continue;
             linked += (pair.First == firstId ? 0 : 1) + (pair.Second == secondId ? 0 : 1);
-            RotatingPairsOperations.LinkVerifiedMembers(season, pair, firstId, secondId, genders, shared);
+            if (createdFirst || createdSecond)
+            {
+                // Workbook positions establish the authorized pair. A newly created profile has unspecified gender.
+                bool hadFormerMembers = season.FormerMembers.ContainsKey(pair.Id);
+                RotatingPairsOperations.Apply(season, new PairsCommand { Action = "pair", Confirm = true,
+                    Pair = pair with { First = firstId, Second = secondId } }, genders);
+                if (!hadFormerMembers && season.FormerMembers[pair.Id].Length == 0) season.FormerMembers.Remove(pair.Id);
+            }
+            else RotatingPairsOperations.LinkVerifiedMembers(season, pair, firstId, secondId, genders, shared);
         }
         if (DevelopmentStage.CompetitionSnapshot(season) != before || standings != JsonSerializer.Serialize(season.Standings()))
             throw new InvalidOperationException("Unexpected change to competition records or standings.");
         int missingLeagueMemberships = ids.Count(id => !existingMembers.ContainsKey(id));
-        Console.WriteLine($"{target}, league {leagueId}, revision {revision}: {linked} pair positions and {missingLeagueMemberships} league memberships to add.");
+        int newProfiles = created.Count(entry => !currentIds.Contains(entry.Value.Id));
+        Console.WriteLine($"{target}, league {leagueId}, revision {revision}: {newProfiles} new profiles, {linked} pair positions and {missingLeagueMemberships} league memberships to add.");
         if (apply && (linked != 0 || missingLeagueMemberships != 0))
         {
             if (expectedRevision != revision) throw new InvalidOperationException("Season changed. Review a fresh preview.");
@@ -126,11 +142,51 @@ internal static class RegistrationReconciliation
             await RotatingPairsStore.Append(db, leagueId, 0, revision + 1, new PairsCommand
             {
                 Action = "link-roster",
-                Reason = $"Fall 2026 Sign-ups: {linked} positions and {missingLeagueMemberships} memberships. Reviewed plan SHA256 {digest}. Windows operator {actor}."
+                Reason = $"Fall 2026 Sign-ups: {newProfiles} profiles, {linked} positions and {missingLeagueMemberships} memberships. Reviewed plan SHA256 {digest}. Windows operator {actor}."
             }, season);
             Console.WriteLine($"Saved audited revision {revision + 1}.");
         }
         await tx.CommitAsync();
+    }
+
+    private static async Task<Dictionary<Position, Player>> ResolveCreations(DataContext db, RotatingPairsSeason season,
+        Position[] creations, Dictionary<int, Player> players, bool apply, int revision, int expectedRevision)
+    {
+        if (creations.Select(p => PlayerNameMatches.Clean(p.Source)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != creations.Length)
+            throw new InvalidDataException("A new identity must have one reviewed creation entry.");
+        var result = new Dictionary<Position, Player>();
+        var pending = new List<Player>();
+        int previewId = players.Keys.DefaultIfEmpty().Max();
+        foreach (var position in creations)
+        {
+            var pair = season.Pairs.Single(p => p.Id == position.PairId && p.Active && p.Name == position.Pair);
+            if (position.ExistingId != null || position.ResolvedId != null || string.IsNullOrWhiteSpace(position.Evidence))
+                throw new InvalidDataException("Profile creation is available only for a reviewed vacant registration.");
+            var names = PlayerNameMatches.Clean(position.Source).Split(' ', 2);
+            if (names.Length != 2 || names.Any(n => n.Length is 0 or > 100))
+                throw new InvalidDataException("Use the verified first and last name.");
+            var matches = PlayerNameMatches.Find(names[0], names[1], players.Values.Concat(pending));
+            int? current = position.PositionName == "First" ? pair.First : pair.Second;
+            if (current.HasValue && matches.Count(m => m.Exact) == 1 && matches.Any(m => m.Exact && m.Id == current))
+            {
+                result.Add(position, players[current.Value]);
+                continue;
+            }
+            if (current.HasValue || matches.Length != 0)
+                throw new InvalidOperationException($"Review the existing profiles for {position.Source} before creating a player.");
+            var player = new Player { FirstName = names[0], LastName = names[1], Gender = "Unspecified", IsSub = null };
+            if (!apply) player.Id = ++previewId;
+            pending.Add(player);
+            result.Add(position, player);
+        }
+        if (apply && pending.Count != 0)
+        {
+            if (revision != expectedRevision) throw new InvalidOperationException("Season changed. Review a fresh preview.");
+            db.Players.AddRange(pending);
+            await db.SaveChangesAsync();
+        }
+        foreach (var player in pending) players.Add(player.Id, player);
+        return result;
     }
 
     private static int? SelectPlayer(int? current, Position position)
