@@ -178,6 +178,32 @@ if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -noti
 }
 $pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[0-3])-|002-team-score-corrections\.sql$)' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
+$ratingPublicationReady = @"
+(OBJECT_ID(N'dbo.WsrSportReview',N'U') IS NOT NULL AND OBJECT_ID(N'dbo.WsrPublication',N'U') IS NOT NULL
+ AND OBJECT_ID(N'dbo.WsrRun',N'U') IS NOT NULL AND OBJECT_ID(N'dbo.WsrPlayer',N'U') IS NOT NULL
+ AND OBJECT_ID(N'dbo.WsrGame',N'U') IS NOT NULL AND OBJECT_ID(N'dbo.WsrGamePlayer',N'U') IS NOT NULL
+ AND OBJECT_ID(N'dbo.WsrIssue',N'U') IS NOT NULL
+ AND EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.WsrIssue') AND name=N'IX_WsrIssue_Run'))
+"@
+$ratingRevisionsReady = @"
+(CHANGE_TRACKING_CURRENT_VERSION() IS NOT NULL AND COL_LENGTH(N'dbo.WsrPublication',N'Enabled') IS NOT NULL
+ AND COL_LENGTH(N'dbo.WsrPublication',N'ProcessedRevision') IS NOT NULL AND COL_LENGTH(N'dbo.WsrPublication',N'ScannedDate') IS NOT NULL
+ AND COL_LENGTH(N'dbo.WsrPublication',N'Progress') IS NOT NULL AND COL_LENGTH(N'dbo.WsrPublication',N'RetryAfterUtc') IS NOT NULL
+ AND COL_LENGTH(N'dbo.WsrPublication',N'FailureCount') IS NOT NULL AND COL_LENGTH(N'dbo.WsrRun',N'SkillHash') IS NOT NULL
+ AND COL_LENGTH(N'dbo.WsrRun',N'SourceRevision') IS NOT NULL
+ AND (SELECT COUNT(*) FROM sys.change_tracking_tables tracking JOIN sys.tables source ON source.object_id=tracking.object_id
+      WHERE source.schema_id=SCHEMA_ID(N'dbo') AND source.name IN
+      (N'WsrSportReview',N'EventFacility',N'LeagueType',N'HistoricalActivityClassification',N'HistoricalSeason',N'HistoricalIdentityAudit',
+       N'LeagueSettings',N'LeagueTeamScore',N'LeagueTeam',N'LeagueSchedule',N'KingQueenTeam',N'KingQueenPlayer',N'KingQueenRoundScores',
+       N'LeagueNightScramble',N'PlayerSignIn',N'PickupGameSet',N'PickupSession',N'PickupSeries',N'RotatingPairsRevision',
+       N'TournamentConfiguration',N'TournamentRound',N'LadderWeek',N'LadderWeekSlot',N'LadderGame',N'Player'))=25)
+"@
+$ratingPending = @(Invoke-ProductionSql -Query ($catalogGuard + @"
+
+IF NOT $ratingPublicationReady SELECT '001-rating-publication.sql';
+IF NOT $ratingRevisionsReady SELECT '002-rating-source-revisions.sql';
+"@) | ForEach-Object { "$_".Trim() } | Where-Object { $_ -in @('001-rating-publication.sql','002-rating-source-revisions.sql') })
+$ratingMigrations = @($ratingPending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $pickupConversion = if ($SaturdayPickupOrganizerId) {
     (Resolve-Path -LiteralPath (Join-Path $root 'migrations\Convert-SaturdayPickupSeries.sql')).Path
 }
@@ -261,7 +287,7 @@ try {
     }
     $filesBackedUp = $true
     @{ previousProductVersion=$oldAssembly.VersionInfo.ProductVersion; previousAssemblySha256=(Get-FileHash $oldAssembly.FullName).Hash;
-       replacementCommit=$commit; pendingMigrations=$pending; site=$site.Name; pool=$pool } |
+       replacementCommit=$commit; pendingMigrations=@($pending + $ratingPending); site=$site.Name; pool=$pool } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backup 'release.json')
 
     Invoke-ProductionSql -Query ($catalogGuard + @"
@@ -298,6 +324,20 @@ SELECT @file AS VerifiedBackup;
     } else {
         Invoke-ProductionSql -Query ($catalogGuard + [Environment]::NewLine + $pickupLifecycleVerification) | Out-Host
     }
+
+    # Enabling database change tracking requires ALTER DATABASE outside the migration transaction.
+    foreach ($migration in $ratingMigrations) {
+        $driver = Join-Path $backup ('apply-' + (Split-Path -Leaf $migration))
+        Set-Content -LiteralPath $driver -Encoding Ascii -Value @(':on error exit', $catalogGuard, 'GO', (':r "' + $migration + '"'), 'GO')
+        Invoke-ProductionSql -InputPath $driver | Out-Host
+    }
+    Invoke-ProductionSql -Query ($catalogGuard + @"
+
+IF NOT $ratingPublicationReady OR NOT $ratingRevisionsReady
+    THROW 51129,'Wallyball ratings schema or source change tracking verification failed.',1;
+IF NOT EXISTS(SELECT 1 FROM dbo.WsrPublication WHERE Id=1)
+    THROW 51130,'The Wallyball ratings publication record is missing.',1;
+"@) | Out-Host
 
     $updatedScoreSnapshot = (Invoke-ProductionSql -Query $scoreSnapshotQuery | Out-String).Trim()
     $updatedScoreSnapshot | Set-Content -LiteralPath (Join-Path $backup 'league-scores-after.txt')
@@ -339,7 +379,7 @@ SELECT @file AS VerifiedBackup;
         Where-Object ProviderName -Match 'ASP.NET Core|IIS' | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backup 'iis-events.json')
     Write-Host "Deployment healthy. Commit $commit. Backup $backup"
-    if ($pending.Count) { Write-Host ('Applied: ' + ($pending -join ', ')) }
+    if ($pending.Count -or $ratingPending.Count) { Write-Host ('Applied: ' + (($pending + $ratingPending) -join ', ')) }
 } catch {
     $failure = $_
     if ($siteTouched) {
