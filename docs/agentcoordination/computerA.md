@@ -4,14 +4,14 @@
 
 | Item | Status |
 |---|---|
-| Working branch | `feature/computer-a-wsr-coordination`, local |
-| Latest local work | Previous local handoff `966fbfc`. The commit containing this update records the mandatory post-commit review. Resolve its hash with `git log -1 --format=%H -- docs/agentcoordination/computerA.md` on this branch. |
-| Latest published implementation | `937c4e6` on `origin/master`. The Computer A coordination branch is local. |
+| Working branch | `feature/computer-a-wsr-coordination` on Computer A and its designated remote, `origin`. |
+| Latest local work | This checkpoint records standing publication authorization following handoffs `966fbfc` and `16a361f`. Use `git log -1 --format=%H -- docs/agentcoordination/computerA.md` to identify this handoff. |
+| Published work | Latest verified implementation on `origin/master` at review was `937c4e6`. Check the collaboration tip with `git ls-remote --heads origin refs/heads/feature/computer-a-wsr-coordination`. |
 | Last reviewed Computer B commit | None identifiable on the published refs. Record the verified peer hash here when a Computer B branch, bundle or handoff becomes available. |
 | Current scope | WSR standings presentation and Rotating Pairs game extraction are complete on A. Apply the post-commit review procedure at every checkpoint. |
 | Files touched at this checkpoint | `AGENTS.md` and this status file. No application edits or migration in progress. |
 | Integration and conflicts | No Computer B commits incorporated. No incoming conflicts or migration dependencies identified on the fetched branches. The Production coverage question below remains open. |
-| Transfer and approvals | Local Git bundle for the coordination commit, based on `937c4e6`. Receipt on B is unconfirmed. A remote push requires owner authorization for a specific branch and verification of its deployment behavior. |
+| Transfer and approvals | Publish completed commits to the named collaboration branch and verify the hash. Computer B can fetch that branch. Deployment requires separate approval. |
 
 ## Completed and verified on A
 
