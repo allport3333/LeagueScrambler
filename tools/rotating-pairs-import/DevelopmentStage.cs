@@ -52,7 +52,7 @@ internal static class DevelopmentStage
 
     // Compare the live revision, including any organizer-created drafts, with the same
     // revision after linking. Only the reviewed identity fields can change.
-    private static string CompetitionSnapshot(RotatingPairsSeason season)
+    internal static string CompetitionSnapshot(RotatingPairsSeason season)
     {
         var copy = JsonSerializer.Deserialize<RotatingPairsSeason>(JsonSerializer.Serialize(season))!;
         copy.ImportedRoster.Clear();

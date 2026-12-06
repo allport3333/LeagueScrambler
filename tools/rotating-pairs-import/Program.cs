@@ -1,6 +1,12 @@
 using System.Text.Json;
 using Season = Allport_s_League_Scrambler.Services.RotatingPairsSeason;
 
+if (args.FirstOrDefault()?.StartsWith("--registration-", StringComparison.Ordinal) == true)
+{
+    await RegistrationReconciliation.Run(args);
+    return;
+}
+
 if (args.Length != 1 && !(args.Length is 4 or 5 && args[1] == "--stage-development")) throw new ArgumentException("Pass the directory containing the source transcriptions.");
 var directory = Path.GetFullPath(args[0]);
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
