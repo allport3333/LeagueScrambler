@@ -2,9 +2,9 @@
 
 Computer B verified the Visual Studio Debug connection to `LeagueScramblerDev` and inspected `LeagueScrambler` on the same SQL Server. The two catalogs have different season revisions, roster associations, scoring records, and rating publications.
 
-- Working branch `feature/computer-b-rotating-pairs-registration`. Use `git log -1 --format=%H -- docs/agentcoordination/computerB.md` for this handoff commit. The shared Computer B branch contains the prior reconciliation commit `4d4f06c`. The creation update is local.
+- Working and authorized collaboration branch `feature/computer-b-rotating-pairs-registration`. The remote contains the reconciliation commit `4d4f06c` and the missing-profile import commit `e086c5b`. Use `git log -1 --format=%H -- docs/agentcoordination/computerB.md` to identify the handoff checkpoint. Computer B publishes new commits to this branch, verifies the remote hash, and fetches Computer A's branch after each commit.
 - Incorporated Computer A's `a3e54ed` and `937c4e6` from `origin/master`. Last reviewed Computer A coordination tip `4938aea`. The importer and audit reuse A's existing WSR extraction and rating services. No additional WSR adapter or schema migration is needed for this reconciliation.
-- Owned files are the registration command in `tools/rotating-pairs-import/` and this handoff. Reviewed plans and identity reports stay outside Git. The data-only update used the deployed application schema. No deployment, IIS setting change, or migration was required.
+- Owned files are the registration command in `tools/rotating-pairs-import/` and this handoff. Reviewed plans and identity reports stay outside Git. The data-only update used the deployed application schema. No migration is required. The owner authorized a separate production release of this checkpoint.
 
 ## Reconciliation results
 

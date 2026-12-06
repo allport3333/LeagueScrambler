@@ -259,3 +259,10 @@ These rules are mandatory for all future Codex tasks involving database changes.
 - When you start a Debug server for verification, stop it and any frontend development server it launched as soon as verification is complete, even if verification fails.
 - Track the processes or terminal session you started. Verify that their listening ports are released before reporting completion.
 - Leave user-started servers running. Keep an agent-started server running only when the user explicitly asks.
+
+## Two-computer coordination
+
+- Identify the computer, branch, and effective database before making changes. Computer A uses Development. Computer B may inspect Production and make only the production changes explicitly authorized by the owner.
+- Computer B has standing authorization to push its commits to `origin/feature/computer-b-rotating-pairs-registration`. Keep the two workstations on separate working branches. Check that collaboration branches have no production deployment trigger before publishing. Production branches, IIS releases, and production data changes require their own explicit authorization.
+- After every Computer B commit, push it with an explicit collaboration-branch refspec and verify the remote commit hash. Fetch the peer branch and inspect any new commits and `docs/agentcoordination/computerA.md` before continuing work that depends on those changes.
+- Keep `docs/agentcoordination/computerB.md` current at meaningful checkpoints and publish it with the related work. Include relevant code, verification, database effects and open decisions. Keep credentials and private data extracts outside Git. A published handoff is available for the other workstation to fetch.
