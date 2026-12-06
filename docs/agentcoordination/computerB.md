@@ -31,3 +31,9 @@ Production WSR run 4 had processed the current source revision. It published 12 
 The scorecard now shows the reviewed roster profile for an originally blank position while the attendance dropdown starts at Unknown. An organizer who confirms attendance can identify that position in the existing score correction workflow. The audited season revision records an explicit court-level identity. Clearing attendance removes that link. Original assignments and scores remain intact, and WSR continues to exclude unknown players and unidentified replacements. The change requires a separate production release and actual lineup evidence before any of the 450 excluded games can qualify.
 
 The .NET Release and Angular production builds, 72 Angular tests, league-format checks, WSR SQL pipeline, and isolated Chrome tests passed. Chrome verified the scorecard at seven widths and tested attendance save, refresh, and clearing. The pipeline covers automatic publication after attendance confirmation and removal when confirmation is cleared. No schema migration or production write was made for this follow-up.
+
+## Final roster identity confirmations
+
+The organizer confirmed the two remaining surname differences. Production league 41 revision 40 already links both positions to the correct existing profiles. All 56 registration positions are now verified across the 28 pairs. The existing profile display names still use their earlier surnames. The approved mapping stays outside Git.
+
+Computer B Development league 521 revision 45 added the two links. It reused one profile and created one profile after independently confirming that neither name variation existed in Development. The full Development database backup was verified. A repeat import made no changes, and the original scores, records, and unrelated memberships matched their baseline. Production identity associations, game attendance, and the 12 published Fall 2026 WSR games remained unchanged.
