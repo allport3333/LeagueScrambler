@@ -135,6 +135,7 @@ withPickupTestHost(async origin => {
         await expect(animation.getByRole('button',{name:'Skip to Results'})).toBeVisible();
         await expect(screen.locator('.saved-scramble')).toHaveCount(0);
         await animation.getByRole('button',{name:'Skip to Results'}).click();
+        await animation.getByRole('button',{name:'Review Saved Teams'}).click();
         await expect(saved.getByRole('button', {name: 'Print Teams'})).toBeEnabled();
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts[0], attempts[1]);
@@ -287,6 +288,19 @@ withPickupTestHost(async origin => {
         await animation.getByRole('button',{name:'Review Saved Teams'}).click();
         assert.deepEqual((await board(saturday)).sets[3], fourth);
         assert.equal((await board(saturday)).gameSets,4);
+
+        await screen.setViewportSize({width:1366,height:768});
+        await autoGenerate(dialog).click();
+        await animation.getByRole('button',{name:'Fullscreen',exact:true}).click();
+        await expect.poll(() => screen.evaluate(() => document.fullscreenElement?.classList.contains('draft-stage'))).toBe(true);
+        await animation.getByLabel('Speed').selectOption('Fast');
+        await expect(animation.getByText('Teams Are Ready!')).toBeVisible({timeout:15000});
+        assert(await animation.evaluate(node => document.fullscreenElement === node));
+        await expect(animation.getByLabel('Court for Matchup 1')).toBeVisible();
+        await animation.getByRole('button',{name:'Exit Fullscreen',exact:true}).click();
+        await animation.getByRole('button',{name:'Review Saved Teams',exact:true}).click();
+        await expect(saved.getByRole('heading',{name:'Scramble 5',exact:true})).toBeVisible();
+        assert.equal((await board(saturday)).gameSets,5);
 
         // For four players these three draws exhaust every possible teammate pair.
         const fairness = await open('2026-12-19');

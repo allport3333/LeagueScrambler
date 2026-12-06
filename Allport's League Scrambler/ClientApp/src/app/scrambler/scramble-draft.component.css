@@ -35,6 +35,10 @@ progress { width: clamp(56px, 13vw, 230px); height: .55rem; accent-color: var(--
 }
 h3, h4 { margin: 0; font-size: var(--heading-font, 12px); line-height: max(20px, 1.1em); font-weight: 650; }
 h3 { text-align: center; }
+.pickup-draft-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 .5em;
+    min-height: 32px; font-size: var(--heading-font, 12px); font-weight: 650; }
+.pickup-draft-court { visibility: hidden; opacity: 0; }
+.pickup-draft-court.court-ready { visibility: visible; opacity: 1; transition: opacity 180ms ease-out; }
 .sides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .sides.has-opponent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .destination { min-width: 0; padding: 3px; background: var(--hub-surface, white); border-radius: 5px; }
@@ -50,7 +54,7 @@ h3 { text-align: center; }
 .current:is(.pickup-pool-male, .pickup-pool-female) { border-radius: 4px; padding-inline: 4px; }
 .assignment.filled .top-mark { color: inherit; }
 .assignment.filled::before { display: none; }
-.receiving, .opposing-highlight, .draft-complete .matchup { animation: team-arrival 600ms ease-out; }
+.receiving, .opposing-highlight, .draft-complete:not(.pickup-draft) .matchup { animation: team-arrival 600ms ease-out; }
 @keyframes team-arrival { from { box-shadow: inset 0 0 0 2px var(--draft-accent); } to { box-shadow: inset 0 0 0 2px transparent; } }
 .playback { min-width: 0; }
 .playback-status, .controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px 8px; font-size: 13px; }
@@ -89,4 +93,5 @@ button:disabled { opacity: .55; }
     .flight { display: none; }
     .reallocating :is(.waiting, .assignment, h3, h4) { transition: none; }
     .pool-player, .receiving, .opposing-highlight, .draft-complete .matchup { animation: none; }
+    .pickup-draft-court.court-ready { transition: none; }
 }

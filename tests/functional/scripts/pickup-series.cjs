@@ -371,7 +371,7 @@ withPickupTestHost(async origin => {
         await expect(tv.getByRole('heading', {name: 'Matchup 1'})).toBeVisible();
         for (const player of attendance.players) await expect(tv.getByText(player.name, {exact: true})).toBeVisible();
         await tv.getByLabel('Game Set').selectOption(second.id);
-        await expect(tv.getByText(/Scramble 2/)).toBeVisible();
+        await expect(tv.getByLabel('Game Set').locator('option:checked')).toHaveText('Scramble 2');
         for (const width of [390, 430, 768, 1024, 1440, 1920, 2560]) {
             await page.setViewportSize({width, height: width === 1920 ? 1080 : 940});
             await expect.poll(() => tv.locator('.pickup-tv').evaluate(stage => stage.scrollWidth <= stage.clientWidth)).toBe(true);

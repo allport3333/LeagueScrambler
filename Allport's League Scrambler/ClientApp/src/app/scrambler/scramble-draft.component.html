@@ -1,5 +1,5 @@
 ﻿<main class="draft-stage" #stage [class.draft-complete]="finished && !reallocating" [class.reallocating]="reallocating"
-    [style.--pool-slot-height.px]="poolSlotHeight" [style.--assignment-height.px]="assignmentHeight"
+    [class.pickup-draft]="!!actions.pickup" [style.--pool-slot-height.px]="poolSlotHeight" [style.--assignment-height.px]="assignmentHeight"
     [style.--assignment-font.px]="assignmentFont" [style.--heading-font.px]="headingFont">
     <header class="draft-header">
         <h2 id="scramble-draft-title">
@@ -43,15 +43,23 @@
     <section class="board" #board [attr.aria-label]="actions.tournament ? 'Tournament matchups' : 'Scramble matchups'">
         @if (pages[page]; as current) {
             <div class="matchup-board" [style.--columns]="current.columns">
-                @for (window of current.windows; track window.matchup.id + ':' + window.start) {
+                @for (window of current.windows; track window.matchup.id + ':' + window.start; let index = $index) {
                     <article class="matchup" [class.opposing-highlight]="opposingHighlight === window.matchup.id"
                         [attr.data-matchup]="window.matchup.id">
-                        <h3>{{ window.matchup.label }}
-                            @if (actions.pickupCourts?.[window.matchup.id]; as court) { <small> &middot; Court {{ court }}</small> }
-                            @if (window.start || window.split) {
-                                <small> &middot; roster {{ window.start + 1 }}&ndash;{{ window.end }}</small>
+                        <div [class.pickup-draft-heading]="!!actions.pickupCourtEditor">
+                            <h3>{{ window.matchup.label }}
+                                @if (window.start || window.split) {
+                                    <small> &middot; roster {{ window.start + 1 }}&ndash;{{ window.end }}</small>
+                                }
+                            </h3>
+                            @if (actions.pickupCourtEditor && (index === 0 || current.windows[index - 1].matchup.id !== window.matchup.id)) {
+                                @let showCourt = finished && !reallocating;
+                                <div class="pickup-draft-court" [class.court-ready]="showCourt" [attr.inert]="showCourt ? null : ''"
+                                    [attr.aria-hidden]="showCourt ? null : 'true'">
+                                    <ng-container *ngTemplateOutlet="actions.pickupCourtEditor; context: {$implicit: window.matchup.id + 1}"></ng-container>
+                                </div>
                             }
-                        </h3>
+                        </div>
                         <div class="sides" [class.has-opponent]="window.matchup.teams.length === 2">
                             @for (team of window.matchup.teams; track team.id) {
                                 <section class="destination" [class.receiving]="highlighted === team.id" [attr.data-team]="team.id">

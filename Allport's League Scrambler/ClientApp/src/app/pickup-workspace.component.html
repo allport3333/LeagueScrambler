@@ -2,17 +2,44 @@
   <p class="feedback" role="alert">{{ error }}</p>
   @if (workspaceLoadFailed) { <button type="button" (click)="load()">Retry</button> }
 }
+<ng-template #courtEditor let-set="set" let-matchup="matchup" let-view="view">
+  @if (canManageScrambles) {
+    @let draft = courtDraft(set, matchup);
+    <div class="pickup-court-editor">
+      <label class="pickup-court"><span>Court</span>
+        <input type="text" inputmode="numeric" maxlength="10" placeholder="#" [attr.aria-label]="'Court for Matchup ' + matchup"
+          [value]="draft?.value ?? set.board.courts?.[matchup - 1] ?? ''" [readOnly]="!!draft?.saving"
+          [attr.aria-invalid]="draft?.error ? true : null" [attr.aria-describedby]="draft?.error ? view + '-court-error-' + matchup : null"
+          (input)="changeCourt(set, matchup, $any($event.target).value)"
+          (keydown.enter)="$event.preventDefault(); saveCourt(set, matchup)" (blur)="saveCourt(set, matchup)">
+      </label>
+      @if (draft?.saving) { <span class="visually-hidden" role="status">Saving court…</span> }
+      @if (draft?.error) {
+        <div class="pickup-court-feedback"><span [id]="view + '-court-error-' + matchup" role="alert">{{ draft.error }}</span>
+          <button type="button" (click)="saveCourt(set, matchup)">Retry Court</button></div>
+      }
+    </div>
+  } @else if (set.board.courts?.[matchup - 1]; as court) {
+    <span class="pickup-court-label">Court {{ court }}</span>
+  }
+</ng-template>
+<ng-template #drawCourt let-matchup>
+  @if (drawSet; as set) {
+    <ng-container *ngTemplateOutlet="courtEditor; context: {set, matchup, view: 'draw'}"></ng-container>
+  }
+</ng-template>
 <ng-template #tvTemplate>
   <section class="pickup-tv" #stage>
+    @let showPicker = data?.sets?.length > 1 || (!tvSet && data?.sets?.length);
     <header>
       <h2>{{ session.name }}</h2>
-      <p>{{ sessionDate }} @if (tvSet) { &middot; Scramble {{ tvSet.number }} }</p>
+      <p>{{ sessionDate }} @if (tvSet && !showPicker) { &middot; Scramble {{ tvSet.number }} }</p>
       <div class="tv-controls">
-        @if (data?.sets?.length) {
-          <label>Game Set <select [ngModel]="tvSet?.id ?? ''" (ngModelChange)="selectTvSet($event)">
+        @if (showPicker) {
+          <select aria-label="Game Set" [ngModel]="tvSet?.id ?? ''" (ngModelChange)="selectTvSet($event)">
             @if (!tvSet) { <option value="" disabled>Select a scramble</option> }
-            @for (set of data.sets; track set.id) { <option [value]="set.id">Game Set {{ set.number }}</option> }
-          </select></label>
+            @for (set of data.sets; track set.id) { <option [value]="set.id">Scramble {{ set.number }}</option> }
+          </select>
         }
         <button type="button" [disabled]="!tvSet" (click)="watchTvDraw()">Watch the Draw</button>
         @if (!parentFullscreen) {
@@ -28,27 +55,8 @@
           <article>
             <div class="tv-matchup-heading">
               <h3>Matchup {{ i + 1 }}</h3>
-              @if (canManageScrambles && tvSet) {
-                @let draft = courtDraft(tvSet, i + 1);
-                <label class="tv-court"><span>Court</span>
-                  <input type="text" inputmode="numeric" maxlength="10" placeholder="#" [attr.aria-label]="'Court for Matchup ' + (i + 1)"
-                    [value]="draft?.value ?? board.courts?.[i] ?? ''" [readOnly]="!!draft?.saving"
-                    [attr.aria-invalid]="draft?.error ? true : null" [attr.aria-describedby]="draft?.error ? 'court-error-' + i : null"
-                    (input)="changeCourt(tvSet, i + 1, $any($event.target).value)"
-                    (keydown.enter)="$event.preventDefault(); saveCourt(tvSet, i + 1)" (blur)="saveCourt(tvSet, i + 1)">
-                </label>
-              } @else if (board.courts?.[i]; as court) {
-                <span class="tv-court-label">Court {{ court }}</span>
-              }
+              <ng-container *ngTemplateOutlet="courtEditor; context: {set: tvSet, matchup: i + 1, view: 'tv'}"></ng-container>
             </div>
-            @if (tvSet; as set) {
-              @let draft = courtDraft(set, i + 1);
-              @if (draft?.saving) { <p class="tv-court-feedback" role="status">Saving court…</p> }
-              @if (draft?.error) {
-                <div class="tv-court-feedback"><p [id]="'court-error-' + i" role="alert">{{ draft.error }}</p>
-                  <button type="button" (click)="saveCourt(set, i + 1)">Retry Court</button></div>
-              }
-            }
             <div class="tv-opponents">
               @for (roster of [pair.first, pair.second]; track $index) {
                 <section><h4>Team {{ i * 2 + $index + 1 }}</h4>

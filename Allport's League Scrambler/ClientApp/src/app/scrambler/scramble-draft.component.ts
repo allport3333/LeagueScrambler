@@ -1,4 +1,5 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, inject, OnDestroy, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, inject, OnDestroy, TemplateRef, viewChild } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { DraftMatchup, DraftReveal, ScrambleDraft } from './scramble-draft';
 
@@ -9,7 +10,7 @@ export const scrambleDraftDialogOptions = {
 
 export interface ScrambleDraftData {
     pickup?: string;
-    pickupCourts?: readonly (number | null)[];
+    pickupCourtEditor?: TemplateRef<{$implicit: number}>;
     pickupAutoReveal?: boolean;
     tournament?: { name: string; roundNumber: number; proposed: boolean };
     draft: ScrambleDraft;
@@ -32,6 +33,7 @@ interface BoardPage { windows: MatchupWindow[]; columns: number; }
 @Component({
     selector: 'app-scramble-draft',
     changeDetection: ChangeDetectionStrategy.Eager,
+    imports: [NgTemplateOutlet],
     templateUrl: './scramble-draft.component.html',
     styleUrl: './scramble-draft.component.css'
 })
@@ -142,7 +144,7 @@ export class ScrambleDraftComponent implements AfterViewInit, OnDestroy {
         const longest = Math.max(...this.draft.matchups.flatMap(group => group.teams.map(team => team.players.length)));
         this.rosterColumns = longest > 9 && width >= 330 ? 2 : 1;
         const columns = Math.max(1, Math.floor(width / (this.rosterColumns > 1 ? 450 : 236)));
-        const headingSpace = 60;
+        const headingSpace = this.actions.pickupCourtEditor ? 72 : 60;
         const slots = Math.max(1, Math.floor((planningHeight - headingSpace) / 23)) * this.rosterColumns;
         const rowHeight = headingSpace + Math.ceil(Math.min(longest, slots) / this.rosterColumns) * 23;
         const perPage = columns * Math.max(1, Math.floor((planningHeight + 8) / (rowHeight + 8)));
@@ -283,10 +285,6 @@ export class ScrambleDraftComponent implements AfterViewInit, OnDestroy {
     }
 
     async skip(): Promise<void> {
-        if (this.actions.pickupAutoReveal) {
-            this.dialog.close();
-            return;
-        }
         const run = ++this.run;
         this.cancelAnimations();
         this.moving = undefined;
@@ -311,10 +309,6 @@ export class ScrambleDraftComponent implements AfterViewInit, OnDestroy {
     }
 
     private complete(): void {
-        if (this.actions.pickupAutoReveal) {
-            this.dialog.close();
-            return;
-        }
         const stage = this.stage().nativeElement;
         const focusedPlaybackControl = !!document.activeElement?.closest('.controls') && stage.contains(document.activeElement);
         this.status = 'Teams Are Ready!';

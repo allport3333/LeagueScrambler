@@ -282,6 +282,7 @@ withPickupTestHost(async origin => {
             await route.fulfill({response});
         }, {times:1});
         const playback = screen.locator('.draft-stage');
+        const drawCourt = i => playback.getByLabel('Court for Matchup ' + i, {exact:true});
         try {
             await generateAndWatch.dblclick();
             assert(await committed);
@@ -293,28 +294,48 @@ withPickupTestHost(async origin => {
             assert(sets[0].isActive);
         } finally { releaseSave(); }
         await expect(playback).toBeVisible();
+        await expect(drawCourt(1)).toBeHidden();
+        await playback.evaluate(node => node.dataset.revealIdentity = 'original-board');
         await expect(screen.locator('.saved-scramble')).toHaveCount(0);
         await playback.getByRole('combobox',{name:'Speed'}).selectOption('Fast');
         await expect(playback.locator('.assignment.filled').first()).toBeVisible();
         await playback.getByRole('button',{name:'Pause',exact:true}).click();
         await screen.screenshot({path:path.join(output,'reveal-1920.png'),animations:'disabled'});
         await playback.getByRole('button',{name:'Resume',exact:true}).click();
-        await expect(playback).toHaveCount(0,{timeout:15000});
-        await expect(savedView.getByRole('heading', {name:'Scramble 1'})).toBeVisible();
-        let first = (await board()).sets[0];
+        await expect(playback.getByText('Teams Are Ready!')).toBeVisible({timeout:15000});
+        await expect(playback).toHaveAttribute('data-reveal-identity','original-board');
+        await expect(tv).toHaveCount(0);
+        await expect(drawCourt(1)).toBeVisible();
+        assert(await playback.evaluate(node => document.fullscreenElement?.contains(node)));
+        const afterReveal = await board();
+        assert.equal(afterReveal.sets.length,1);
+        let first = afterReveal.sets[0];
+        assert.deepEqual(await playback.locator('.destination ul').evaluateAll(teams =>
+            teams.map(team => [...team.querySelectorAll('.name')].map(player => player.textContent.trim()))),
+        first.board.teams.map(team => team.map(player => player.name)));
+        assert(await playback.locator('.pickup-draft-heading').first().evaluate(heading => {
+            const textSizes = [...heading.querySelectorAll('h3, label span, input')].map(node => getComputedStyle(node).fontSize);
+            return new Set(textSizes).size === 1;
+        }));
         const evidence = await screen.evaluate(() => window.pickupRevealEvidence);
         assert(evidence.opened && !evidence.earlyResults);
         assert.deepEqual(Object.values(evidence.teams).map(team => team.sort()),
             first.board.teams.map(team => team.map(player => player.name).sort()));
-        await expect(savedView.getByRole('button',{name:'Print Teams'})).toBeEnabled();
-        await screen.screenshot({path:path.join(output,'revealed-results-1920.png'),animations:'disabled'});
-        await watch.uncheck();
+        await drawCourt(1).fill('3');
+        await drawCourt(1).press('Enter');
+        await expect.poll(async () => (await board()).sets[0].board.courts?.[0]).toBe(3);
+        await screen.screenshot({path:path.join(output,'view-after-reveal-1920.png'),animations:'disabled'});
+        await screen.evaluate(() => document.exitFullscreen());
+        await playback.getByRole('button',{name:'Fullscreen',exact:true}).click();
+        await expect.poll(() => screen.evaluate(() => document.fullscreenElement?.classList.contains('draft-stage'))).toBe(true);
+        await playback.getByRole('button',{name:'Exit Fullscreen'}).click();
+        await playback.getByRole('button',{name:'Review Saved Teams'}).click();
         assert.equal(first.board.teams.length,4);
         assert.deepEqual(new Set(first.board.options.top), new Set(first.board.teams.flat()
             .filter(player => ids.slice(0,2).includes(player.playerId)).map(player => player.id)));
         assert.deepEqual(first.board.options.low, [first.board.teams.flat().find(player => player.playerId === ids[2]).id]);
         await savedView.getByRole('button', {name:'View Scramble'}).click();
-        await expect(assignment(1)).toHaveValue('');
+        await expect(assignment(1)).toHaveValue('3');
         const colors = await tv.locator('.tv-opponents li').evaluateAll(rows => Object.fromEntries(rows.map(row => [row.textContent.trim(),
             [row.className, getComputedStyle(row).color]])));
         assert.equal(colors[fullName(0)][0],'male');
@@ -322,8 +343,6 @@ withPickupTestHost(async origin => {
         assert.equal(colors[fullName(1)][0],'');
         assert.equal(new Set([0,1,2].map(i => colors[fullName(i)][1])).size,3);
         const priorAttendance = (await board()).attendanceVersion;
-        await assignment(1).fill('3');
-        await assignment(1).press('Enter');
         await assignment(2).fill('5');
         await assignment(2).blur();
         await expect.poll(async () => (await board()).sets[0].board.courts).toEqual([3,5]);
@@ -347,13 +366,16 @@ withPickupTestHost(async origin => {
         }
         await tv.getByRole('button',{name:'Watch the Draw'}).click();
         await screen.getByRole('button',{name:'Skip Animation'}).click();
-        await expect(playback.getByText('· Court 3')).toBeVisible();
-        await expect(playback.getByText('· Court 5')).toBeVisible();
+        await expect(drawCourt(1)).toHaveValue('3');
+        await expect(drawCourt(2)).toHaveValue('5');
         assert.deepEqual(await playback.locator('.destination ul').evaluateAll(teams => teams.map(team =>
             [...team.querySelectorAll('.name')].map(player => player.textContent.trim()))),
         first.board.teams.map(team => team.map(player => player.name)));
         await playback.getByRole('button',{name:'Review Saved Teams'}).click();
         await tv.getByRole('button',{name:'Close View'}).click();
+        await expect(savedView.getByRole('heading', {name:'Scramble 1'})).toBeVisible();
+        await expect(savedView.getByRole('button',{name:'Print Teams'})).toBeEnabled();
+        await watch.uncheck();
         const [print] = await Promise.all([screen.waitForEvent('popup'), savedView.getByRole('button',{name:'Print Teams'}).click()]);
         await expect(print.locator('body')).toHaveAttribute('data-print-invoked','true');
         assert.deepEqual(await print.locator('.court-number').allTextContents(), ['Court 3', 'Court 5']);
@@ -432,6 +454,8 @@ withPickupTestHost(async origin => {
         await generate.click();
         await expect(savedView.getByRole('heading',{name:'Scramble 2',exact:true})).toBeVisible();
         await savedView.getByRole('button',{name:'View Scramble'}).click();
+        await expect(tv.getByLabel('Game Set').locator('option:checked')).toHaveText('Scramble 2');
+        await expect(tv.getByText('Game Set', {exact:true})).toHaveCount(0);
         await expect(assignment(1)).toHaveValue('');
         await assignment(1).fill('9');
         await assignment(1).press('Enter');

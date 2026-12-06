@@ -78,6 +78,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     private requestReview?: MatDialogRef<PickupRequestReviewComponent, PickupReviewResult>;
     private readonly notifications = inject(TournamentNotifications);
     private dialog?: MatDialogRef<ScrambleDraftComponent>;
+    private drawSetId?: string;
     private currentId?: string;
     private request = 0;
     data?: Workspace;
@@ -100,6 +101,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     scrambleSettingsOpen = true;
     private tvRefresh?: ReturnType<typeof setInterval>;
     @ViewChild('tvTemplate') private tvTemplate?: TemplateRef<unknown>;
+    @ViewChild('drawCourt') private drawCourtTemplate?: TemplateRef<{$implicit: number}>;
     @ViewChild('prioritiesTemplate') private prioritiesTemplate?: TemplateRef<unknown>;
     @ViewChild('savedScrambleHeading') private savedScrambleHeading?: ElementRef<HTMLElement>;
     private tvDialog?: MatDialogRef<unknown>;
@@ -149,9 +151,9 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     }
 
     async openTv(set: GameSet): Promise<void> {
-        if (!this.tvTemplate || this.tvDialog) return;
+        if (!this.tvTemplate || this.tvDialog || !this.canLeave()) return;
         const saved = await this.refreshSet(set.id);
-        if (!saved || !this.tvTemplate || this.tvDialog) return;
+        if (!saved || !this.tvTemplate || this.tvDialog || !this.canLeave()) return;
         this.tvSet = saved;
         this.tvError = '';
         this.tvDialog = this.dialogs.open(this.tvTemplate, {width: '100vw', maxWidth: '100vw',
@@ -215,17 +217,20 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         const set = await this.refreshSet(this.tvSet.id);
         if (!set || !this.canLeave()) return;
         if (this.tvFullscreen) await document.exitFullscreen();
-        if (this.canLeave()) this.playDraw(set.board);
+        if (this.canLeave()) this.playDraw(set);
     }
 
     async watchSavedDraw(set: GameSet): Promise<void> {
         if (!this.canLeave()) return;
         const saved = await this.refreshSet(set.id);
-        if (saved && this.canLeave()) this.playDraw(saved.board);
+        if (saved && this.canLeave()) this.playDraw(saved);
     }
 
-    private playDraw(board: Board, autoReveal = false): void {
+    get drawSet(): GameSet | undefined { return this.data?.sets?.find(set => set.id === this.drawSetId); }
+
+    private playDraw(set: GameSet, autoReveal = false): void {
         if (this.dialog) return;
+        const board = set.board;
         const players = [...board.teams.flat(), ...board.byes];
         const ids = new Map(players.map((player, index) => [player.id, index + 1]));
         const draft = buildScrambleDraft(board.teams.map((team, i) => ({id: i + 1, playerIds: team.map(player => ids.get(player.id))})),
@@ -233,11 +238,14 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
             board.options.top.map(id => ids.get(id)), board.options.low.map(id => ids.get(id)));
         const dialog = this.dialogs.open(ScrambleDraftComponent, {...scrambleDraftDialogOptions,
             restoreFocus: !autoReveal,
-            data: {draft, pickup: this.session.name, pickupCourts: board.courts, pickupAutoReveal: autoReveal}});
+            data: {draft, pickup: this.session.name, pickupCourtEditor: this.drawCourtTemplate, pickupAutoReveal: autoReveal}});
+        this.drawSetId = set.id;
+        this.acceptCourtUpdate(set);
         this.dialog = dialog;
         dialog.afterClosed().subscribe(() => {
             if (this.dialog !== dialog) return;
             this.dialog = undefined;
+            this.drawSetId = undefined;
             if (autoReveal) {
                 this.watchingGeneratedDraw = false;
                 this.showSavedScramble(true);
@@ -445,6 +453,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
     private closeDraw(): void {
         const dialog = this.dialog;
         this.dialog = undefined;
+        this.drawSetId = undefined;
         this.watchingGeneratedDraw = false;
         dialog?.close();
     }
@@ -923,7 +932,7 @@ export class PickupWorkspaceComponent implements OnChanges, OnDestroy {
         this.data.sets = [...(this.data.sets ?? []).filter(set => set.id !== saved.id), saved].sort((a, b) => a.number - b.number);
         this.data.gameSets = this.data.sets.length;
         if (watch) {
-            try { this.playDraw(saved.board, true); }
+            try { this.playDraw(saved, true); }
             catch {
                 this.watchingGeneratedDraw = false;
                 this.error = 'The scramble was saved. Open Watch the Draw to replay it.';

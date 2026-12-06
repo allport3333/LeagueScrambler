@@ -215,6 +215,7 @@ withPickupTestHost(async origin => {
         await organizer.getByLabel('Watch the Scramble').check();
         await organizer.getByRole('button', {name: 'Generate and Watch', exact: true}).click();
         await organizer.getByRole('button', {name: 'Skip to Results'}).click();
+        await organizer.getByRole('button', {name: 'Review Saved Teams'}).click();
         await expect(organizer.getByRole('heading', {name: 'Scramble 1', exact: true})).toBeVisible();
         await expect(organizer.getByText('Unscored')).toBeVisible();
 
