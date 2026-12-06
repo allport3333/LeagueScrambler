@@ -155,6 +155,10 @@ SELECT name FROM (VALUES
  ('019-PickupSeries.sql',CASE WHEN COL_LENGTH('dbo.PickupSession','SeriesId') IS NULL OR OBJECT_ID('dbo.PickupScoreRevision','U') IS NULL OR COL_LENGTH('dbo.PickupSeriesPlayer','DisplayName') IS NULL THEN 1 ELSE 0 END),
  ('021-RotatingPairs.sql',CASE WHEN OBJECT_ID('dbo.RotatingPairsRevision','U') IS NULL THEN 1 ELSE 0 END),
  ('020-PickupSeriesRegistration.sql',CASE WHEN COL_LENGTH('dbo.PickupSeries','RegistrationEnabled') IS NULL OR COL_LENGTH('dbo.PickupRegistration','SeriesRsvp') IS NULL THEN 1 ELSE 0 END),
+ ('022-PickupScrambleLifecycle.sql',CASE WHEN COL_LENGTH('dbo.PickupGameSet','IsActive') IS NULL
+   OR COL_LENGTH('dbo.PickupGameSet','RemovedUtc') IS NULL OR COL_LENGTH('dbo.PickupGameSet','RemovedBy') IS NULL
+   OR COL_LENGTH('dbo.PickupRegistration','AttendanceTouched') IS NULL THEN 1 ELSE 0 END),
+ ('023-PickupSeriesPlayerVisibility.sql',CASE WHEN COL_LENGTH('dbo.PickupSeriesPlayer','HiddenFromDefaultSignIn') IS NULL THEN 1 ELSE 0 END),
  ('002-team-score-corrections.sql',CASE WHEN COL_LENGTH('dbo.LeagueTeamScore','GameNumber') IS NULL
    OR COL_LENGTH('dbo.LeagueTeamScore','CorrectionVersion') IS NULL OR OBJECT_ID('dbo.LeagueTeamScoreCorrection','U') IS NULL THEN 1 ELSE 0 END)
 ) AS checks(name,pending) WHERE pending=1 ORDER BY name;
@@ -172,7 +176,7 @@ $expectedPublicIds = @(Get-ProductionLeagueIds $true)
 if (!$expectedPublicIds.Count -or @($baselineLeagueIds | Where-Object { $_ -notin $baselineDatabaseIds }).Count) {
     throw 'The baseline league API does not match the production database.'
 }
-$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[01])-|002-team-score-corrections\.sql$)' })
+$pending = @($schema | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^(?:(?:00[789]|01[0-9]|02[0-3])-|002-team-score-corrections\.sql$)' })
 $migrations = @($pending | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $root "migrations\$_")).Path })
 $pickupConversion = if ($SaturdayPickupOrganizerId) {
     (Resolve-Path -LiteralPath (Join-Path $root 'migrations\Convert-SaturdayPickupSeries.sql')).Path
@@ -221,6 +225,24 @@ SELECT CONCAT(COUNT_BIG(*),N':',CONVERT(varchar(64),HASHBYTES('SHA2_256',
      FROM dbo.LeagueTeamScore ORDER BY Id FOR JSON PATH)),2))
 FROM dbo.LeagueTeamScore;
 "@
+
+$pickupLifecycleVerification = @"
+IF EXISTS (
+    SELECT 1
+    FROM (VALUES
+        ('PickupGameSet','IsActive','bit',0,'1'),
+        ('PickupGameSet','RemovedUtc','datetimeoffset',1,NULL),
+        ('PickupGameSet','RemovedBy','int',1,NULL),
+        ('PickupRegistration','AttendanceTouched','bit',0,'0'),
+        ('PickupSeriesPlayer','HiddenFromDefaultSignIn','bit',0,'0')
+    ) AS expected(TableName,ColumnName,TypeName,IsNullable,DefaultValue)
+    LEFT JOIN sys.columns c ON c.object_id=OBJECT_ID(N'dbo.'+expected.TableName) AND c.name=expected.ColumnName
+    LEFT JOIN sys.default_constraints d ON d.object_id=c.default_object_id
+    WHERE c.column_id IS NULL OR TYPE_NAME(c.user_type_id)<>expected.TypeName OR c.is_nullable<>expected.IsNullable
+        OR COALESCE(REPLACE(REPLACE(REPLACE(d.definition,'(',''),')',''),' ',''),'')<>COALESCE(expected.DefaultValue,'')
+)
+    THROW 51128, 'Pickup scramble lifecycle or roster visibility schema verification failed.', 1;
+"@
 $siteTouched = $false
 $filesBackedUp = $false
 $copyStarted = $false
@@ -268,10 +290,13 @@ SELECT @file AS VerifiedBackup;
             "IF COL_LENGTH('dbo.LadderWeek','AttendanceReviewedUtc') IS NULL OR COL_LENGTH('dbo.LadderWeek','AttendanceReviewedBy') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubstituteName') IS NULL OR COL_LENGTH('dbo.LadderWeekSlot','SubPlaying') IS NULL OR OBJECT_ID('dbo.LadderRuleChange','U') IS NULL OR OBJECT_ID('dbo.LadderWeekReview','U') IS NULL THROW 51124,'Ladder schema verification failed.',1;",
             "IF OBJECT_ID('dbo.LeagueNightWorkflow','U') IS NULL OR OBJECT_ID('dbo.HistoricalSeason','U') IS NULL OR OBJECT_ID('dbo.HistoricalIdentityAudit','U') IS NULL OR OBJECT_ID('dbo.HistoricalActivityClassification','U') IS NULL OR OBJECT_ID('dbo.HistoricalEventClosure','U') IS NULL THROW 51125,'Historical and league night schema verification failed.',1;",
             "IF COL_LENGTH('dbo.PickupSession','SeriesId') IS NULL OR OBJECT_ID('dbo.PickupScoreRevision','U') IS NULL OR COL_LENGTH('dbo.PickupSeriesPlayer','DisplayName') IS NULL OR COL_LENGTH('dbo.PickupSeries','RegistrationEnabled') IS NULL OR COL_LENGTH('dbo.PickupRegistration','SeriesRsvp') IS NULL THROW 51126,'Pickup schema verification failed.',1;",
+            $pickupLifecycleVerification,
             'COMMIT TRANSACTION;','GO'
         )
         Set-Content -LiteralPath $driver -Value $directives -Encoding Ascii
         Invoke-ProductionSql -InputPath $driver | Out-Host
+    } else {
+        Invoke-ProductionSql -Query ($catalogGuard + [Environment]::NewLine + $pickupLifecycleVerification) | Out-Host
     }
 
     $updatedScoreSnapshot = (Invoke-ProductionSql -Query $scoreSnapshotQuery | Out-String).Trim()
