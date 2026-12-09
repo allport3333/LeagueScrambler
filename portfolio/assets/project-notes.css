@@ -1,0 +1,49 @@
+/* Project specific evidence within the existing case study layout. */
+.design-summary {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-block: 24px 30px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.design-summary caption {
+  text-align: left;
+  margin-bottom: 10px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.design-summary th,
+.design-summary td {
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.design-summary th {
+  text-align: left;
+  color: var(--ink);
+  font-weight: 600;
+}
+.design-summary thead th { background: #edf1e9; }
+.design-summary th:first-child { width: 34%; }
+.case-story .contribution-history {
+  margin-block: 20px 28px;
+  padding-left: 22px;
+}
+.contribution-history li {
+  padding: 0 0 16px 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.contribution-history li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.contribution-history strong { display: block; }
+.contribution-history p { margin: 5px 0 0; }
+@media (max-width: 570px) {
+  .design-summary { font-size: 12px; }
+  .design-summary th,
+  .design-summary td { padding: 9px; }
+}

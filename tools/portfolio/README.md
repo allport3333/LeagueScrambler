@@ -6,6 +6,8 @@ The public site lives in [the portfolio folder](../../portfolio/index.html). It 
 
 The site contains a landing page and eight case studies. They cover the reusable questionnaire framework, state identity integrations, Insight FirstLook, Allport’s League Hub, scholarship management, stipends, professional development planning, and the Move It logistics platform. The homepage also includes career progression, engineering leadership, and additional platform contributions.
 
+Use direct descriptions of the owner’s contributions and supported project details. The questionnaire page includes a database responsibilities table, identity work has a contribution history, and the AI project distinguishes the owner’s leadership from the team’s implementation and product owner’s demonstration. Preserve that attribution when editing. Keep the League Hub context personal without inventing a founding story, and avoid generic slogans or repeated statements about what a project demonstrates.
+
 Every demonstration uses an original interface and fictional data. The identity and document review examples have prepared outcomes. They do not authenticate users, contact identity providers, upload documents, or call AI services. The league example displays three fixed sample rounds rather than duplicating the application’s assignment engine. The questionnaire example validates locally and does not persist answers. The training eligibility example uses fictional rules and records to explain date windows and duplicate exclusion. The logistics example changes a fictional page list in the current browser session. Scholarship and professional development illustrations are static conceptual examples.
 
 ## Ready to use example images

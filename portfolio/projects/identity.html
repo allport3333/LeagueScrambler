@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Christopher Allport's state sign on integration work with IdentityServer4 and Duende IdentityServer, including an original conceptual demonstration.">
   <meta name="theme-color" content="#245e51">
-  <title>State Sign On Integrations | Christopher Allport</title>
+  <title>State Identity Integrations | Christopher Allport</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/project-notes.css">
   <script src="../assets/site.js" defer></script>
   <script src="../assets/identity.js" defer></script>
 </head>
@@ -23,32 +24,29 @@
     <section class="wrap case-hero">
       <a class="breadcrumb" href="../index.html#work">← All projects</a>
       <p class="eyebrow">Identity integration · New World Now</p>
-      <h1>Connecting identity.<br>Preserving continuity.</h1>
-      <p class="lead">Core sign on integration work reused across state implementations, followed through platform changes and production deployment.</p>
+      <h1>State identity integrations</h1>
+      <p class="lead">I worked on sign on integrations for Washington and North Dakota, connecting state login systems to our registry and learning applications.</p>
       <div class="tags" aria-label="Project technologies"><span>C#</span><span>IdentityServer4</span><span>Duende IdentityServer</span><span>Account linking</span></div>
     </section>
     <div class="wrap case-layout">
       <article class="case-story">
-        <p class="eyebrow">State sign on integrations</p>
-        <h2>The challenge</h2>
-        <p>Connecting an external identity provider to an existing application involves more than a successful login. Users need to reach the correct profile and keep access to the workflows already associated with it.</p>
-        <h2>My contribution</h2>
-        <p>I built core IdentityServer4 changes for Washington's SecureAccess Washington integration. North Dakota later reused that work for its own sign on integration.</p>
-        <p>After the upgrade to Duende IdentityServer, I completed the remaining North Dakota integration changes, resolved sign on issues, and finished the production deployment.</p>
-        <p>My work included account linking and password reset handling across registry and learning applications.</p>
-        <h2>What this demonstrates</h2>
-        <p>This work spans reusable integration code, understanding an existing identity system, resolving implementation issues, and carrying the result through rollout.</p>
-        <h2>Identity and application access</h2>
-        <p>A useful way to explain the problem is to separate three decisions: whether an external identity can be trusted, which application profile it belongs to, and what that profile is allowed to do.</p>
-        <p>The demonstration keeps those decisions visible. An existing association can lead to a known profile, while an unfamiliar identity needs a controlled onboarding or account linking step.</p>
+        <h2>How the work progressed</h2>
+        <ol class="contribution-history">
+          <li><strong>SecureAccess Washington</strong><p>I developed the core IdentityServer4 changes connecting Washington’s login system with our platform.</p></li>
+          <li><strong>Reuse in North Dakota</strong><p>The North Dakota implementation used those core changes as the basis for its own external sign on integration.</p></li>
+          <li><strong>Completion after the Duende upgrade</strong><p>I finished the remaining North Dakota changes, resolved sign on issues, and completed the production deployment.</p></li>
+        </ol>
+        <h2>Account linking and password resets</h2>
+        <p>My responsibilities covered login flows across the registry and learning applications, linking external identities to application accounts, and handling password resets during account linking. I also supported the staged production rollouts.</p>
+        <h2>What the example shows</h2>
+        <p>The walkthrough separates the identity response from the application profile it belongs to. You can compare a returning user, a first visit with no established profile link, and a rejected identity response.</p>
         <div class="case-note">
-          <h3>About this example</h3>
-          <p>Northstar Identity and its accounts are fictional. This is a scripted conceptual walkthrough with no credentials, identity provider connection, or active authentication. It does not reproduce either state's screens or configuration.</p>
+          <p>Northstar Identity is fictional. The prepared scenarios do not sign anyone in or contact an identity provider. They explain the concepts through an original interface.</p>
         </div>
       </article>
       <section class="demo-panel" aria-labelledby="identity-demo-title">
         <div class="demo-header">
-          <div><p class="eyebrow">Try the concept</p><h2 id="identity-demo-title">A path into the application</h2></div>
+          <div><p class="eyebrow">Sign on example</p><h2 id="identity-demo-title">Identity and account linking</h2></div>
           <p class="demo-caption">Illustrative demo with fictional data</p>
         </div>
         <div class="demo-body">
@@ -71,7 +69,7 @@
         </div>
       </section>
     </div>
-    <section class="wrap case-next"><p class="eyebrow">Keep exploring</p><a href="firstlook.html">Insight FirstLook <span aria-hidden="true">→</span></a></section>
+    <section class="wrap case-next"><p class="eyebrow">Next project</p><a href="firstlook.html">Insight FirstLook <span aria-hidden="true">→</span></a></section>
   </main>
   <footer class="site-footer"><div class="wrap footer-inner"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
 </body>

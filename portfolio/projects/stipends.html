@@ -16,14 +16,25 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header"><div class="wrap header-inner"><a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a><nav aria-label="Main navigation"><a href="../index.html#work">Work</a><a href="../index.html#about">About</a><a href="../index.html#contact">Contact</a></nav></div></header>
   <main id="main">
-    <section class="wrap case-hero"><a class="breadcrumb" href="../index.html#more-work">&larr; More project work</a><p class="eyebrow">New World Now · Program workflows · 2025 to present</p><h1>Stipends and wage supplements</h1><p class="lead">Turning program requirements into configurable eligibility rules, payment workflows, and useful automation.</p><div class="tags" aria-label="Areas of contribution"><span>Eligibility logic</span><span>Training records</span><span>Payment automation</span><span>C# / .NET</span></div></section>
+    <section class="wrap case-hero"><a class="breadcrumb" href="../index.html#more-work">&larr; More project work</a><p class="eyebrow">New World Now · Program workflows · 2025 to present</p><h1>Stipends and wage supplements</h1><p class="lead">I implemented eligibility rules, payment automation, and training hour checks for several state stipend and wage supplement programs.</p><div class="tags" aria-label="Areas of contribution"><span>Eligibility logic</span><span>Training records</span><span>Payment automation</span><span>C# / .NET</span></div></section>
     <div class="wrap case-layout">
       <article class="case-story">
-        <section><p class="eyebrow">The challenge</p><h2>Carry the program’s rules through the workflow.</h2><p>Stipend and wage supplement programs combine eligibility requirements, payment scales, and administrative status changes. Training requirements can also depend on when a course was completed and whether its hours have already been counted.</p><p>At New World Now, I delivered features for several state programs within the existing workforce and education platform. The clients defined their program requirements; my responsibility was to implement those requirements in the application.</p></section>
-        <section><p class="eyebrow">My contribution</p><h2>Connect eligibility, payments, and follow through.</h2><p>My work included configurable eligibility rules, payment scales, automatic bonus payments, and status automation. I also added reminder emails to support the surrounding program workflow.</p><p>For training hour eligibility, I implemented lookback periods, effective dates, and safeguards against counting the same hours twice. That work required the application to consider the meaning of the training records as well as their numeric total.</p></section>
-        <section><p class="eyebrow">A closer look</p><h2>Make each counted hour explainable.</h2><p>A training record can be present in the system without qualifying for a particular program period. A duplicate can also make an otherwise simple sum misleading.</p><p>The original example alongside this case study shows the distinction. It evaluates fictional records against a sample date window, counts each training record once, and explains exclusions. Changing the window shows how the same history can produce a different qualifying total.</p></section>
-        <section><p class="eyebrow">Delivery</p><h2>Work across related programs over time.</h2><p>This was a series of contributions across stipend and wage supplement programs, with different client requirements shaping the implementation. The work brought together business rules, financial workflows, notifications, and continuing application support.</p><p>It complements my scholarship work, where I built application and eligibility workflows, financial transaction entry, and payment file processing.</p><a class="text-link" href="scholarship.html">Read the scholarship case study &rarr;</a></section>
-        <p class="case-note">The example is an original explanation of training eligibility concepts. Its dates, records, thresholds, and interface are fictional and do not reproduce a client’s policy or production application.</p>
+        <section>
+          <h2>Programs with different requirements</h2>
+          <p>Each client defined its program’s eligibility requirements and payment rules. I implemented those requirements within New World Now’s existing workforce and education platform.</p>
+          <p>The work covered several state programs over time, including configurable eligibility and payment scales.</p>
+        </section>
+        <section>
+          <h2>Payments and notifications</h2>
+          <p>I added automatic bonus payments, status automation, and reminder emails. These features supported the steps around a participant’s application as well as the payment itself.</p>
+          <p>I had also worked on financial transaction entry and payment file processing in the scholarship platform.</p>
+          <a class="text-link" href="scholarship.html">Read the scholarship case study &rarr;</a>
+        </section>
+        <section>
+          <h2>Training hour eligibility</h2>
+          <p>I implemented lookback periods, effective dates, and safeguards against counting the same training hours twice. A course could be in someone’s history but fall outside the period relevant to a particular program.</p>
+          <p>The example shows that issue with six fictional records. Change the date window to see an older course become eligible. The duplicate record still stays excluded, so its hours are counted only once.</p>
+        </section>
       </article>
       <section class="demo-panel stipend-demo" aria-labelledby="stipend-demo-title">
         <div class="demo-header"><p class="eyebrow">Explore a training rule</p><h2 id="stipend-demo-title">Which hours count?</h2><p class="demo-caption">Illustrative example with fictional records and rules</p></div>
