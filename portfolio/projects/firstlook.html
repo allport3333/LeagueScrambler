@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Christopher Allport's contribution to Insight FirstLook, a demonstrated AI assisted licensing review prototype, with an original interactive workflow example.">
+  <meta name="theme-color" content="#245e51">
+  <title>Insight FirstLook | Christopher Allport</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/firstlook.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a>
+      <nav aria-label="Main navigation">
+        <a href="../index.html#work">Work</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
+      <p class="eyebrow">AI assisted development · Fall 2026</p>
+      <h1>Insight FirstLook</h1>
+      <p class="lead">Helping licensing specialists focus their attention through an AI assisted document review prototype.</p>
+      <div class="tags" aria-label="Project areas"><span>Technical leadership</span><span>Application workflows</span><span>Human review</span></div>
+    </section>
+
+    <div class="wrap case-layout">
+      <article class="case-story">
+        <section>
+          <p class="eyebrow">The challenge</p>
+          <h2>Catch problems earlier in the process.</h2>
+          <p>Child care licensing applications contain documents that specialists need to review. A missing date or unreadable submission can create another round of questions for the applicant.</p>
+          <p>Our team built Insight FirstLook to help identify those issues before specialist review and let applicants correct their submissions.</p>
+        </section>
+        <section>
+          <p class="eyebrow">My contribution</p>
+          <h2>Lead the work and coordinate parallel development.</h2>
+          <p>I spearheaded the team’s boot camp and development during the Harris Frontline AI Accelerator. I proposed using three laptops with parallel Claude sessions, coordinating changes through Git as the team worked.</p>
+          <p>The team delivered document validation, a provider correction experience, and specialist review features. The prototype surfaced extracted values and explanations and supported human verification when a result needed closer attention.</p>
+        </section>
+        <section>
+          <p class="eyebrow">The outcome</p>
+          <h2>Second place among ten teams.</h2>
+          <p>Our New World Now team demonstrated the working prototype and placed second out of ten teams at the Harris Frontline AI Accelerator.</p>
+          <p>The result was a demonstrated prototype. Production integration had not been confirmed in the project record covered here.</p>
+        </section>
+        <section>
+          <p class="eyebrow">Design consideration</p>
+          <h2>Make uncertainty actionable.</h2>
+          <p>A useful review experience needs to explain the issue, offer an applicant a clear next step, and preserve a route to a specialist. A flag should help someone make a decision without suggesting that an automated check has made the licensing decision for them.</p>
+        </section>
+        <p class="case-note">The example on this page is an original portfolio demonstration. Its fictional records and scripted results illustrate the workflow without reproducing company screens or running an AI model.</p>
+      </article>
+
+      <section class="demo-panel firstlook-demo" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <p class="eyebrow">Explore the workflow</p>
+          <h2 id="demo-heading">A first look at a document</h2>
+          <p class="demo-caption">Illustrative demo with scripted results and fictional documents</p>
+        </div>
+        <div class="demo-body">
+          <noscript><p class="notice notice-warning">JavaScript enables the sample review. The certificate below is a fictional example.</p></noscript>
+          <div class="field">
+            <label for="document-sample">Choose a sample</label>
+            <select id="document-sample" aria-describedby="sample-help">
+              <option value="complete">Complete training certificate</option>
+              <option value="missing">Certificate with a missing date</option>
+              <option value="unreadable">Unreadable scan</option>
+            </select>
+            <p class="helper" id="sample-help">Each sample has a prepared result. Nothing is uploaded or sent to an AI service.</p>
+          </div>
+
+          <section class="sample-document" aria-labelledby="certificate-heading">
+            <div class="document-heading"><span class="eyebrow">Cedar Learning Studio</span><span class="document-label">Fictional sample</span></div>
+            <h3 id="certificate-heading">Certificate of completion</h3>
+            <p class="certificate-intro" id="certificate-intro">This sample certifies that</p>
+            <p class="certificate-name" id="certificate-name">Jordan Reed</p>
+            <p id="certificate-course">completed Foundations of Playful Learning</p>
+            <dl class="document-details">
+              <div><dt>Learning hours</dt><dd id="certificate-hours">4 hours</dd></div>
+              <div><dt>Completion date</dt><dd id="certificate-date">October 12, 2026</dd></div>
+            </dl>
+            <p class="helper" id="certificate-quality">Sample text is readable.</p>
+          </section>
+
+          <div class="demo-actions">
+            <button class="button button-primary" id="review-sample" type="button">Review sample</button>
+            <button class="button button-secondary" id="reset-review" type="button">Reset example</button>
+          </div>
+
+          <div id="review-result" hidden>
+            <section class="notice" id="review-notice" aria-labelledby="review-heading">
+              <p class="eyebrow">Scripted review result</p>
+              <h3 id="review-heading"></h3>
+              <p id="review-description"></p>
+            </section>
+            <div class="review-next-step">
+              <h3>Suggested next step</h3>
+              <p id="review-next-step"></p>
+              <button class="button button-secondary" id="specialist-review" type="button">Send to specialist review</button>
+            </div>
+          </div>
+          <p class="helper demo-status" id="review-status" role="status" aria-live="polite" aria-atomic="true">Select Review sample to see the prepared result.</p>
+        </div>
+      </section>
+    </div>
+
+    <nav class="wrap case-next" aria-label="More project work">
+      <a href="questionnaire.html">Explore the questionnaire framework &rarr;</a>
+      <a href="../index.html#work">View all projects</a>
+    </nav>
+  </main>
+
+  <footer class="site-footer"><div class="wrap"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>

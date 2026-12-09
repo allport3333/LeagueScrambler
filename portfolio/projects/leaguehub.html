@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Allport’s League Hub, a sports league application created by Christopher Allport, with an illustrative team draw using fictional players.">
+  <meta name="theme-color" content="#245e51">
+  <title>Allport’s League Hub | Christopher Allport</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/leaguehub.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a>
+      <nav aria-label="Main navigation">
+        <a href="../index.html#work">Work</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
+      <p class="eyebrow">Independent product · Creator and developer</p>
+      <h1>Allport’s League Hub</h1>
+      <p class="lead">Bringing league scheduling, team formation, tournament play, and results into one application.</p>
+      <div class="tags" aria-label="Project technologies"><span>Angular</span><span>ASP.NET Core</span><span>Entity Framework</span><span>SQL Server</span></div>
+    </section>
+
+    <div class="wrap case-layout">
+      <article class="case-story">
+        <section>
+          <p class="eyebrow">The challenge</p>
+          <h2>Support the organizer throughout an event.</h2>
+          <p>Running a league means coordinating players, building schedules, forming teams, recording scores, and keeping standings useful. Those tasks share information and need to work together.</p>
+          <p>I created Allport’s League Hub to bring those responsibilities into a sports league management application.</p>
+        </section>
+        <section>
+          <p class="eyebrow">My contribution</p>
+          <h2>Own the product from application to hosting.</h2>
+          <p>I build and maintain the application across Angular, ASP.NET Core, Entity Framework, and SQL Server. My work covers the interface, application logic, data storage, and publishing process.</p>
+          <p>The application includes scheduling, standings, tournament workflows, and team generation with controls for avoiding repeat teammates. Its current codebase also includes progressive web app support and automated browser testing.</p>
+        </section>
+        <section>
+          <p class="eyebrow">An engineering decision</p>
+          <h2>Make previous teammates part of the draw.</h2>
+          <p>A team draw has to account for more than the players present. Previous teammates matter when an organizer wants participants to play with different people across rounds.</p>
+          <p>The prepared example here makes that relationship visible. Follow the same eight fictional players through three sample rounds and see how their teammate history grows.</p>
+        </section>
+        <section>
+          <p class="eyebrow">Explore the product</p>
+          <h2>A personal project with continuing development.</h2>
+          <p>League Hub gives me ownership of the whole application lifecycle, from choosing a workflow and designing its data to publishing and maintaining the result.</p>
+          <a class="button button-secondary" href="https://allportsleaguehub.com">Visit Allport’s League Hub</a>
+        </section>
+        <p class="case-note">This portfolio example uses an original layout and fictional players. Three prepared rounds illustrate teammate variety. The live application uses its own assignment engine.</p>
+      </article>
+
+      <section class="demo-panel leaguehub-demo" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <p class="eyebrow">Explore a sample draw</p>
+          <h2 id="demo-heading">Different teammates each round</h2>
+          <p class="demo-caption">Illustrative team draw with fictional players</p>
+        </div>
+        <div class="demo-body">
+          <p class="helper">Three prepared rounds illustrate teammate variety. The live application uses its own assignment engine.</p>
+          <noscript><p class="notice">The first sample round is shown below. Enable JavaScript to step through the other prepared rounds.</p></noscript>
+          <div class="demo-toolbar">
+            <h3 id="sample-round-heading">Sample round 1 of 3</h3>
+            <p class="helper">8 players · 4 teams · 2 courts</p>
+          </div>
+
+          <div class="court-grid" id="sample-courts" aria-labelledby="sample-round-heading">
+            <section class="court-card" aria-labelledby="sample-court-1">
+              <h3 id="sample-court-1">Court 1</h3>
+              <div class="teams-grid">
+                <section aria-labelledby="sample-team-1">
+                  <h4 id="sample-team-1">Team 1</h4>
+                  <ul class="team-list">
+                    <li class="player-row"><span class="player-details"><strong>Alex Mercer</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                    <li class="player-row"><span class="player-details"><strong>Blair Rowan</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                  </ul>
+                </section>
+                <section aria-labelledby="sample-team-2">
+                  <h4 id="sample-team-2">Team 2</h4>
+                  <ul class="team-list">
+                    <li class="player-row"><span class="player-details"><strong>Casey Vale</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                    <li class="player-row"><span class="player-details"><strong>Drew Linden</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                  </ul>
+                </section>
+              </div>
+            </section>
+            <section class="court-card" aria-labelledby="sample-court-2">
+              <h3 id="sample-court-2">Court 2</h3>
+              <div class="teams-grid">
+                <section aria-labelledby="sample-team-3">
+                  <h4 id="sample-team-3">Team 3</h4>
+                  <ul class="team-list">
+                    <li class="player-row"><span class="player-details"><strong>Eden Fox</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                    <li class="player-row"><span class="player-details"><strong>Finley Stone</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                  </ul>
+                </section>
+                <section aria-labelledby="sample-team-4">
+                  <h4 id="sample-team-4">Team 4</h4>
+                  <ul class="team-list">
+                    <li class="player-row"><span class="player-details"><strong>Morgan Reed</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                    <li class="player-row"><span class="player-details"><strong>Taylor Brooks</strong><small class="helper">Earlier teammates: None yet</small></span></li>
+                  </ul>
+                </section>
+              </div>
+            </section>
+          </div>
+
+          <div class="demo-actions">
+            <button class="button button-primary" id="next-sample-round" type="button" disabled>Show next sample round</button>
+            <button class="button button-secondary" id="reset-sample-rounds" type="button" disabled>Reset example</button>
+          </div>
+          <p class="notice notice-success">No teammate pair repeats across these three prepared rounds.</p>
+          <p class="helper demo-status" id="sample-round-status" role="status" aria-live="polite" aria-atomic="true">Sample round 1 of 3. All eight fictional players are paired across two courts.</p>
+        </div>
+      </section>
+    </div>
+
+    <nav class="wrap case-next" aria-label="More project work">
+      <a href="questionnaire.html">Explore the questionnaire framework &rarr;</a>
+      <a href="../index.html#work">View all projects</a>
+    </nav>
+  </main>
+
+  <footer class="site-footer"><div class="wrap"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>
