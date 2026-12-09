@@ -1,0 +1,70 @@
+.work-collection { margin-top: 68px; padding-top: 38px; border-top: 1px solid var(--line); }
+.collection-heading { max-width: 760px; margin-bottom: 28px; }
+.collection-heading .eyebrow { margin-bottom: 12px; }
+.collection-heading h2 { font-size: 30px; font-weight: 600; margin-bottom: 15px; }
+.collection-heading > p:not(.eyebrow) { font-size: 15px; color: var(--muted); margin-bottom: 0; }
+.history-project-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; }
+.history-project { display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 28px 30px; text-decoration: none; transition: border-color .2s,box-shadow .2s; min-width: 0; }
+.history-project:hover { border-color: #8ea596; box-shadow: 0 8px 24px rgba(33,56,42,.06); }
+.history-project-top { display: flex; align-items: center; gap: 16px; margin-bottom: 25px; }
+.history-number { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; font-size: 12px; color: var(--green); background: var(--green-light); border-radius: 10px; }
+.history-project .project-category { font-size: 9px; line-height: 1.7; margin-bottom: 0; }
+.history-project h3 { font-size: 25px; font-weight: 600; margin-bottom: 15px; }
+.history-project > p { color: var(--muted); font-size: 14px; line-height: 1.8; }
+.history-outcome { color: var(--green); font-size: 12px; padding: 13px 0 20px; margin-top: auto; }
+.history-project .card-bottom { margin-top: 0; padding-top: 18px; border-top: 1px solid var(--line); }
+.platform-work { margin-top: 65px; }
+.platform-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 36px; border-top: 1px solid var(--line); }
+.platform-grid article { position: relative; border-bottom: 1px solid var(--line); padding: 25px 0 22px 42px; }
+.platform-index { position: absolute; left: 0; top: 27px; font-size: 10px; color: var(--green); }
+.platform-grid h3 { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+.platform-grid p { font-size: 13px; color: var(--muted); line-height: 1.8; margin-bottom: 0; }
+.experience-section { padding-bottom: 75px; }
+.employer-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 38px; }
+.employer-card { padding: 25px 0 30px; border-bottom: 1px solid var(--line); min-width: 0; }
+.employer-period { font-size: 11px; color: var(--green); margin-bottom: 18px; }
+.employer-card h3 { font-size: 27px; font-weight: 600; margin-bottom: 14px; }
+.employer-domain { font-size: 13px; color: var(--muted); }
+.role-history { padding: 0; list-style: none; margin: 30px 0; }
+.role-history li { border-left: 1px solid #bacabe; padding: 0 0 22px 20px; position: relative; }
+.role-history li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--green); position: absolute; top: 6px; left: -4px; }
+.role-history li:last-child { padding-bottom: 0; }
+.role-history h4 { font-size: 14px; font-weight: 600; line-height: 1.5; letter-spacing: -.01em; margin: 0 0 5px; }
+.role-history p { font-size: 12px; color: var(--muted); margin-bottom: 0; }
+.employer-summary { font-size: 14px; color: var(--muted); line-height: 1.8; max-width: 490px; }
+.employer-card .text-link { margin-top: 10px; }
+.team-contribution { padding-top: 55px; }
+.team-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 28px; }
+.team-grid article { padding: 24px; border: 1px solid var(--line); background: #ecefe6; border-radius: 12px; }
+.team-grid h3 { font-size: 17px; font-weight: 600; margin-bottom: 13px; }
+.team-grid p { font-size: 13px; color: var(--muted); line-height: 1.8; margin-bottom: 0; }
+@media (max-width: 800px) {
+  .history-project { padding: 23px; }
+  .history-project h3 { font-size: 23px; }
+  .history-project .card-bottom { font-size: 10px; }
+  .team-grid { grid-template-columns: 1fr; gap: 15px; }
+  .employer-grid { gap: 28px; }
+  .employer-card h3 { font-size: 23px; }
+  .platform-grid { gap: 0 24px; }
+}
+@media (max-width: 570px) {
+  .work-collection { margin-top: 45px; padding-top: 30px; }
+  .collection-heading h2 { font-size: 26px; }
+  .collection-heading > p:not(.eyebrow) { font-size: 14px; }
+  .history-project-grid, .platform-grid, .employer-grid { grid-template-columns: 1fr; gap: 20px; }
+  .history-project { padding: 25px; }
+  .history-project h3 { font-size: 25px; }
+  .history-project-top { margin-bottom: 21px; }
+  .platform-work { margin-top: 46px; }
+  .platform-grid { gap: 0; }
+  .platform-grid article { padding-left: 33px; }
+  .employer-grid { gap: 10px; }
+  .employer-card { padding-top: 12px; }
+  .employer-card h3 { font-size: 26px; }
+  .team-contribution { padding-top: 40px; }
+  .experience-section { padding-bottom: 50px; }
+}
+@media print {
+  .history-project, .employer-card, .team-grid article, .platform-grid article { break-inside: avoid; }
+  .history-project-grid, .employer-grid { gap: 20px; }
+}

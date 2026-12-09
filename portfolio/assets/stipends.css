@@ -1,0 +1,22 @@
+.stipend-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.stipend-window { padding: 10px 13px; background: #f2f4ee; border-radius: 5px; color: var(--muted); font-size: 11px !important; }
+.stipend-total { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 7px 0 22px; }
+.stipend-total .small-label { display: block; font-size: 9px; color: var(--muted); }
+.stipend-total strong { display: block; color: var(--green); font-size: 40px; line-height: 1.35; letter-spacing: -.04em; font-weight: 600; }
+.stipend-total strong small { font-size: 16px; font-weight: 400; margin-left: 4px; }
+.stipend-total > p { font-size: 11px; color: var(--muted); margin: 0; }
+.training-table { border: 1px solid var(--line); }
+.demo-body .training-table th, .demo-body .training-table td { border: 1px solid var(--line); padding: 12px 10px; font-size: 11px; }
+.training-table tbody th { background: #fff; font-weight: 500; }
+.training-table th small { display: block; color: var(--muted); font-size: 10px; font-weight: 400; margin-top: 5px; }
+.training-table th:nth-child(2), .training-table td:nth-child(2) { text-align: center; }
+.training-table th:last-child { min-width: 95px; }
+.record-counted { color: var(--green); font-weight: 600; }
+.record-excluded { color: #824628; }
+#stipend-result { margin-top: 23px; }
+@media (max-width: 570px) {
+  .stipend-controls { grid-template-columns: 1fr; gap: 0; }
+  .demo-body .training-table th, .demo-body .training-table td { font-size: 10px; padding: 10px 7px; }
+  .training-table th small { font-size: 9px; }
+  .training-table th:last-child { min-width: 70px; }
+}
