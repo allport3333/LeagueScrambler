@@ -26,6 +26,8 @@
 .platform-work { margin-top: 65px; }
 .platform-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 36px; border-top: 1px solid var(--line); }
 .platform-grid article { position: relative; border-bottom: 1px solid var(--line); padding: 25px 0 22px 42px; }
+.platform-grid article:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.platform-grid article:last-child:nth-child(odd) p { max-width: 75ch; }
 .platform-index { position: absolute; left: 0; top: 27px; font-size: 10px; color: var(--green); }
 .platform-grid h3 { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
 .platform-grid p { font-size: 13px; color: var(--muted); line-height: 1.8; margin-bottom: 0; }

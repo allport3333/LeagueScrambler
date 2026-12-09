@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Allport’s League Hub, a sports league application created by Christopher Allport, with an illustrative team draw using fictional players.">
+  <meta name="description" content="How Christopher Allport builds and runs League Hub for wallyball pickup games, with shared court assignments, player ratings, .NET modernization, and browser testing.">
   <meta name="theme-color" content="#245e51">
   <title>Allport’s League Hub | Christopher Allport</title>
   <link rel="stylesheet" href="../assets/site.css">
@@ -29,26 +29,39 @@
       <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
       <p class="eyebrow">My own application</p>
       <h1>Allport’s League Hub</h1>
-      <p class="lead">The sports application I build and run, with scheduling, team draws, scores, standings, and tournament management.</p>
-      <div class="tags" aria-label="Project technologies"><span>Angular</span><span>ASP.NET Core</span><span>Entity Framework</span><span>SQL Server</span></div>
+      <p class="lead">I build and run League Hub to help organize wallyball games. It handles pickup sessions, schedules, team draws, scores, standings, and tournaments.</p>
+      <div class="tags" aria-label="Project technologies"><span>Angular</span><span>ASP.NET Core</span><span>Entity Framework Core</span><span>SQL Server</span><span>Playwright</span></div>
     </section>
 
     <div class="wrap case-layout">
       <article class="case-story">
         <section>
-          <h2>A project connected to the games I play</h2>
-          <p>I play wallyball and help organize games. I also created and maintain Allport’s League Hub, so I work on the software with an understanding of the activities it supports.</p>
-          <p>The details matter during a game night: who is signed in, which players are in each draw, and how the scores affect the standings. Those are practical questions I work on in the application.</p>
+          <h2>From card draws to a shared screen</h2>
+          <p>I play wallyball and help run pickup games. We used to draw cards to assign players to teams and courts. When someone put a card back or drew again, the counts could get mixed up and leave an extra player on a court.</p>
+          <p>League Hub lets us generate assignments and show them on a shared screen. I built this workflow to make things easier for the two of us organizing the games and for the players finding their next court.</p>
         </section>
         <section>
           <h2>What I maintain</h2>
-          <p>I work on the Angular interface, ASP.NET Core application, Entity Framework data access, and SQL Server database. I also handle publishing and ongoing support.</p>
-          <p>My work includes sign in, pickup sessions, scheduling, team generation, score entry, standings, and tournament management. The codebase also includes progressive web app support and automated browser tests.</p>
+          <p>I work on the Angular interface, ASP.NET Core application, Entity Framework Core data access, and SQL Server database. I also handle publishing and ongoing support.</p>
+          <p>For pickup games, a QR code opens the current session on a player’s phone. Players can sign in with an account or send a request for the organizer to confirm. The session brings attendance, team draws, and court assignments into the same workflow.</p>
         </section>
         <section>
           <h2>Accounting for previous teammates</h2>
           <p>When players rotate between teams, a fresh draw can put the same people together again. The application has controls for avoiding repeat teammates, using earlier draws to inform the next one.</p>
           <p>The example shows how teammate history accumulates across rounds. Select the next round to see the same players with different partners.</p>
+        </section>
+        <section>
+          <h2>Ratings from recorded games</h2>
+          <p>I added a wallyball rating system that estimates player skill from recorded games, teammates, and opponents. It separates current form from career results and shows when the evidence is too limited for an established ranking. The available game history limits what those ratings can tell us.</p>
+        </section>
+        <section>
+          <h2>Updating and testing the application</h2>
+          <p>I modernized the backend from .NET Core 2.2 to .NET 10, including the Entity Framework Core data access layer. The work included checking compatibility with existing application behavior and stored data.</p>
+          <p>I added Playwright browser checks and a repeatable release process with build checks, deployment verification, and recovery steps. This gives me a way to check the workflows I use while continuing to change the application.</p>
+        </section>
+        <section>
+          <h2>Working across two computers</h2>
+          <p>I use two computers for parallel AI assisted development sessions. The sessions exchange code changes through Git, bringing their work into the same repository.</p>
         </section>
         <section>
           <h2>See the application</h2>
