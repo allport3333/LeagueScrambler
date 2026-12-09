@@ -1,0 +1,53 @@
+.logistics-aside { min-width: 0; }
+.logistics-config { margin: 22px 0 28px; padding: 0; border: 0; min-width: 0; }
+.logistics-config legend { font-size: 13px; font-weight: 650; margin-bottom: 12px; }
+.logistics-settings-list, .logistics-preview-list { list-style: none; padding: 0; margin: 0; }
+.logistics-settings-list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.logistics-setting { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 12px; background: #fff; }
+.logistics-setting + .logistics-setting { border-top: 1px solid var(--line); }
+.logistics-required { background: #f0f4ed; }
+.logistics-setting-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.logistics-setting-title strong { display: block; font-size: 12px; font-weight: 650; line-height: 1.5; }
+.logistics-setting-title small { display: block; font-size: 10px; color: var(--muted); line-height: 1.5; }
+.logistics-order { font-size: 11px; color: var(--muted); width: 13px; flex-shrink: 0; text-align: center; }
+.logistics-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.logistics-toggle input { margin: 0; accent-color: var(--green); width: 17px; height: 17px; flex-shrink: 0; }
+.logistics-fixed { font-size: 10px; color: #45604e; }
+.logistics-move { display: flex; gap: 5px; margin-left: auto; }
+.logistics-move button { font-size: 10px; font-weight: 550; min-width: 41px; min-height: 35px; padding: 6px 8px; border: 1px solid #aab9ab; border-radius: 5px; background: #fff; color: var(--ink); }
+.logistics-move button:hover:enabled { border-color: var(--green); background: var(--green-light); }
+.logistics-move button:disabled { color: #72796f; opacity: .5; cursor: not-allowed; }
+.logistics-workspace { border: 1px solid #bccdc3; border-radius: 10px; overflow: hidden; background: #f5f8f3; }
+.logistics-workspace-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 17px 18px; background: #e8f0e8; border-bottom: 1px solid #ccd8cc; }
+.logistics-sample-label { display: block; font-size: 9px; color: #4b6957; margin-bottom: 5px; letter-spacing: .06em; text-transform: uppercase; }
+.logistics-workspace-heading h3 { margin: 0 !important; font-size: 17px; }
+.logistics-page-count { font-size: 10px; background: #fff; border: 1px solid #c8d5c5; border-radius: 20px; padding: 4px 9px; white-space: nowrap; }
+.logistics-preview-list { padding: 6px 18px; }
+.logistics-preview-list li { display: flex; gap: 11px; padding-block: 15px; }
+.logistics-preview-list li + li { border-top: 1px solid #d8e1d4; }
+.logistics-preview-number { width: 25px; height: 25px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid #cad8c7; border-radius: 7px; background: #fff; color: var(--green); font-size: 11px; font-weight: 650; }
+.logistics-preview-list strong { display: block; font-size: 12px; }
+.logistics-preview-list p { margin: 3px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.logistics-local-note { margin: 18px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
+.logistics-connections { padding: 28px 2px 0; }
+.logistics-connections .eyebrow { font-size: 10px; margin-bottom: 12px; }
+.logistics-connections h2 { font-size: 23px; font-weight: 620; max-width: 400px; margin-bottom: 14px; }
+.logistics-connections p:not(.eyebrow) { font-size: 13px; line-height: 1.8; color: var(--muted); }
+.logistics-connections ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 18px 0 0; }
+.logistics-connections li { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 7px 11px; font-size: 12px; }
+@media (max-width: 1100px) and (min-width: 801px) {
+  .logistics-setting { align-items: flex-start; }
+  .logistics-move { margin-left: 24px; }
+}
+@media (max-width: 570px) {
+  .logistics-setting { gap: 9px; padding: 12px 10px; }
+  .logistics-setting-title { gap: 8px; }
+  .logistics-setting-title strong { font-size: 11px; }
+  .logistics-setting-title small { font-size: 9px; }
+  .logistics-move button { min-height: 40px; min-width: 40px; padding-inline: 6px; }
+  .logistics-workspace-heading, .logistics-preview-list { padding-inline: 14px; }
+}
+@media (max-width: 390px) {
+  .logistics-move { margin-left: 21px; }
+  .logistics-fixed { margin-left: 21px; }
+}

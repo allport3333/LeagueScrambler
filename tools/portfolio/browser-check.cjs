@@ -118,7 +118,54 @@ const server = http.createServer((request, response) => {
     assert.match(await page.locator('#sample-round-heading').innerText(), /round 1 of 3/);
     assert.equal(await page.locator('#reset-sample-rounds').isDisabled(), true);
 
-    const pages = ['index', 'questionnaire', 'identity', 'firstlook', 'leaguehub'];
+    await page.goto(origin + '/projects/stipends.html');
+    assert.equal(await page.locator('#stipend-hours').innerText(), '15');
+    assert.equal(await page.locator('#stipend-records tr').count(), 6);
+    assert.equal(await page.locator('#stipend-records .record-counted').count(), 3);
+    assert.match(await page.locator('#stipend-records').innerText(), /Duplicate record/);
+    await page.locator('#stipend-threshold').selectOption('18');
+    assert.match(await page.locator('#stipend-result').innerText(), /3 hours short/);
+    await page.locator('#stipend-window').selectOption('12');
+    assert.equal(await page.locator('#stipend-hours').innerText(), '18');
+    assert.equal(await page.locator('#stipend-records .record-counted').count(), 4);
+    assert.match(await page.locator('#stipend-result').innerText(), /meets the 18 hour requirement/);
+    assert.match(await page.locator('#stipend-records').innerText(), /After the cutoff/);
+    await page.locator('#stipend-reset').click();
+    assert.equal(await page.locator('#stipend-window').inputValue(), '6');
+    assert.equal(await page.locator('#stipend-threshold').inputValue(), '12');
+    assert.equal(await page.locator('#stipend-hours').innerText(), '15');
+    await page.locator('.demo-panel').screenshot({ path: path.join(screenshots, 'stipends-example.png'), style: '.site-header { visibility: hidden; }' });
+
+    await page.goto(origin + '/projects/logistics.html');
+    assert.equal(await page.locator('#logistics-preview li').count(), 3);
+    await page.locator('#logistics-help').check();
+    assert.equal(await page.locator('#logistics-preview li').count(), 4);
+    await page.locator('#logistics-help-up').click();
+    await page.locator('#logistics-help-up').click();
+    assert.equal(await page.locator('#logistics-help-up').isDisabled(), true);
+    assert.deepEqual(await page.locator('#logistics-preview strong').allTextContents(), ['Dispatch overview', 'Help and contacts', 'Equipment check', 'Document checklist']);
+    await page.locator('#logistics-equipment').uncheck();
+    assert.equal(await page.locator('#logistics-preview li').count(), 3);
+    await page.locator('#reset-logistics').click();
+    assert.deepEqual(await page.locator('#logistics-preview strong').allTextContents(), ['Dispatch overview', 'Equipment check', 'Document checklist']);
+    assert.equal(await page.locator('#logistics-help').isChecked(), false);
+    await page.locator('.demo-panel').screenshot({ path: path.join(screenshots, 'logistics-example.png'), style: '.site-header { visibility: hidden; }' });
+
+    for (const name of ['scholarship', 'professionaldevelopment']) {
+      await page.goto(origin + '/projects/' + name + '.html');
+      assert.match(await page.locator('.demo-caption').innerText(), /fictional data/);
+      await page.locator('.demo-panel').screenshot({ path: path.join(screenshots, name + '-example.png'), style: '.site-header { visibility: hidden; }' });
+    }
+
+    await page.goto(origin + '/index.html');
+    assert.equal(await page.locator('.project-card, .history-project').count(), 8);
+    assert.equal(await page.locator('.employer-card').count(), 2);
+    assert.equal(await page.locator('.team-grid article').count(), 3);
+    const resumeResponse = await page.request.get(origin + '/assets/Christopher_Allport_Resume.pdf');
+    assert.equal(resumeResponse.status(), 200);
+    assert.match(resumeResponse.headers()['content-type'], /application\/pdf/);
+
+    const pages = ['index', 'questionnaire', 'identity', 'firstlook', 'leaguehub', 'scholarship', 'stipends', 'professionaldevelopment', 'logistics'];
     const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
@@ -136,10 +183,16 @@ const server = http.createServer((request, response) => {
     await noScript.goto(origin + '/projects/questionnaire.html');
     assert.equal(await noScript.locator('#validate-questionnaire').isDisabled(), true);
     assert.ok(await noScript.getByRole('heading', { level: 1 }).isVisible());
+    await noScript.goto(origin + '/projects/stipends.html');
+    assert.equal(await noScript.locator('#stipend-window').isDisabled(), true);
+    assert.equal(await noScript.locator('#stipend-hours').innerText(), '15');
+    await noScript.goto(origin + '/projects/logistics.html');
+    assert.equal(await noScript.locator('#logistics-help').isDisabled(), true);
+    assert.equal(await noScript.locator('#logistics-preview li').count(), 3);
     await noScript.close();
     assert.deepEqual(errors, [], 'Browser console errors');
     assert.deepEqual(external, [], 'Unexpected external requests');
-    console.log('PASS: four interactive demos, state reset, validation, fictional draw invariants, five pages at seven widths, no script fallback, no external requests, no browser errors.');
+    console.log('PASS: six interactive demos, state reset, validation, fictional draw invariants, training exclusions, page configuration, nine pages at seven widths, no script fallbacks, resume download, no external requests, no browser errors.');
     console.log('Screenshots: ' + screenshots);
   } finally {
     if (browser) await browser.close();

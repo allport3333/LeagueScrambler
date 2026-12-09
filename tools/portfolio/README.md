@@ -4,9 +4,9 @@ The public site lives in [the portfolio folder](../../portfolio/index.html). It 
 
 ## Content and examples
 
-The site contains a landing page, four case studies, with original interactive examples. The case studies cover the reusable questionnaire framework, state identity integrations, Insight FirstLook, and Allport’s League Hub.
+The site contains a landing page and eight case studies. They cover the reusable questionnaire framework, state identity integrations, Insight FirstLook, Allport’s League Hub, scholarship management, stipends, professional development planning, and the Move It logistics platform. The homepage also includes career progression, engineering leadership, and additional platform contributions.
 
-Every demonstration uses an original interface and fictional data. The identity and document review examples have prepared outcomes. They do not authenticate users, contact identity providers, upload documents, or call AI services. The league example displays three fixed sample rounds rather than duplicating the application’s assignment engine. The questionnaire example validates locally and does not persist answers.
+Every demonstration uses an original interface and fictional data. The identity and document review examples have prepared outcomes. They do not authenticate users, contact identity providers, upload documents, or call AI services. The league example displays three fixed sample rounds rather than duplicating the application’s assignment engine. The questionnaire example validates locally and does not persist answers. The training eligibility example uses fictional rules and records to explain date windows and duplicate exclusion. The logistics example changes a fictional page list in the current browser session. Scholarship and professional development illustrations are static conceptual examples.
 
 ## Ready to use example images
 
@@ -16,6 +16,10 @@ These images were captured from the original working demonstrations. Their illus
 2. [Identity example](../../portfolio/assets/examples/identity.png)
 3. [Document review example](../../portfolio/assets/examples/firstlook.png)
 4. [League draw example](../../portfolio/assets/examples/leaguehub.png)
+5. [Scholarship example](../../portfolio/assets/examples/scholarship.png)
+6. [Training eligibility example](../../portfolio/assets/examples/stipends.png)
+7. [Professional development example](../../portfolio/assets/examples/professionaldevelopment.png)
+8. [Page configuration example](../../portfolio/assets/examples/logistics.png)
 
 ## Local development
 

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Christopher Allport’s work on Move It database architecture, logistics integrations, and configurable administration at Universal Logistics.">
+  <meta name="theme-color" content="#245e51">
+  <title>Move It &amp; Logistics Systems | Christopher Allport</title>
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/logistics.css">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/logistics.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a>
+      <nav aria-label="Main navigation"><a href="../index.html#work">Work</a><a href="../index.html#about">About</a><a href="../index.html#contact">Contact</a></nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">← All projects</a>
+      <p class="eyebrow">Universal Logistics · September 2018 to June 2022</p>
+      <h1>Move It and the systems<br>behind driver dispatch.</h1>
+      <p class="lead">Database architecture, application development, and integration services connecting a driver application with the business tools around it.</p>
+      <div class="tags" aria-label="Project technologies"><span>C# · XAML</span><span>SQL Server</span><span>Angular · AngularJS</span><span>ASP.NET Core MVC</span><span>Windows services · REST APIs</span></div>
+    </section>
+
+    <div class="wrap case-layout">
+      <article class="case-story">
+        <section>
+          <p class="eyebrow">The operational context</p>
+          <h2>Connect the driver experience to the business.</h2>
+          <p>Move It allowed truck drivers to dispatch themselves. Its workflow depended on the driver application, dispatch systems, documents, administration tools, and shared data.</p>
+          <p>At Universal Logistics, I worked on a four person team maintaining Move It in C# and XAML. I also developed features and fixes for Mercury, the AngularJS and C# dispatch and invoicing system.</p>
+        </section>
+        <section>
+          <p class="eyebrow">Database architecture</p>
+          <h2>Carry a new structure through release.</h2>
+          <p>I developed the Move It 3.0 database architecture through full release and updated the communication between Mercury and Move It to support it.</p>
+          <p>That responsibility connected database design with the applications consuming its data. I also designed and maintained SQL structures for logging, equipment, users, and page organization.</p>
+        </section>
+        <section>
+          <p class="eyebrow">Configurable administration</p>
+          <h2>Make page structure manageable.</h2>
+          <p>Working with business analysts, I helped create an administration console using Angular 7 and ASP.NET Core MVC. I built the page structure and the ability to modify it through the console.</p>
+          <p>The example illustrates that configuration concept through an original fictional workspace. Its page names and rules were created for this portfolio.</p>
+        </section>
+        <section>
+          <p class="eyebrow">Integration and application work</p>
+          <h2>Follow changes across connected systems.</h2>
+          <p>I enhanced and fixed five or more services communicating among Move It, TMW, AS400, EBE, and Filemaker. This included Windows services and REST APIs.</p>
+          <p>Alongside that work, I contributed application features including driver initiated splits and new login procedures. My responsibilities combined ongoing development with database architecture and integration maintenance.</p>
+        </section>
+        <section>
+          <p class="eyebrow">What was delivered</p>
+          <h2>Data, administration, and application behavior.</h2>
+          <p>The released Move It 3.0 database architecture and configurable administration work demonstrate my ability to carry a change across multiple layers. The wider application work also gave me experience maintaining operational software while delivering new capabilities within a development team.</p>
+        </section>
+      </article>
+
+      <div class="logistics-aside">
+        <section class="demo-panel" aria-labelledby="logistics-demo-title">
+          <div class="demo-header">
+            <p class="eyebrow">Try the concept</p>
+            <h2 id="logistics-demo-title">Configure a driver workspace</h2>
+            <p class="demo-caption">Illustrative configuration demo with fictional pages and data</p>
+          </div>
+          <div class="demo-body">
+            <p class="helper">Choose which optional pages appear, then change their order. Dispatch overview stays first in this example.</p>
+            <fieldset class="logistics-config">
+              <legend>Workspace pages</legend>
+              <ol id="logistics-page-settings" class="logistics-settings-list">
+                <li class="logistics-setting logistics-required" data-page="dispatch">
+                  <div class="logistics-setting-title"><span class="logistics-order">1</span><div><strong>Dispatch overview</strong><small>Required start page</small></div></div>
+                  <span class="logistics-fixed">Always shown</span>
+                </li>
+                <li class="logistics-setting" data-page="equipment">
+                  <div class="logistics-setting-title"><span class="logistics-order">2</span><label class="logistics-toggle" for="logistics-equipment"><input id="logistics-equipment" type="checkbox" checked disabled><span><strong>Equipment check</strong><small>Optional page</small></span></label></div>
+                  <div class="logistics-move"><button id="logistics-equipment-up" type="button" data-direction="up" aria-label="Move Equipment check up" disabled>Up</button><button id="logistics-equipment-down" type="button" data-direction="down" aria-label="Move Equipment check down" disabled>Down</button></div>
+                </li>
+                <li class="logistics-setting" data-page="documents">
+                  <div class="logistics-setting-title"><span class="logistics-order">3</span><label class="logistics-toggle" for="logistics-documents"><input id="logistics-documents" type="checkbox" checked disabled><span><strong>Document checklist</strong><small>Optional page</small></span></label></div>
+                  <div class="logistics-move"><button id="logistics-documents-up" type="button" data-direction="up" aria-label="Move Document checklist up" disabled>Up</button><button id="logistics-documents-down" type="button" data-direction="down" aria-label="Move Document checklist down" disabled>Down</button></div>
+                </li>
+                <li class="logistics-setting" data-page="help">
+                  <div class="logistics-setting-title"><span class="logistics-order">4</span><label class="logistics-toggle" for="logistics-help"><input id="logistics-help" type="checkbox" disabled><span><strong>Help and contacts</strong><small>Optional page</small></span></label></div>
+                  <div class="logistics-move"><button id="logistics-help-up" type="button" data-direction="up" aria-label="Move Help and contacts up" disabled>Up</button><button id="logistics-help-down" type="button" data-direction="down" aria-label="Move Help and contacts down" disabled>Down</button></div>
+                </li>
+              </ol>
+            </fieldset>
+
+            <section class="logistics-workspace" aria-labelledby="logistics-preview-title">
+              <div class="logistics-workspace-heading"><div><span class="logistics-sample-label">Fictional driver workspace</span><h3 id="logistics-preview-title">Today’s workspace</h3></div><span class="logistics-page-count" id="logistics-page-count">3 pages</span></div>
+              <ol id="logistics-preview" class="logistics-preview-list">
+                <li><span class="logistics-preview-number">1</span><div><strong>Dispatch overview</strong><p>Sample route 104 · Cedar depot to Lakeview depot</p></div></li>
+                <li><span class="logistics-preview-number">2</span><div><strong>Equipment check</strong><p>Sample vehicle 27 · Review the prepared equipment checklist</p></div></li>
+                <li><span class="logistics-preview-number">3</span><div><strong>Document checklist</strong><p>Two sample documents · Review the prepared checklist</p></div></li>
+              </ol>
+            </section>
+            <div class="demo-actions"><button class="button button-secondary" type="button" id="reset-logistics" disabled>Reset example</button></div>
+            <p id="logistics-status" class="helper demo-status" role="status" aria-live="polite" aria-atomic="true">Three sample pages are visible. Dispatch overview remains first.</p>
+            <p class="helper logistics-local-note">Invented rules and fictional data. Changes affect this browser preview only and are not saved.</p>
+            <noscript><p class="notice">The default configuration is shown above. Enable JavaScript to change page visibility and order.</p></noscript>
+          </div>
+        </section>
+        <section class="logistics-connections" aria-labelledby="logistics-connections-title">
+          <p class="eyebrow">The wider systems context</p>
+          <h2 id="logistics-connections-title">Work across several connected products.</h2>
+          <p>The professional work involved these applications and platforms.</p>
+          <ul><li>Move It</li><li>Mercury</li><li>TMW</li><li>AS400</li><li>EBE</li><li>Filemaker</li></ul>
+        </section>
+      </div>
+    </div>
+    <nav class="wrap case-next" aria-label="More project work"><a href="questionnaire.html">Explore reusable database design →</a><a href="../index.html#work">View all projects</a></nav>
+  </main>
+  <footer class="site-footer"><div class="wrap footer-inner"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>
