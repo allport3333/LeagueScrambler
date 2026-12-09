@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Christopher Allport's reusable questionnaire database design, with an original interactive example of configurable validation.">
+  <meta name="theme-color" content="#245e51">
+  <title>Reusable Questionnaire Framework | Christopher Allport</title>
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/questionnaire.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span>Christopher Allport</a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="../index.html#work">Work</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">← All projects</a>
+      <p class="eyebrow">Database architecture · New World Now</p>
+      <h1>One structure.<br>More possibilities.</h1>
+      <p class="lead">A reusable questionnaire framework that separates questions, validation, and responses so future modules can build on the same foundation.</p>
+      <div class="tags" aria-label="Project skills"><span>SQL Server</span><span>Relational modeling</span><span>Reusable architecture</span></div>
+    </section>
+    <div class="wrap case-layout">
+      <article class="case-story">
+        <p class="eyebrow">Reusable questionnaire framework</p>
+        <h2>The problem</h2>
+        <p>Similar question and answer workflows had separate tables for each business area. A new questionnaire often meant creating another closely related set of structures.</p>
+        <h2>My contribution</h2>
+        <p>I designed and built the SQL Server database structure for a configurable question and answer system. It separates question definitions, validation rules, and submitted responses, with support for text, numeric, date, and multiple choice answers.</p>
+        <p>The design can compare answers across questions, such as requiring an end date to follow a start date. I also walked other developers through the relationships and examples during a shared presentation.</p>
+        <h2>What was delivered</h2>
+        <p>The framework was implemented for a trainer experience questionnaire. Its structure was designed for reuse by other modules.</p>
+        <h2>A useful design decision</h2>
+        <p>Keeping definitions separate from responses gives a new questionnaire a common foundation. It also makes validation an explicit part of the model, rather than a rule hidden inside a particular screen.</p>
+        <p>That flexibility still needs boundaries. Supported answer types and clear relationships help keep a configurable system understandable for the developers who maintain it.</p>
+        <div class="case-note">
+          <h3>About this example</h3>
+          <p>This original browser demonstration uses fictional workshop information. It illustrates configurable validation through a new interface and generic concepts. The real project was a database framework within an existing application.</p>
+        </div>
+      </article>
+      <section class="demo-panel" aria-labelledby="questionnaire-demo-title">
+        <div class="demo-header">
+          <div><p class="eyebrow">Try the concept</p><h2 id="questionnaire-demo-title">Workshop experience</h2></div>
+          <p class="demo-caption">Illustrative demo with fictional data</p>
+        </div>
+        <div class="demo-body">
+          <p class="helper">Change a rule and watch the same questionnaire respond. The first sample includes an end date that needs correction.</p>
+          <fieldset class="demo-rulebar">
+            <legend>Validation settings</legend>
+            <div class="field">
+              <label for="minimum-hours">Minimum learning hours</label>
+              <select id="minimum-hours"><option value="1">1 hour</option><option value="2" selected>2 hours</option><option value="4">4 hours</option><option value="8">8 hours</option></select>
+            </div>
+            <label class="check-field" for="compare-dates"><input type="checkbox" id="compare-dates" checked><span>Require the end date to follow the start date</span></label>
+          </fieldset>
+          <form id="workshop-form" novalidate>
+            <div class="field">
+              <label for="workshop-title">Workshop title</label>
+              <input id="workshop-title" name="title" type="text" value="Supporting learning through play" maxlength="140" required aria-describedby="workshop-title-error" autocomplete="off">
+              <p id="workshop-title-error" class="error-text"></p>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="start-date">Start date</label>
+                <input id="start-date" name="start" type="date" value="2026-05-14" required aria-describedby="start-date-error">
+                <p id="start-date-error" class="error-text"></p>
+              </div>
+              <div class="field">
+                <label for="end-date">End date</label>
+                <input id="end-date" name="end" type="date" value="2026-05-13" required aria-describedby="end-date-error">
+                <p id="end-date-error" class="error-text"></p>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="learning-hours">Learning hours</label>
+                <input id="learning-hours" name="hours" type="number" value="3" min="0" step="0.5" max="200" required aria-describedby="learning-hours-error">
+                <p id="learning-hours-error" class="error-text"></p>
+              </div>
+              <div class="field">
+                <label for="workshop-format">Workshop format</label>
+                <select id="workshop-format" name="format" required aria-describedby="workshop-format-error"><option value="">Choose a format</option><option value="inperson" selected>In person</option><option value="virtual">Virtual</option><option value="blended">Blended</option></select>
+                <p id="workshop-format-error" class="error-text"></p>
+              </div>
+            </div>
+            <div class="demo-actions">
+              <button class="button button-primary" id="validate-questionnaire" type="submit" disabled>Validate example</button>
+              <button class="button button-secondary" type="button" id="valid-sample">Use valid sample</button>
+              <button class="button button-secondary" type="button" id="reset-questionnaire">Reset</button>
+            </div>
+          </form>
+          <div id="questionnaire-result" class="notice notice-warning" role="status" aria-live="polite" aria-atomic="true"><strong>One answer needs attention.</strong><p>The end date must follow the start date.</p></div>
+          <div class="concept-grid" aria-label="Simplified design concepts">
+            <div class="concept-item"><strong>Question</strong><span>Defines the prompt and answer type</span></div>
+            <div class="concept-item"><strong>Rule</strong><span>Defines an accepted value or comparison</span></div>
+            <div class="concept-item"><strong>Response</strong><span>Stores an answer within a submission</span></div>
+          </div>
+          <p class="helper">The demonstration validates locally in your browser. It does not submit or store answers.</p>
+          <noscript><p class="notice">Enable JavaScript to try the validation controls. The case study remains available above.</p></noscript>
+        </div>
+      </section>
+    </div>
+    <section class="wrap case-next"><p class="eyebrow">Keep exploring</p><a href="identity.html">State sign on integrations <span aria-hidden="true">→</span></a></section>
+  </main>
+  <footer class="site-footer"><div class="wrap footer-inner"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>
