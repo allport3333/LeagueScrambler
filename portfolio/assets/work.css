@@ -1,3 +1,13 @@
+.aside-summary > span { display: block; }
+.schema-preview, .integration-preview { width: 100%; max-width: 390px; color: var(--ink); }
+.schema-preview > .mini-label, .integration-preview > .mini-label { display: block; font-size: 10px; margin-bottom: 14px; }
+.schema-preview dl { margin: 0; border-top: 1px solid #b8c4b3; }
+.schema-preview dl > div { display: grid; grid-template-columns: 90px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #b8c4b3; font-size: 12px; }
+.schema-preview dt { font-weight: 650; }
+.schema-preview dd { margin: 0; color: #52604e; }
+.integration-preview > div { border-left: 2px solid #94ada3; padding: 4px 0 4px 17px; margin-top: 14px; }
+.integration-preview small { display: block; color: #4e625c; font-size: 10px; margin-bottom: 3px; }
+.integration-preview strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.45; }
 .work-collection { margin-top: 68px; padding-top: 38px; border-top: 1px solid var(--line); }
 .collection-heading { max-width: 760px; margin-bottom: 28px; }
 .collection-heading .eyebrow { margin-bottom: 12px; }

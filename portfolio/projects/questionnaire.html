@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Christopher Allport's reusable questionnaire database design, with an original interactive example of configurable validation.">
   <meta name="theme-color" content="#245e51">
-  <title>Reusable Questionnaire Framework | Christopher Allport</title>
+  <title>Reusable Questionnaire Database | Christopher Allport</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/project-notes.css">
   <script src="../assets/site.js" defer></script>
   <script src="../assets/questionnaire.js" defer></script>
 </head>
@@ -27,31 +28,36 @@
     <section class="wrap case-hero">
       <a class="breadcrumb" href="../index.html#work">← All projects</a>
       <p class="eyebrow">Database architecture · New World Now</p>
-      <h1>One structure.<br>More possibilities.</h1>
-      <p class="lead">A reusable questionnaire framework that separates questions, validation, and responses so future modules can build on the same foundation.</p>
+      <h1>Reusable questionnaire database</h1>
+      <p class="lead">I designed and built a shared SQL Server structure for questions, validation rules, and answers.</p>
       <div class="tags" aria-label="Project skills"><span>SQL Server</span><span>Relational modeling</span><span>Reusable architecture</span></div>
     </section>
     <div class="wrap case-layout">
       <article class="case-story">
-        <p class="eyebrow">Reusable questionnaire framework</p>
-        <h2>The problem</h2>
-        <p>Similar question and answer workflows had separate tables for each business area. A new questionnaire often meant creating another closely related set of structures.</p>
-        <h2>My contribution</h2>
-        <p>I designed and built the SQL Server database structure for a configurable question and answer system. It separates question definitions, validation rules, and submitted responses, with support for text, numeric, date, and multiple choice answers.</p>
-        <p>The design can compare answers across questions, such as requiring an end date to follow a start date. I also walked other developers through the relationships and examples during a shared presentation.</p>
-        <h2>What was delivered</h2>
-        <p>The framework was implemented for a trainer experience questionnaire. Its structure was designed for reuse by other modules.</p>
-        <h2>A useful design decision</h2>
-        <p>Keeping definitions separate from responses gives a new questionnaire a common foundation. It also makes validation an explicit part of the model, rather than a rule hidden inside a particular screen.</p>
-        <p>That flexibility still needs boundaries. Supported answer types and clear relationships help keep a configurable system understandable for the developers who maintain it.</p>
+        <h2>The tables we kept recreating</h2>
+        <p>We had separate question and answer tables for several parts of the application, including scholarships. Each new questionnaire meant creating similar structures again.</p>
+        <p>I built a shared schema so future modules could use the same question, answer, and validation structures. Question definitions were separate from the responses submitted by an applicant.</p>
+        <table class="design-summary">
+          <caption>A summary of the database design</caption>
+          <thead><tr><th scope="col">Part</th><th scope="col">Responsibility</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Question groups</th><td>Organize sets of questions and associate them with categories.</td></tr>
+            <tr><th scope="row">Questions</th><td>Define the question and its response type.</td></tr>
+            <tr><th scope="row">Validation</th><td>Link a question to a limit or a comparison with another answer.</td></tr>
+            <tr><th scope="row">Answers</th><td>Associate responses with an application and store them by response type.</td></tr>
+          </tbody>
+        </table>
+        <h2>Different answers, shared rules</h2>
+        <p>The structure supports text, numeric, date, and multiple choice answers. Validation can check a fixed value, such as a minimum number, or refer to another question. An end date can be required to follow the start date entered elsewhere in the questionnaire.</p>
+        <h2>Using it in the application</h2>
+        <p>The first implementation was the trainer experience questionnaire. During our developer presentation, I explained the entity relationships, table structure, and examples of how answers were stored.</p>
         <div class="case-note">
-          <h3>About this example</h3>
-          <p>This original browser demonstration uses fictional workshop information. It illustrates configurable validation through a new interface and generic concepts. The real project was a database framework within an existing application.</p>
+          <p>The form alongside this case study demonstrates validation in a new interface. The original work was the shared database structure inside an existing application.</p>
         </div>
       </article>
       <section class="demo-panel" aria-labelledby="questionnaire-demo-title">
         <div class="demo-header">
-          <div><p class="eyebrow">Try the concept</p><h2 id="questionnaire-demo-title">Workshop experience</h2></div>
+          <div><p class="eyebrow">Validation example</p><h2 id="questionnaire-demo-title">Workshop experience</h2></div>
           <p class="demo-caption">Illustrative demo with fictional data</p>
         </div>
         <div class="demo-body">
@@ -101,17 +107,12 @@
             </div>
           </form>
           <div id="questionnaire-result" class="notice notice-warning" role="status" aria-live="polite" aria-atomic="true"><strong>One answer needs attention.</strong><p>The end date must follow the start date.</p></div>
-          <div class="concept-grid" aria-label="Simplified design concepts">
-            <div class="concept-item"><strong>Question</strong><span>Defines the prompt and answer type</span></div>
-            <div class="concept-item"><strong>Rule</strong><span>Defines an accepted value or comparison</span></div>
-            <div class="concept-item"><strong>Response</strong><span>Stores an answer within a submission</span></div>
-          </div>
           <p class="helper">The demonstration validates locally in your browser. It does not submit or store answers.</p>
           <noscript><p class="notice">Enable JavaScript to try the validation controls. The case study remains available above.</p></noscript>
         </div>
       </section>
     </div>
-    <section class="wrap case-next"><p class="eyebrow">Keep exploring</p><a href="identity.html">State sign on integrations <span aria-hidden="true">→</span></a></section>
+    <section class="wrap case-next"><p class="eyebrow">Next project</p><a href="identity.html">State identity integrations <span aria-hidden="true">→</span></a></section>
   </main>
   <footer class="site-footer"><div class="wrap footer-inner"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
 </body>
