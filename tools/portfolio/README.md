@@ -40,6 +40,6 @@ GitHub references: [Static site creation](https://docs.github.com/en/pages/getti
 
 ## Updating the portfolio
 
-Edit the case study HTML and its matching script for an example. Shared appearance is in the site stylesheet. A résumé download can be added separately when the owner chooses a document for public sharing. Keep any new example visibly labeled and describe measured outcomes only when evidence supports them.
+Edit the case study HTML and its matching script for an example. Shared appearance is in the site stylesheet. The public résumé is linked from the landing page and stored as `portfolio/assets/Christopher_Allport_Resume.pdf`. This version includes the owner’s email address and omits the phone number. Replace that file to update the download while preserving the links. Keep any new example visibly labeled and describe measured outcomes only when evidence supports them.
 
 Keep client records, internal screenshots, proprietary source, actual documents, and credentials out of this site. No company assets are needed to extend the current examples.
