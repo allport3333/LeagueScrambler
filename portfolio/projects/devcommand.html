@@ -26,65 +26,79 @@
   </header>
 
   <main id="main">
-    <section class="wrap case-hero">
+    <section class="wrap case-hero" aria-labelledby="product-title">
       <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
-      <p class="eyebrow">Independent project · In development</p>
-      <h1>DevCommand</h1>
-      <p class="lead">I built DevCommand to manage AI coding sessions across my own projects. I can see what each session is working on, what needs another review and what actually made it into the code.</p>
-      <div class="tags" aria-label="Project technologies"><span>Node.js</span><span>Git</span><span>Codex</span><span>Playwright</span></div>
+      <div class="command-row">
+        <div>
+          <p class="eyebrow">Independent project · In development</p>
+          <h1 id="product-title">DevCommand</h1>
+          <p class="lead">I built DevCommand to manage AI coding sessions across my projects. From one dashboard I can assign work, follow code reviews and see why a task has stopped.</p>
+          <div class="tags" aria-label="Project technologies"><span>Node.js</span><span>Git</span><span>Codex</span><span>Playwright</span></div>
+        </div>
+        <figure class="capture">
+          <a href="../assets/devcommand/overview.png" aria-label="Enlarge the operations overview">
+            <img src="../assets/devcommand/overview.png" alt="DevCommand showing FairTurn active and DevCommand ready, with eight workers connected across projects." width="707" height="393">
+          </a>
+          <figcaption><span>Operations overview</span> <span>View larger</span></figcaption>
+        </figure>
+      </div>
     </section>
 
-    <div class="wrap case-layout">
-      <article class="case-story product-story">
-        <section>
-          <h2>Why I built it</h2>
-          <p>When I had several coding sessions open, I kept switching between them to see which one needed me. A session could finish writing code while another was still checking an earlier version. I wanted one place to follow each change through review.</p>
-        </section>
-        <section>
-          <h2>Working in the same file</h2>
-          <p>Two tasks can touch the same file without depending on each other. I let the writers work on separate Git branches. A different AI session reviews each change and can send it back with specific findings.</p>
-          <p>If one change lands first, the second has to work with the new version. The earlier approval only covers the code the reviewer saw. DevCommand checks the combined result before it can join the development branch.</p>
-        </section>
-        <section>
-          <h2>What happened overnight</h2>
-          <p>During one run, DevCommand recorded 45 changes across two private development branches. Of those, 32 were for DevCommand itself and 13 were for FairTurn. Some tasks had started earlier. The count covers fixes and maintenance as well as three new features.</p>
-          <p>A more useful result for me was seeing seven waiting tasks make it through testing, review and integration. I could trace each one back to the reason it had stopped.</p>
-        </section>
-        <section>
-          <h2>What I’m measuring next</h2>
-          <p>Independent review can catch a missed case. It can also use a lot of time and tokens. I’m comparing the work it takes to finish a change with the effort of using Codex directly. I haven’t established a cost or speed advantage yet.</p>
-        </section>
-      </article>
-
-      <section class="demo-panel product-demo" aria-labelledby="demo-heading">
-        <div class="demo-header">
-          <h2 id="demo-heading">Two fixes in the same file</h2>
-          <p class="demo-caption">Interactive walkthrough with fictional tasks</p>
+    <article class="wrap case-story product-story command-story">
+      <section class="command-row" id="workers">
+        <div>
+          <h2>What are the workers doing?</h2>
+          <p>I used to switch between terminals to find out. These screenshots show a mobile interface review on my development machine. One of six connected sessions was reviewing the code. The other five were waiting.</p>
+          <p>The capacity panel showed why. No other task was ready to start, so adding workers would have made no difference.</p>
+          <figure class="capture">
+            <a href="../assets/devcommand/capacity.png" aria-label="Enlarge the capacity panel">
+              <img src="../assets/devcommand/capacity.png" alt="Six sessions connected, one on task, zero ready. The queue is waiting on dependencies." width="522" height="251">
+            </a>
+            <figcaption><span>Capacity and dependencies</span> <span>View larger</span></figcaption>
+          </figure>
         </div>
-        <div class="demo-body">
-          <p class="helper">Follow each change through review. This example runs in the browser without calling an AI service or changing a repository.</p>
-          <table>
-            <caption>Sample development queue</caption>
-            <thead><tr><th scope="col">Change</th><th scope="col">Status</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Date filter</th><td id="filter-state">Writing</td></tr>
-              <tr><th scope="row">Keyboard focus</th><td id="focus-state">Writing</td></tr>
-            </tbody>
-          </table>
-          <div aria-live="polite" aria-atomic="true">
-            <p class="step-name" id="stage-index">Step 1 of 5</p>
-            <h3 class="stage-title" id="stage-title">Two writers start from the same code</h3>
-            <p class="stage-change" id="stage-change">Two writers can edit the same file on separate branches. If one change lands first, the other has to pass review against the combined code.</p>
-          </div>
-          <div class="demo-actions">
-            <button id="advance" class="button button-primary" type="button" disabled>Check both changes</button>
-            <button id="rewind" class="button button-secondary" type="button" disabled>Previous step</button>
-          </div>
-          <noscript><p class="notice">Enable JavaScript to follow the five steps.</p></noscript>
-          <details><summary>Review the activity so far</summary><ol id="stage-log" class="stage-log"><li>Both writers started.</li></ol></details>
+        <figure class="capture">
+          <a href="../assets/devcommand/team.png" aria-label="Enlarge the worker list">
+            <img src="../assets/devcommand/team.png" alt="Three writers and three reviewers. Worker 2 is checking the mobile layout, filtering and accessibility." width="1325" height="761">
+          </a>
+          <figcaption><span>Writers and reviewers</span> <span>View larger</span></figcaption>
+        </figure>
+      </section>
+      <section class="command-row">
+        <div>
+          <h2>When a change needs more work</h2>
+          <p>A separate AI session checks the code and test results. If it finds a problem, the writer gets the findings with the task. In this screenshot, a writer is correcting the dashboard’s reporting on completed features and worker activity.</p>
+        </div>
+        <figure class="capture">
+          <a href="../assets/devcommand/worker.png" aria-label="Enlarge the dashboard correction">
+            <img src="../assets/devcommand/worker.png" alt="Worker 5 is correcting dashboard analytics while worker 6 waits for review work." width="1325" height="323" loading="lazy">
+          </a>
+          <figcaption><span>Analytics correction</span> <span>View larger</span></figcaption>
+        </figure>
+      </section>
+      <section class="command-row command-results">
+        <div>
+          <h2>Working in the same file</h2>
+          <p>Writers can edit the same file on separate Git branches. If one change lands first, the earlier approval only covers the code the reviewer saw. DevCommand checks the combined result before it can join the development branch.</p>
+        </div>
+        <div>
+          <h2>What happened overnight</h2>
+          <p>In one overnight run, 32 changes reached the DevCommand development branch and 13 reached FairTurn’s. Those 45 changes included 23 bug fixes, 19 improvements or maintenance changes and three new features. Some tasks had started earlier.</p>
+          <p>I could trace seven waiting tasks through testing, review and integration. My next question is whether coordinating those steps saves developer time and AI usage compared with using Codex directly.</p>
         </div>
       </section>
-    </div>
+    </article>
+
+    <dialog class="capture-viewer" aria-labelledby="capture-title">
+      <div class="capture-toolbar">
+        <h2 id="capture-title"></h2>
+        <button type="button" id="capture-zoom" class="button button-secondary">Zoom in</button>
+        <button type="button" id="capture-close" class="button button-primary" autofocus>Close</button>
+      </div>
+      <div class="capture-frame" tabindex="0" role="region" aria-label="Screenshot detail">
+        <img alt="" id="capture-image">
+      </div>
+    </dialog>
     <nav class="wrap case-next" aria-label="More project work">
       <a href="fairturn.html">Explore FairTurn &rarr;</a>
       <a href="../index.html#work">View all projects</a>

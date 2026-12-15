@@ -16,7 +16,7 @@ if (!playwright) throw new Error('Install the existing tests/functional dependen
 const site = path.resolve(__dirname, '../../portfolio');
 const screenshots = process.env.PORTFOLIO_SCREENSHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'portfolio-check-'));
 fs.mkdirSync(screenshots, { recursive: true });
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.pdf': 'application/pdf' };
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf' };
 const server = http.createServer((request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
   const file = path.resolve(site, '.' + pathname + (pathname.endsWith('/') ? 'index.html' : ''));
@@ -158,22 +158,33 @@ const server = http.createServer((request, response) => {
     }
 
     await page.goto(origin + '/projects/devcommand.html');
-    const advance = page.locator('#advance');
-    await advance.click();
-    assert.equal(await page.locator('#filter-state').textContent(), 'Needs correction');
-    await advance.click();
-    assert.equal(await page.locator('#focus-state').textContent(), 'Integrated');
-    await advance.click();
-    assert.equal(await page.locator('#filter-state').textContent(), 'In review');
-    await advance.click();
-    assert.equal(await page.locator('#filter-state').textContent(), 'Integrated');
-    assert.equal(await page.locator('#stage-log li').count(), 5);
-    await page.locator('#rewind').click();
-    assert.equal(await page.locator('#stage-log li').count(), 4);
-    await advance.click();
-    await advance.click();
-    assert.equal(await page.locator('#rewind').isDisabled(), true);
-    assert.equal(await page.locator('#filter-state').textContent(), 'Writing');
+    const viewer = page.getByRole('dialog');
+    const links = page.locator('.capture a');
+    assert.equal(await links.count(), 4);
+    for (let n = 0; n < 4; n++) {
+      const link = links.nth(n);
+      await link.click();
+      assert.ok(await viewer.isVisible());
+      const image = viewer.locator('img');
+      await image.evaluate(element => element.decode());
+      assert.equal(await image.getAttribute('src'), await link.evaluate(element => element.href));
+      const start = await image.boundingBox();
+      await page.locator('#capture-zoom').click();
+      assert.ok((await image.boundingBox()).width > start.width);
+      await page.locator('#capture-zoom').click();
+      if (n % 2) await page.keyboard.press('Escape');
+      else await page.locator('#capture-close').click();
+      assert.equal(await viewer.isVisible(), false);
+      assert.ok(await link.evaluate(element => element === document.activeElement));
+    }
+    await page.setViewportSize({ width: 390, height: 840 });
+    const enlarge = await page.locator('.capture figcaption span:last-child').nth(2).boundingBox();
+    await page.mouse.click(enlarge.x + enlarge.width / 2, enlarge.y + enlarge.height / 2);
+    assert.ok(await viewer.isVisible());
+    await page.locator('#capture-zoom').click();
+    assert.ok(await page.locator('.capture-frame').evaluate(el => el.scrollWidth > el.clientWidth));
+    await page.locator('#capture-close').click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
 
     await page.goto(origin + '/projects/fairturn.html');
     const calculate = page.getByRole('button', { name: 'Calculate split' });
@@ -202,6 +213,7 @@ const server = http.createServer((request, response) => {
     assert.equal(await page.locator('.project-card, .history-project').count(), 10);
     assert.equal(await page.locator('.employer-card').count(), 2);
     assert.equal(await page.locator('.team-grid article').count(), 3);
+    await page.locator('.visual-command img').evaluate(el => el.decode());
     const resumeResponse = await page.request.get(origin + '/assets/Christopher_Allport_Resume.pdf');
     assert.equal(resumeResponse.status(), 200);
     assert.match(resumeResponse.headers()['content-type'], /application\/pdf/);
@@ -231,14 +243,16 @@ const server = http.createServer((request, response) => {
     assert.equal(await noScript.locator('#logistics-help').isDisabled(), true);
     assert.equal(await noScript.locator('#logistics-preview li').count(), 3);
     await noScript.goto(origin + '/projects/devcommand.html');
-    assert.equal(await noScript.locator('#advance').isDisabled(), true);
+    await noScript.locator('.capture a').first().click();
+    assert.ok(noScript.url().endsWith('/assets/devcommand/overview.png'));
+    await noScript.locator('img').evaluate(el => el.decode());
     await noScript.goto(origin + '/projects/fairturn.html');
     assert.equal(await noScript.locator('#total').isDisabled(), true);
     assert.equal(await noScript.locator('#balance').innerText(), 'Sam owes Jordan $42.00');
     await noScript.close();
     assert.deepEqual(errors, [], 'Browser console errors');
     assert.deepEqual(external, [], 'Unexpected external requests');
-    console.log('PASS: eight interactive demos, state reset, validation, fictional draw invariants, training exclusions, page configuration, eleven pages at seven widths, no script fallbacks, resume download, no external requests, no browser errors.');
+    console.log('PASS: seven interactive demos, four real screenshots, zoom and keyboard controls, state reset, validation, fictional draw invariants, training exclusions, page configuration, eleven pages at seven widths, no script fallbacks, resume download, no external requests, no browser errors.');
     console.log('Screenshots: ' + screenshots);
   } finally {
     if (browser) await browser.close();
