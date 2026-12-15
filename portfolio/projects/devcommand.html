@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How Christopher Allport built DevCommand to coordinate AI coding sessions, test changes and handle reviews across multiple projects.">
+  <meta name="theme-color" content="#245e51">
+  <title>DevCommand | Christopher Allport</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/independent.css">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/devcommand.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a>
+      <nav aria-label="Main navigation">
+        <a href="../index.html#work">Work</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
+      <p class="eyebrow">Independent project · In development</p>
+      <h1>DevCommand</h1>
+      <p class="lead">I built DevCommand to manage AI coding sessions across my own projects. I can see what each session is working on, what needs another review and what actually made it into the code.</p>
+      <div class="tags" aria-label="Project technologies"><span>Node.js</span><span>Git</span><span>Codex</span><span>Playwright</span></div>
+    </section>
+
+    <div class="wrap case-layout">
+      <article class="case-story product-story">
+        <section>
+          <h2>Why I built it</h2>
+          <p>When I had several coding sessions open, I kept switching between them to see which one needed me. A session could finish writing code while another was still checking an earlier version. I wanted one place to follow each change through review.</p>
+        </section>
+        <section>
+          <h2>Working in the same file</h2>
+          <p>Two tasks can touch the same file without depending on each other. I let the writers work on separate Git branches. A different AI session reviews each change and can send it back with specific findings.</p>
+          <p>If one change lands first, the second has to work with the new version. The earlier approval only covers the code the reviewer saw. DevCommand checks the combined result before it can join the development branch.</p>
+        </section>
+        <section>
+          <h2>What happened overnight</h2>
+          <p>During one run, DevCommand recorded 45 changes across two private development branches. Of those, 32 were for DevCommand itself and 13 were for FairTurn. Some tasks had started earlier. The count covers fixes and maintenance as well as three new features.</p>
+          <p>A more useful result for me was seeing seven waiting tasks make it through testing, review and integration. I could trace each one back to the reason it had stopped.</p>
+        </section>
+        <section>
+          <h2>What I’m measuring next</h2>
+          <p>Independent review can catch a missed case. It can also use a lot of time and tokens. I’m comparing the work it takes to finish a change with the effort of using Codex directly. I haven’t established a cost or speed advantage yet.</p>
+        </section>
+      </article>
+
+      <section class="demo-panel product-demo" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <h2 id="demo-heading">Two fixes in the same file</h2>
+          <p class="demo-caption">Interactive walkthrough with fictional tasks</p>
+        </div>
+        <div class="demo-body">
+          <p class="helper">Follow each change through review. This example runs in the browser without calling an AI service or changing a repository.</p>
+          <table>
+            <caption>Sample development queue</caption>
+            <thead><tr><th scope="col">Change</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Date filter</th><td id="filter-state">Writing</td></tr>
+              <tr><th scope="row">Keyboard focus</th><td id="focus-state">Writing</td></tr>
+            </tbody>
+          </table>
+          <div aria-live="polite" aria-atomic="true">
+            <p class="step-name" id="stage-index">Step 1 of 5</p>
+            <h3 class="stage-title" id="stage-title">Two writers start from the same code</h3>
+            <p class="stage-change" id="stage-change">Two writers can edit the same file on separate branches. If one change lands first, the other has to pass review against the combined code.</p>
+          </div>
+          <div class="demo-actions">
+            <button id="advance" class="button button-primary" type="button" disabled>Check both changes</button>
+            <button id="rewind" class="button button-secondary" type="button" disabled>Previous step</button>
+          </div>
+          <noscript><p class="notice">Enable JavaScript to follow the five steps.</p></noscript>
+          <details><summary>Review the activity so far</summary><ol id="stage-log" class="stage-log"><li>Both writers started.</li></ol></details>
+        </div>
+      </section>
+    </div>
+    <nav class="wrap case-next" aria-label="More project work">
+      <a href="fairturn.html">Explore FairTurn &rarr;</a>
+      <a href="../index.html#work">View all projects</a>
+    </nav>
+  </main>
+
+  <footer class="site-footer"><div class="wrap"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Christopher Allport’s FairTurn household ledger project, including an interactive example of exact expense splits and reimbursement amounts.">
+  <meta name="theme-color" content="#245e51">
+  <title>FairTurn | Christopher Allport</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/independent.css">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/fairturn.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">CA</span><span>Christopher Allport</span></a>
+      <nav aria-label="Main navigation">
+        <a href="../index.html#work">Work</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="wrap case-hero">
+      <a class="breadcrumb" href="../index.html#work">&larr; Selected work</a>
+      <p class="eyebrow">Independent project · In development</p>
+      <h1>FairTurn</h1>
+      <p class="lead">I’m building FairTurn for people who share expenses. They can record who paid a bill and see how much each person owes under the agreement that applied when they paid it.</p>
+      <div class="tags" aria-label="Project technologies"><span>Angular</span><span>ASP.NET Core</span><span>SQL Server</span><span>C#</span></div>
+    </section>
+
+    <div class="wrap case-layout">
+      <article class="case-story product-story">
+        <section>
+          <h2>Who paid and who owes</h2>
+          <p>When one person pays an entire bill, their share is only part of the story. I wanted to see the original expense, each person’s share and any reimbursement without reconstructing the math later.</p>
+        </section>
+        <section>
+          <h2>Why I started with an odd cent</h2>
+          <p>Split $84.01 equally and each share comes to $42.005. If both people round up, the total grows by a cent. I use whole cents and a consistent rule for assigning the remainder so the shares always add up.</p>
+          <p>The example lets you swap the payer while keeping the agreement the same. The amount each person is responsible for stays put, but the reimbursement changes direction.</p>
+        </section>
+        <section>
+          <h2>Keeping the history useful</h2>
+          <p>I built a private group workspace with expense agreements, receipts and a ledger. An entry keeps the split that applied when it was recorded. A later change to the household agreement should leave earlier entries intact.</p>
+          <p>The ledger can record a reimbursement someone made outside the app. FairTurn doesn’t transfer money.</p>
+        </section>
+        <section>
+          <h2>Where it stands</h2>
+          <p>I’m testing the Angular interface and ASP.NET Core application locally with SQL Server and fictional households. I’m checking what happens when someone switches groups, loses access or needs to confirm an expense on a phone. FairTurn is still in development.</p>
+        </section>
+      </article>
+
+      <section class="demo-panel expense-demo" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <h2 id="demo-heading">Split a household expense</h2>
+          <p class="demo-caption">Local example with fictional people and a sample agreement</p>
+        </div>
+        <div class="demo-body">
+          <p class="helper">Change the payer or the agreement to see how the balance changes. This example saves nothing and sends no money.</p>
+          <form id="split-form" novalidate>
+            <fieldset disabled>
+              <div class="field"><label for="total">Expense in US dollars</label>
+                <input id="total" type="text" inputmode="decimal" value="84.01" maxlength="12" autocomplete="off" aria-describedby="amount-error">
+                <span id="amount-error" role="alert" hidden>Use an amount between 0.01 and 9999.99 with up to two decimal places.</span>
+              </div>
+              <div class="field-row">
+                <div class="field"><label for="payer">Who paid?</label><select id="payer"><option>Jordan</option><option>Sam</option></select></div>
+                <div class="field"><label for="split">Jordan’s share</label><select id="split"><option value="50">50%</option><option value="60">60%</option><option value="40">40%</option><option value="75">75%</option><option value="25">25%</option></select></div>
+              </div>
+              <div class="demo-actions"><button class="button button-primary" type="submit">Calculate split</button><button class="button button-secondary" type="reset">Reset example</button></div>
+            </fieldset>
+          </form>
+          <noscript><p class="notice">Enable JavaScript to change the example.</p></noscript>
+          <div aria-live="polite" aria-atomic="true">
+            <div id="split-result">
+              <table class="amounts"><caption>Expense breakdown</caption>
+                <thead><tr><th scope="col">Person</th><th scope="col">Paid</th><th scope="col">Share</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Jordan</th><td id="jordan-paid">$84.01</td><td id="jordan-share">$42.01</td></tr>
+                  <tr><th scope="row">Sam</th><td id="sam-paid">$0.00</td><td id="sam-share">$42.00</td></tr>
+                </tbody>
+              </table>
+              <div class="notice notice-success"><strong id="balance">Sam owes Jordan $42.00</strong><span id="explain">The two shares add up to $84.01. Jordan gets the extra cent in this example.</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <nav class="wrap case-next" aria-label="More project work">
+      <a href="devcommand.html">Explore DevCommand &rarr;</a>
+      <a href="../index.html#work">View all projects</a>
+    </nav>
+  </main>
+
+  <footer class="site-footer"><div class="wrap"><p>Christopher Allport · Senior Full Stack Software Engineer</p><a href="../index.html#contact">Get in touch</a></div></footer>
+</body>
+</html>
