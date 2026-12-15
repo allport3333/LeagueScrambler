@@ -1,49 +1,36 @@
 'use strict';
 
 (function () {
-  const stages = [
-    ['Writing', 'Writing', 'Two writers start from the same code',
-      'One writer fixes a date filter. Another restores keyboard focus when a dialog closes. They work on separate branches, even though both edit the same file.',
-      'Both writers started.', 'Check both changes'],
-    ['Needs correction', 'Approved', 'Review finds a missing case',
-      'The date filter passes its tests, but the reviewer asks what happens if both dates are the same. The keyboard fix passes its own review and can proceed.',
-      'The reviewer requested a test for a single day.', 'Integrate the keyboard fix'],
-    ['Correcting', 'Integrated', 'One change can finish while the other waits',
-      'The keyboard fix is now on the development branch. The first writer adds a test for a single day and corrects how the filter handles the end of the day.',
-      'The keyboard fix reached the development branch.', 'Combine and test'],
-    ['In review', 'Integrated', 'The reviewer checks the combined version',
-      'The development branch changed while the writer was working. A fresh review checks that the filter includes the full day and the keyboard fix still works.',
-      'The combined version passed both regression tests.', 'Show the review decision'],
-    ['Integrated', 'Integrated', 'Both fixes are in development',
-      'The reviewer approved the combined changes. The history keeps the original finding and the checks that resolved it. A production release is a separate decision.',
-      'The date filter fix passed review and joined the keyboard fix.', 'Replay example']
-  ];
-  const byId = id => document.getElementById(id);
-  let step = 0;
-  function render() {
-    const [filter, focus, title, detail, , action] = stages[step];
-    byId('filter-state').textContent = filter;
-    byId('focus-state').textContent = focus;
-    byId('stage-index').textContent = 'Step ' + (step + 1) + ' of ' + stages.length;
-    byId('stage-title').textContent = title;
-    byId('stage-change').textContent = detail;
-    byId('advance').textContent = action;
-    byId('rewind').disabled = step === 0;
-    byId('stage-log').replaceChildren(...stages.slice(0, step + 1).map(entry => {
-      const item = document.createElement('li');
-      item.textContent = entry[4];
-      return item;
-    }));
+  const viewer = document.querySelector('.capture-viewer');
+  if (!viewer || typeof viewer.showModal !== 'function') return;
+  const image = viewer.querySelector('#capture-image');
+  const title = viewer.querySelector('#capture-title');
+  const frame = viewer.querySelector('.capture-frame');
+  const zoom = viewer.querySelector('#capture-zoom');
+
+  function setZoom(enlarge) {
+    frame.classList.toggle('zoom', enlarge);
+    zoom.textContent = enlarge ? 'Fit image' : 'Zoom in';
+    frame.scrollTo(0, 0);
   }
-  byId('advance').disabled = false;
-  byId('advance').addEventListener('click', function () {
-    step = (step + 1) % stages.length;
-    render();
+
+  for (const link of document.querySelectorAll('.capture a')) {
+    link.setAttribute('aria-haspopup', 'dialog');
+    link.addEventListener('click', function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      event.preventDefault();
+      const source = link.querySelector('img');
+      title.textContent = link.parentNode.querySelector('figcaption span').textContent;
+      image.src = link.href;
+      image.alt = source.alt;
+      image.style.setProperty('--zoom-width', Number(source.getAttribute('width')) * 1.5 + 'px');
+      setZoom(false);
+      viewer.showModal();
+    });
+  }
+  zoom.addEventListener('click', () => setZoom(!frame.classList.contains('zoom')));
+  viewer.querySelector('#capture-close').addEventListener('click', () => viewer.close());
+  viewer.addEventListener('click', event => {
+    if (event.target === viewer) viewer.close();
   });
-  byId('rewind').addEventListener('click', function () {
-    if (step === 1) byId('advance').focus();
-    step = Math.max(0, step - 1);
-    render();
-  });
-  render();
 }());
