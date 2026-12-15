@@ -157,15 +157,56 @@ const server = http.createServer((request, response) => {
       await page.locator('.demo-panel').screenshot({ path: path.join(screenshots, name + '-example.png'), style: '.site-header { visibility: hidden; }' });
     }
 
+    await page.goto(origin + '/projects/devcommand.html');
+    const advance = page.locator('#advance');
+    await advance.click();
+    assert.equal(await page.locator('#filter-state').textContent(), 'Needs correction');
+    await advance.click();
+    assert.equal(await page.locator('#focus-state').textContent(), 'Integrated');
+    await advance.click();
+    assert.equal(await page.locator('#filter-state').textContent(), 'In review');
+    await advance.click();
+    assert.equal(await page.locator('#filter-state').textContent(), 'Integrated');
+    assert.equal(await page.locator('#stage-log li').count(), 5);
+    await page.locator('#rewind').click();
+    assert.equal(await page.locator('#stage-log li').count(), 4);
+    await advance.click();
+    await advance.click();
+    assert.equal(await page.locator('#rewind').isDisabled(), true);
+    assert.equal(await page.locator('#filter-state').textContent(), 'Writing');
+
+    await page.goto(origin + '/projects/fairturn.html');
+    const calculate = page.getByRole('button', { name: 'Calculate split' });
+    const balance = page.locator('#balance');
+    assert.equal(await balance.innerText(), 'Sam owes Jordan $42.00');
+    await page.locator('#payer').selectOption('Sam');
+    assert.equal(await balance.isVisible(), false);
+    await calculate.click();
+    assert.equal(await balance.innerText(), 'Jordan owes Sam $42.01');
+    await page.locator('#split').selectOption('60');
+    await page.locator('#total').fill('100.05');
+    await calculate.click();
+    assert.equal(await balance.innerText(), 'Jordan owes Sam $60.03');
+    assert.equal(await page.locator('#sam-share').innerText(), '$40.02');
+    for (const bad of ['0', '3.456', '10000', '', '1e3']) {
+      await page.locator('#total').fill(bad);
+      await calculate.click();
+      assert.equal(await page.locator('#amount-error').isVisible(), true);
+      assert.equal(await balance.isVisible(), false);
+    }
+    await page.getByRole('button', { name: 'Reset example' }).click();
+    await balance.waitFor();
+    assert.equal(await balance.innerText(), 'Sam owes Jordan $42.00');
+
     await page.goto(origin + '/index.html');
-    assert.equal(await page.locator('.project-card, .history-project').count(), 8);
+    assert.equal(await page.locator('.project-card, .history-project').count(), 10);
     assert.equal(await page.locator('.employer-card').count(), 2);
     assert.equal(await page.locator('.team-grid article').count(), 3);
     const resumeResponse = await page.request.get(origin + '/assets/Christopher_Allport_Resume.pdf');
     assert.equal(resumeResponse.status(), 200);
     assert.match(resumeResponse.headers()['content-type'], /application\/pdf/);
 
-    const pages = ['index', 'questionnaire', 'identity', 'firstlook', 'leaguehub', 'scholarship', 'stipends', 'professionaldevelopment', 'logistics'];
+    const pages = ['index', 'devcommand', 'fairturn', 'questionnaire', 'identity', 'firstlook', 'leaguehub', 'scholarship', 'stipends', 'professionaldevelopment', 'logistics'];
     const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
@@ -189,10 +230,15 @@ const server = http.createServer((request, response) => {
     await noScript.goto(origin + '/projects/logistics.html');
     assert.equal(await noScript.locator('#logistics-help').isDisabled(), true);
     assert.equal(await noScript.locator('#logistics-preview li').count(), 3);
+    await noScript.goto(origin + '/projects/devcommand.html');
+    assert.equal(await noScript.locator('#advance').isDisabled(), true);
+    await noScript.goto(origin + '/projects/fairturn.html');
+    assert.equal(await noScript.locator('#total').isDisabled(), true);
+    assert.equal(await noScript.locator('#balance').innerText(), 'Sam owes Jordan $42.00');
     await noScript.close();
     assert.deepEqual(errors, [], 'Browser console errors');
     assert.deepEqual(external, [], 'Unexpected external requests');
-    console.log('PASS: six interactive demos, state reset, validation, fictional draw invariants, training exclusions, page configuration, nine pages at seven widths, no script fallbacks, resume download, no external requests, no browser errors.');
+    console.log('PASS: eight interactive demos, state reset, validation, fictional draw invariants, training exclusions, page configuration, eleven pages at seven widths, no script fallbacks, resume download, no external requests, no browser errors.');
     console.log('Screenshots: ' + screenshots);
   } finally {
     if (browser) await browser.close();
