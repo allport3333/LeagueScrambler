@@ -1,0 +1,42 @@
+/* Examples for the independent projects. */
+.visual-command { background: #d7e6e3; }
+.visual-expenses { background: #f2e6d6; }
+.visual-command .mini-window { background: #102e30; color: #f0fcf9; }
+.visual-command .mini-window-top { border-color: #365050; }
+.preview-list { margin: 0; padding: 4px 16px 8px; }
+.preview-list div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; padding-block: 11px; }
+.preview-list div + div { border-top: 1px solid #e7e9e5; }
+.visual-command .preview-list div + div { border-color: #365050; }
+.preview-list dd { margin: 0; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.visual-command .preview-list dd { color: #91efd6; }
+.preview-list .balance { color: var(--green); font-weight: 650; }
+.product-story section + section { margin-top: 28px; }
+.product-story p { margin-bottom: 14px; }
+.case-layout .product-demo .demo-header { background: #143739; color: white; }
+.product-demo .demo-caption { color: #d1ece5; }
+.product-demo .step-name { color: var(--green); font-weight: 650; margin: 20px 0 5px; }
+.product-demo h3.stage-title { margin-top: 0; }
+.product-demo .stage-change { min-height: 4.9em; }
+.product-demo table th[scope=row] { font-weight: 500; background: none; }
+.product-demo td:last-child { color: var(--green-dark); font-weight: 600; }
+.product-demo .task-state { background: #f2f7f4; }
+.product-demo .stage-log { margin: 0; padding: 0 0 0 20px; font-size: 13px; }
+.product-demo .stage-log li { padding-block: 3px; }
+.product-demo details { margin-top: 24px; font-size: 13px; }
+.product-demo summary { cursor: pointer; color: var(--green); font-weight: 650; margin-bottom: 8px; }
+.expense-demo .demo-header { background: #f5ebdc; }
+.expense-demo .amounts { font-variant-numeric: tabular-nums; margin-top: 22px; }
+.expense-demo .amounts :is(th, td):not(:first-child) { text-align: right; }
+.expense-demo .amounts th[scope=row] { background: none; }
+.expense-demo .demo-actions { margin-top: 0; }
+.expense-demo .notice { margin-top: 16px; }
+.expense-demo .notice strong { display: block; font-size: 17px; }
+.expense-demo .helper:last-child { margin-bottom: 0; }
+@media (max-width: 480px), (min-width: 721px) and (max-width: 940px) {
+  .preview-list div { font-size: 11px; padding-block: 9px; }
+  .preview-list { padding-inline: 10px; }
+  .product-demo .stage-change { min-height: 0; }
+}
+.expense-demo fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.expense-demo [hidden] { display: none; }
+.expense-demo #amount-error { color: #993518; font-size: 13px; }
