@@ -157,7 +157,11 @@ const server = http.createServer((request, response) => {
       await page.locator('.demo-panel').screenshot({ path: path.join(screenshots, name + '-example.png'), style: '.site-header { visibility: hidden; }' });
     }
 
-    await page.goto(origin + '/projects/devcommand.html');
+    // Existing PDF links and bookmarks should still reach the renamed project.
+    await page.goto(origin + '/projects/devcommand.html#workers');
+    await page.waitForURL(origin + '/projects/codeworks.html#workers');
+    assert.equal(await page.locator('h1').innerText(), 'Allport Codeworks');
+    await page.goto(origin + '/projects/codeworks.html');
     const viewer = page.getByRole('dialog');
     const links = page.locator('.capture a');
     assert.equal(await links.count(), 4);
@@ -178,11 +182,21 @@ const server = http.createServer((request, response) => {
       assert.ok(await link.evaluate(element => element === document.activeElement));
     }
     await page.setViewportSize({ width: 390, height: 840 });
-    const enlarge = await page.locator('.capture figcaption span:last-child').nth(2).boundingBox();
+    const caption = page.locator('.capture figcaption span:last-child').nth(2);
+    await caption.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const enlarge = await caption.boundingBox();
     await page.mouse.click(enlarge.x + enlarge.width / 2, enlarge.y + enlarge.height / 2);
     assert.ok(await viewer.isVisible());
     await page.locator('#capture-zoom').click();
     assert.ok(await page.locator('.capture-frame').evaluate(el => el.scrollWidth > el.clientWidth));
+    await page.locator('#next-capture').click();
+    assert.equal(await page.locator('#capture-count').innerText(), '4 of 4');
+    assert.equal(await page.locator('#capture-zoom').innerText(), 'Zoom in');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#capture-count').innerText(), '1 of 4');
+    await page.locator('#previous-capture').click();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await viewer.locator('img').getAttribute('src'), await links.nth(2).evaluate(el => el.href));
     await page.locator('#capture-close').click();
     await page.setViewportSize({ width: 1440, height: 1000 });
 
@@ -218,7 +232,7 @@ const server = http.createServer((request, response) => {
     assert.equal(resumeResponse.status(), 200);
     assert.match(resumeResponse.headers()['content-type'], /application\/pdf/);
 
-    const pages = ['index', 'devcommand', 'fairturn', 'questionnaire', 'identity', 'firstlook', 'leaguehub', 'scholarship', 'stipends', 'professionaldevelopment', 'logistics'];
+    const pages = ['index', 'codeworks', 'fairturn', 'questionnaire', 'identity', 'firstlook', 'leaguehub', 'scholarship', 'stipends', 'professionaldevelopment', 'logistics'];
     const widths = [390, 430, 768, 1024, 1440, 1920, 2560];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
@@ -243,6 +257,7 @@ const server = http.createServer((request, response) => {
     assert.equal(await noScript.locator('#logistics-help').isDisabled(), true);
     assert.equal(await noScript.locator('#logistics-preview li').count(), 3);
     await noScript.goto(origin + '/projects/devcommand.html');
+    await noScript.waitForURL(origin + '/projects/codeworks.html');
     await noScript.locator('.capture a').first().click();
     assert.ok(noScript.url().endsWith('/assets/devcommand/overview.png'));
     await noScript.locator('img').evaluate(el => el.decode());
